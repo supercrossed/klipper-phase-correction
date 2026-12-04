@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.2 (2026-12-04)
 
 * **Fix: MCU shutdown "Invalid command"** on Kalico `bleeding-edge-v2` with
   `high_precision_step_compress: True`: when the plugin changed the step
