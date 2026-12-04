@@ -129,8 +129,11 @@ correction:
 
 A profile calibrated one motor at a time with 0.11 or older is flagged
 ("calibrated one motor at a time") and not applied to grouped motors:
-recalibrate. `PHASE_CORRECTION_CALIBRATE STEPPER=stepper_x1` selects the
-whole group. `PHASE_CORRECTION_CALIBRATE_LUT` does not support groups yet.
+recalibrate. A group is corrected as a whole or not at all: if one motor's
+driver setup changed, every motor of the group stays uncorrected.
+`STEPPER=stepper_x1` selects the whole group (CALIBRATE, VERIFY, CLEAR,
+REFIT); measurements use the first motor's accelerometer setting
+(`accel_chip_stepper_x`). `PHASE_CORRECTION_CALIBRATE_LUT` does not support groups yet.
 Motors of a group need the same electrical period (same motor step angle
 and rotation_distance); otherwise they are calibrated one by one.
 

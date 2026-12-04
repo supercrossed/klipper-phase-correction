@@ -48,8 +48,12 @@ def s9(v):
 class DirectTest(Runner):
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
-        if len(self.names) != 1:
+        if gcmd.get("STEPPER", None) is None:
             raise gcmd.error("STEPPER= one motor")
+        # one motor, even of a motor group (a driver test, no calibration)
+        self.names = [gcmd.get("STEPPER")]
+        self.groups = [list(self.names)]
+        self.leaders = list(self.names)
         if not gcmd.get_int("CONFIRM", 0):
             raise gcmd.error("experimental driver test: add CONFIRM=1")
         self.current = gcmd.get_float("CURRENT", 0.5, minval=0.2,

@@ -369,6 +369,9 @@ async function initKlippy() {
 // plugin status; browser storage keys keep their old "ps-" prefix
 // (saved theme, tab and speed choices survive updates)
 const pc = () => S.status.phase_correction || {};
+// motor groups (AWD): measured, verified and reported by their first motor
+const leaders = p => (p.steppers || []).filter(n => !Object.values(p.groups || {}).some(g => g.indexOf(n) > 0));
+const glabel = (p, n) => (p.groups || {})[n] ? p.groups[n].join(" + ") : n;
 function resultsDir() {
   const p = pc();
   if (!p.results_root) return null;
@@ -833,7 +836,7 @@ function nextStep() {
   let msg, act = "";
   if (r.printing) msg = "Measurements are available after the print ends.";
   else if (!p.saved || mism) {
-    msg = `<b>${mism ? "Recalibrate" : "Next: calibrate"}</b> · about ${estMin("calibration")} min for ${(p.steppers || []).length} motor${(p.steppers || []).length > 1 ? "s" : ""}. The toolhead runs fast strokes across the whole bed.`;
+    msg = `<b>${mism ? "Recalibrate" : "Next: calibrate"}</b> · about ${estMin("calibration")} min for ${leaders(p).length} motor${leaders(p).length > 1 ? "s" : ""}${Object.keys(p.groups || {}).length ? " (a motor group counts once)" : ""}. The toolhead runs fast strokes across the whole bed.`;
     act = "b-cal";
   } else if (!r.verified) {
     msg = `<b>Next: verify the correction</b> · about ${estMin("verify")} min. Measures the vibration with the correction on and off; until then the numbers below are the calibration's estimate.`;
@@ -1008,7 +1011,7 @@ async function fillOverview() {
     return;
   }
   try {
-    const want = pc().steppers || [];
+    const want = leaders(pc());
     // newest report per stepper (a run may cover only some steppers)
     const latest = async (type, names) => {
       const out = {};
@@ -1564,7 +1567,7 @@ function accelCard(st, d) {
   const edited = !same(st.values.accel_chip, d.accel_chip) || !same(st.values.motor_accel_chips, d.motor_accel_chips);
   const mc = d.motor_accel_chips || {};
   let rows = "";
-  if ("motor_accel_chips" in d) for (const n of p.steppers || []) {
+  if ("motor_accel_chips" in d) for (const n of leaders(p)) {
     const a = now[n];
     rows += `<div class="sp-row"><span style="min-width:90px">${esc(n)}</span><select data-k="motor_accel_chips" data-m="${esc(n)}" aria-label="accelerometer for ${esc(n)}">${chipOptions(chips, mc[n], "as for all motors")}</select>
       <span class="muted small">${a && !edited ? `now: <b>${esc(a.chip || "none")}</b> (${esc(a.source)})${a.chip && !a.found ? " · <span style=\"color:var(--crit)\">not in the config</span>" : ""}` : edited ? "after Save" : ""}</span></div>`;
@@ -1701,7 +1704,7 @@ function spList(st, info) {
 // the accelerometer per motor for one run (ACCEL_CHIP_<STEPPER>=)
 function accelForm() {
   const p = pc(), now = (p.checks || {}).accel || {}, chips = ((p.settings || {}).accel_chips) || [];
-  const steppers = p.steppers || [];
+  const steppers = leaders(p);
   if (!Object.keys(now).length || !chips.length) return { html: "", bind: () => {}, args: () => "" };
   const sel = {};
   const head = () => steppers.map(n => `${n} ${sel[n] || (now[n] || {}).chip || "?"}`).join(" · ");
@@ -1792,7 +1795,7 @@ document.getElementById("b-cal").onclick = async () => {
   }
 };
 document.getElementById("b-live").onclick = async () => {
-  const p = pc(), steppers = p.steppers || [];
+  const p = pc(), steppers = leaders(p);
   const dv = (p.settings || {}).values || {}, defSpeed = dv.live_speed || 40, defStrokes = dv.live_strokes || 24;
   let st = { stepper: steppers[0], speed: defSpeed, strokes: defStrokes };
   try { const m = localStorage.getItem("ps-live-stepper"); if (steppers.includes(m)) st.stepper = m; } catch (e) {}
@@ -1801,7 +1804,7 @@ document.getElementById("b-live").onclick = async () => {
     "switches off and on every two strokes and the chart shows the motor harmonics of both states as they come in." +
     "<ul><li><b>Whole bed clear</b>, all axes homed</li><li>Stop it here at any time (after the current stroke)</li>" +
     "<li>The correction state is restored afterwards</li></ul>" +
-    `<div class="sp-row"><span class="muted">Motor</span><select id="lv-st">${steppers.map(n => `<option ${n === st.stepper ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>` +
+    `<div class="sp-row"><span class="muted">Motor</span><select id="lv-st">${steppers.map(n => `<option value="${esc(n)}" ${n === st.stepper ? "selected" : ""}>${esc(glabel(p, n))}</option>`).join("")}</select></div>` +
     `<div class="sp-row"><span class="muted">Motor speed</span><input type="number" id="lv-v" min="5" max="400" step="5" value="${esc(st.speed)}"> mm/s</div>` +
     `<div class="sp-row"><span class="muted">Strokes</span><input type="number" id="lv-n" min="2" max="400" step="2" value="${esc(st.strokes)}"></div>` +
     `<div class="muted small" id="lv-note"></div>`;

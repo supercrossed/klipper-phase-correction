@@ -317,6 +317,8 @@ class PhaseCorrection:
         (axis from the kinematics; without numpy a guess)."""
         out = {}
         for n in self.names:
+            if not self.is_leader(n):
+                continue        # a group is measured with its leader's chip
             axis = self._motor_axes.get(n) or ("xy" if "corexy" in str(
                 self.kinematics_name) else n[-1:] if n[-1:] in "xy" else "x")
             chip, source = self.accel_for(n, axis)
@@ -426,6 +428,11 @@ class PhaseCorrection:
         except Exception:
             # an unknown kinematics must not stop klippy: no groups
             logging.exception("phase_correction: motor group detection")
+            if isinstance(self.groups_setting, list):
+                raise self.printer.config_error(
+                    "phase_correction: groups: cannot check the listed "
+                    "groups against the kinematics (see klippy.log); use "
+                    "groups: auto or none")
             rows = {}
         try:
             found, partners = groups.resolve(
@@ -565,9 +572,12 @@ class PhaseCorrection:
 
     # reconcile -------------------------------------------------------------
     def admitted(self, name):
-        """May this stepper's saved tables drive the motor?"""
-        return self.store.has(name) and (
-            self.forced or name not in self.profile_problems)
+        """May this stepper's saved tables drive the motor?  A motor group
+        is corrected as a whole or not at all: each member's table assumes
+        the others carry theirs."""
+        return all(self.store.has(n) and (
+            self.forced or n not in self.profile_problems)
+            for n in self.group_of(name))
 
     def is_active(self, name):
         if self.broken:
