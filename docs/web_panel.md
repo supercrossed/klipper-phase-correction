@@ -97,6 +97,15 @@ plugin versions) are not shown; run the command again.
 ![verification report](img/panel-verify.png)
 ![calibration report](img/panel-calibration.png)
 
+## Inside another page
+
+The panel also works in an iframe (e.g. a dashboard that embeds pages):
+it then drops its own *Printer* button and background, and its links back
+to the printer open in the whole window, or call
+`window.phaseCorrectionNavigate(path)` if the host page provides it. It
+follows Mainsail's light / dark mode and primary colour (from Moonraker's
+database) unless a theme was chosen with `?theme=light|dark`.
+
 ## Install
 
 `install.sh` installs the panel together with the plugin (`--no-panel`

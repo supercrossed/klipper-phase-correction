@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* Web panel inside another page (iframe): no own *Printer* button and a
+  transparent background, so it fits into the host page; links back to the
+  printer leave the frame (or call `window.phaseCorrectionNavigate` when
+  the host page sets it). The panel follows Mainsail's light / dark mode
+  and primary colour unless a theme was chosen with `?theme=`.
+
 ## 0.11.0 (2026-12-04)
 
 * **Settings tab** in the web panel: calibration / verification speed

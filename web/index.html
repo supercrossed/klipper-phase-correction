@@ -65,6 +65,8 @@ body {
   border: 1px solid var(--border); border-radius: 6px; }
 .back:hover { color: var(--ink); border-color: var(--accent); }
 html.standalone .back { display: inline-flex; }
+/* inside Mainsail / Fluidd (iframe): their page around it */
+html.embedded body { background: transparent; max-width: none; padding: 8px 12px 16px; }
 button, select { font: inherit; color: inherit; }
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .title { font-size: 16px; font-weight: 650; margin-right: auto; display: flex;
@@ -246,13 +248,36 @@ pre.cfg { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; backg
 <script>
 "use strict";
 // ---------------------------------------------------------------- theme
-if (window.top === window) document.documentElement.classList.add("standalone");
-(() => {
+const EMBEDDED = window.top !== window;
+document.documentElement.classList.add(EMBEDDED ? "embedded" : "standalone");
+const THEME_CHOSEN = (() => {
   const q = new URLSearchParams(location.search).get("theme");
   let t = q;
   try { if (!t) t = localStorage.getItem("ps-theme"); else localStorage.setItem("ps-theme", t); } catch (e) {}
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  return t === "light" || t === "dark";
 })();
+// links to the printer leave the frame
+if (EMBEDDED) document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest('a[href="/"]');
+  if (!a) return;
+  e.preventDefault();
+  // a host page may navigate itself (window.phaseCorrectionNavigate), else reload it
+  if (typeof window.phaseCorrectionNavigate === "function") window.phaseCorrectionNavigate("/");
+  else window.top.location.href = "/";
+});
+// Mainsail's light / dark mode and primary colour (its settings in Moonraker's
+// database), unless a theme was chosen here
+async function mainsailTheme() {
+  let ui;
+  try { ui = (await rpc("server.database.get_item", { namespace: "mainsail", key: "uiSettings" })).value || {}; }
+  catch (e) { return; }
+  const root = document.documentElement;
+  if (!THEME_CHOSEN && (ui.mode === "light" || ui.mode === "dark") && root.dataset.theme !== ui.mode) {
+    root.dataset.theme = ui.mode; render();
+  }
+  if (/^#[0-9a-f]{6}$/i.test(ui.primary || "")) root.style.setProperty("--accent", ui.primary);
+}
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const SERIES = () => [1,2,3,4,5,6,7,8].map(i => css("--s" + i));
 
@@ -280,6 +305,7 @@ function connect() {
       await rpc("server.connection.identify", { client_name: "phase-correction-panel",
         version: "1", type: "web", url: location.href });
     } catch (e) {}
+    mainsailTheme();
     await initKlippy();
   };
   ws.onmessage = ev => {
