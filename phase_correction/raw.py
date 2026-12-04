@@ -19,7 +19,9 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import json
+import logging
 import os
+import threading
 
 import numpy as np
 
@@ -35,6 +37,7 @@ class RawStore:
         self.arrays = {}
         self.size = 0
         self.truncated = False
+        self.thread = None
 
     def add(self, info, t, acc, theta, pos):
         """Keep one stroke; False (and nothing kept) once the limit is
@@ -52,17 +55,43 @@ class RawStore:
         self.size += n * BYTES_PER_SAMPLE
         return True
 
-    def write(self, path, kind, session, meta):
-        """Write the .npz (atomically); returns the path."""
+    def write(self, path, kind, session, meta, background=False):
+        """Write the .npz (atomically); returns the path.
+
+        background: compress and write in a thread.  Compressing a full
+        calibration (~50 MB) takes ~8 s on a Raspberry Pi class host; done
+        in the reactor it stalls klippy long enough to lose the MCU clock
+        sync (a 520 MHz MCU's 32-bit clock wraps every 8.3 s) and shut the
+        printer down with "Timer too close".  zlib releases the GIL, so the
+        reactor keeps running.  The store must not change afterwards."""
         index = {"format": RAW_FORMAT, "type": kind, "session": session,
                  "meta": meta, "truncated": self.truncated,
                  "cruises": self.cruises}
         blob = np.frombuffer(json.dumps(index).encode("utf-8"),
                              dtype=np.uint8)
-        tmp = path + ".tmp"
-        with open(tmp, "wb") as f:
-            np.savez_compressed(f, index=blob, **self.arrays)
-        os.replace(tmp, path)
+        arrays = dict(self.arrays)
+
+        def save():
+            tmp = path + ".tmp"
+            try:
+                with open(tmp, "wb") as f:
+                    np.savez_compressed(f, index=blob, **arrays)
+                os.replace(tmp, path)
+            except Exception:
+                if not background:
+                    raise
+                logging.exception("phase_correction: raw data %s NOT "
+                                  "written", path)
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+        if not background:
+            save()
+            return path
+        self.thread = threading.Thread(target=save, name="phase_raw_write",
+                                       daemon=True)
+        self.thread.start()
         return path
 
 

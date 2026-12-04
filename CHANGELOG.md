@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **Fix**: `RAW=1` / `keep_raw` could shut the printer down with "Timer
+  too close" at the end of a full calibration: compressing the raw data
+  (~50 MB, ~8 s on a Pi CM4) blocked klippy long enough to lose the MCU
+  clock sync on a 520 MHz MCU. The raw file is now written in a background
+  thread.
+* Calibration reports carry `runs`: every cruise with its corrections,
+  3-axis lock-in, noise and timing, for offline analysis.
 * **Experimental** (untested on hardware): `PHASE_CORRECTION_CALIBRATE
   AXES=3d` reads all three accelerometer axes along the measured response
   direction (independent of `axes_map`), and `JOINT=1` calibrates all
