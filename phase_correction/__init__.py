@@ -27,7 +27,7 @@ from .actuators import capabilities
 from .profiles import MAX_TOTAL_MAG, NSPD, ProfileError
 from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
 
-VERSION = "0.11.0"
+VERSION = "0.11.1"
 
 
 class PhaseCorrection:
