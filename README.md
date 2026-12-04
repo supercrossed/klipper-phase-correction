@@ -10,7 +10,7 @@
 <p align="center">
   <a href="https://github.com/tetsu97/klipper-phase-correction/releases"><img alt="release" src="https://img.shields.io/github/v/release/tetsu97/klipper-phase-correction"></a>
   <img alt="status: public test release" src="https://img.shields.io/badge/status-public%20test%20release-orange">
-  <img alt="tested on 1 printer" src="https://img.shields.io/badge/tested%20on-1%20printer-lightgrey">
+  <img alt="tested on 2 printers" src="https://img.shields.io/badge/tested%20on-2%20printers-lightgrey">
   <img alt="Kalico v2026.11+" src="https://img.shields.io/badge/Kalico-v2026.11%2B-blue">
   <img alt="Klipper v0.14+ (offline tests)" src="https://img.shields.io/badge/Klipper-v0.14%2B%20(offline%20tests)-blue">
   <a href="LICENSE"><img alt="license GPLv3" src="https://img.shields.io/badge/license-GPLv3-green"></a>
@@ -26,7 +26,7 @@
 </p>
 
 > [!NOTE]
-> **Public test release, tested on one printer** (Voron Trident, CoreXY, TMC5160, Kalico).
+> **Public test release, tested on two printers** (Voron Trident 300 and Voron 2.4 350; CoreXY, TMC5160, Kalico).
 > Mainline Klipper is tested offline only. All results are accelerometer measurements;
 > there is no print comparison yet. [Test reports](#help-test-it) are very welcome,
 > including "it did not help".
@@ -60,6 +60,8 @@ Voron Trident, CoreXY, TMC5160 at 64 microsteps, ADXL345. Correction ON vs OFF,
   1.0 µm, motor B at 20 mm/s from 11.5 to 1.0 µm.
 * **Below 20 mm/s** the default calibration does not measure; the correction is
   extrapolated and fades out towards 2 mm/s.
+* **Second printer** (Voron 2.4 350, TMC5160 at 32 microsteps, community test with v0.7):
+  −85 % on both motors, weakest at 20 mm/s. [Details](docs/results.md#voron-24-350-community-test)
 * **Accelerometer measurements of idle moves only. No print comparison yet.**
 
 <details>

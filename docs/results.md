@@ -44,7 +44,31 @@ motor speed, both directions.
   microstep table (`PHASE_CORRECTION_CALIBRATE_LUT`) helps both motors at
   low speed.
 
+## Voron 2.4 350, community test
+
+A second printer, tested by a user: Voron 2.4 with a 350 mm bed (CoreXY,
+TMC5160 at 32 microsteps with interpolation, spreadCycle, 1.59 A), Kalico
+v2026.12.00, plugin v0.7, 3 Dec 2026, right after a calibration:
+randomised ON/OFF pairs, 3 repeats, 20–280 mm/s motor speed, both
+directions. The summary is recomputed from the report with the current
+formula (the same as for the Trident above).
+
+| | motor vibration removed | per speed (weakest … best) | all vibration ≥20 Hz |
+|---|---|---|---|
+| motor A (`stepper_x`) | **−85 %** (95 % CI −86 … −84) | −26 % (20 mm/s) … −97 % | −41 % |
+| motor B (`stepper_y`) | **−85 %** (95 % CI −86 … −84) | −5 % (20 mm/s) … −97 % | −34 % |
+
+* From 40 mm/s up both motors improve by 84–97 % (motor B at 280 mm/s:
+  −69 %, on a very small signal: 0.2 → 0.1 µm). The largest motor
+  vibration on this printer is at 100 and 200 mm/s: motor A 4.6 → 0.4 µm
+  and 8.7 → 0.5 µm, motor B 5.3 → 0.4 µm and 6.0 → 0.2 µm.
+* At 20 mm/s the correction helped little (motor A 2.4 → 1.8 µm, motor B
+  1.9 → 1.8 µm): the calibration reported a weak response of H1/H2 there,
+  so the tables at the lowest speed are less certain.
+
 ## Repeatability
+
+Voron Trident:
 
 * On 3 Dec (v0.7.0), six verifications after six separate calibrations gave
   −83 to −88 % (A) and −87 to −90 % (B).
@@ -61,8 +85,8 @@ driver settings ([when to recalibrate](calibration.md#when-to-recalibrate)).
 
 ## Test coverage
 
-* **Kalico v2026.11.00:** tested on a real printer (the Voron Trident
-  above) and offline.
+* **Kalico:** tested on two real printers (the Voron Trident on
+  v2026.11.00 and the Voron 2.4 on v2026.12.00, above) and offline.
 * **Klipper:** tested offline in batch mode on v0.14.0-7 and nightly against
   `master` ([tests](../tests/README.md)). A single-motor smoke test on a
   second printer (Phoenix MINI, hybrid CoreXY IDEX, TMC5160, Klipper

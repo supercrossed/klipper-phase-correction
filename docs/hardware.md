@@ -16,7 +16,7 @@ SPI or UART:
 
 | Driver | Interface | MSCNT | Microstep table (`CALIBRATE_LUT`) | Status |
 |---|---|---|---|---|
-| TMC5160 | SPI | yes | yes | **tested** (Voron Trident, 16/32/64 µsteps, spreadCycle) |
+| TMC5160 | SPI | yes | yes | **tested** (Voron Trident 16/32/64 µsteps, Voron 2.4 32 µsteps; spreadCycle) |
 | TMC2160 | SPI (configured as `[tmc5160]`) | yes | yes | expected to work, untested |
 | TMC5262 | SPI | yes | yes | expected to work, untested |
 | TMC2240 | SPI or UART | yes | yes | expected to work, untested |
