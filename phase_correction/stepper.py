@@ -174,11 +174,22 @@ class CorrectedStepper:
                          * (mcu_pos - ref[0]) / self.phases())
 
     # compression tolerance -------------------------------------------------
+    # the step command the firmware set up for this stepper: Kalico
+    # bleeding-edge's high_precision_step_compress uses queue_step_hp, and
+    # the step queue then encodes that format - another tag here makes the
+    # MCU shut down with "Invalid command"
+    STEP_CMD = "queue_step oid=%c interval=%u count=%hu add=%hi"
+    STEP_CMD_HP = ("queue_step_hp oid=%c interval=%u count=%hu "
+                   "add=%hi add2=%hi shift=%hi")
+
+    def step_command(self):
+        if getattr(self.stepper, "_high_precision_stepcompr", False):
+            return self.STEP_CMD_HP
+        return self.STEP_CMD
+
     def set_max_error(self, seconds):
         mcu = self.stepper.get_mcu()
-        step_tag = mcu.lookup_command(
-            "queue_step oid=%c interval=%u count=%hu add=%hi"
-        ).get_command_tag()
+        step_tag = mcu.lookup_command(self.step_command()).get_command_tag()
         dir_tag = mcu.lookup_command(
             "set_next_step_dir oid=%c dir=%c").get_command_tag()
         sc = self.flib.syncemitter_get_stepcompress(self.se)

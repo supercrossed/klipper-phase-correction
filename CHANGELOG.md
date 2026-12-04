@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+* **Fix: MCU shutdown "Invalid command"** on Kalico `bleeding-edge-v2` with
+  `high_precision_step_compress: True`: when the plugin changed the step
+  compression tolerance (correction attached, calibration, verification),
+  it set up the plain `queue_step` command although the stepper sends
+  `queue_step_hp`. It now uses the stepper's own step command. Checked in
+  batch mode against bleeding-edge-v2 with high precision stepping: same
+  step counts and travel with the correction on as with zero tables.
+
 ## 0.11.1 (2026-12-04)
 
 * **Fluidd**: with Mainsail and Fluidd side by side, the web panel is now
