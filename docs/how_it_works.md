@@ -82,6 +82,24 @@ Differences from Prusa:
   earlier or later (5–9 µm on the test printer), the same every time.
   Direction tables are blended within ±10 mm/s.
 
+### Compared with phase stepping
+
+| | Phase stepping (Prusa, RRF `M970`) | This plugin |
+|---|---|---|
+| How | firmware sets the coil currents directly (TMC XDIRECT over SPI) | the driver keeps its own sine table (MSLUT); the plugin moves *when* each STEP pulse lands |
+| What is corrected | electrical angle | electrical angle |
+| Angle resolution | continuous | microsteps (1.4° electrical at 64 µsteps), smoothed by the motor's inductance and inertia |
+| Current waveform | can be shaped | driver's table; a static H4 offset can be written into it (`CALIBRATE_LUT`) |
+| Driver bus traffic | continuous SPI stream per motor | one MSCNT read per motor after homing and on enable |
+| Host→MCU step data | unchanged | about 10× more for the corrected motors (finer step compression) |
+| Drivers | TMC2130/2160/5160 with direct mode | TMC5160 tested; other Trinamic drivers with SPI/UART read access expected to work |
+| Firmware | dedicated firmware | stock Kalico or Klipper |
+
+The correction itself is the same idea: the commanded electrical angle gets
+the inverse of the measured harmonic error. Direct mode does it more cleanly
+and at a finer resolution; step timing does it without a firmware fork and
+without a fast driver bus.
+
 ## Architecture: why no firmware fork is needed
 
 Kalico and Klipper (v0.14+) generate steps in C. Each stepper's `syncemitter` holds a
@@ -130,3 +148,10 @@ travel); Kalico is not affected.
 * The wrapper struct layout is checked when the wrapper attaches; a
   mismatch disables the correction. The helper is rebuilt when the
   firmware headers change.
+* Switching the correction on or off, loading or clearing a profile and
+  all measurements are refused while a print is running or paused.
+* If the saved calibration does not match, or the runtime check of the
+  firmware's internal structures fails, the printer runs stock and says
+  why. If the section cannot work at all (unsupported Klipper version, no
+  Trinamic driver, C helper cannot be built), Klipper reports a
+  configuration error at start until the section is fixed or removed.

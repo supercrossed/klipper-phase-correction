@@ -1,7 +1,8 @@
 # Offline tools
 
 Scripts in `tools/` that run on any computer with Python 3 (`vfa_scan.py`
-also needs numpy and Pillow). None of them talks to the printer. Run them as
+also needs numpy and Pillow, `readme_figures.py` matplotlib). None of them
+talks to the printer. Run them as
 `python3 tools/<script> ...`.
 
 | Script | Use |
@@ -11,6 +12,7 @@ also needs numpy and Pillow). None of them talks to the printer. Run them as
 | `static_fit.py calibration-*.json` | Per motor, harmonic and direction: the constant correction the `static` model makes from a calibration report, and on how many speeds it rests. `PHASE_CORRECTION_REFIT MODEL=static` applies the same on the printer. |
 | `vfa_test.py out.gcode --start "PRINT_START BED=100 HOTEND=250" --center 150,150` | G-code for a blind ON/OFF print test, see below. |
 | `vfa_scan.py wall.png --dpi 2400 --cols ... --rows ...` | Brightness profile along one wall of that print (scan or macro photo with side light), amplitude at the spatial periods of the motor harmonics and at the 2 mm GT2 period as a control. `--key out.gcode.key.json --band N` (band 0 = lowest speed) adds the ON/OFF labels afterwards. |
+| `readme_figures.py results verify-*.json --label "..."` / `readme_figures.py how-it-works` | Regenerate the README figures in `docs/img/` (dark and light PNG): the off/on result graph from a verification report (schema 2 or 3) and the four-panel "how it works" infographic. Needs matplotlib. |
 
 ## Print test (`vfa_test.py`)
 

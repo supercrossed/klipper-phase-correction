@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+* New README: banner, result graph, "how it works" infographic,
+  compatibility table, test checklist and FAQ. The measurement details,
+  repeatability and test coverage moved to the new
+  [docs/results.md](docs/results.md); the full comparison with phase
+  stepping and the remaining safety notes to
+  [docs/how_it_works.md](docs/how_it_works.md).
+* `tools/readme_figures.py` regenerates the README figures from a
+  verification report.
+
 ## 0.9.0 (2026-12-04)
 
 First public release (test release). Earlier versions were private; their
