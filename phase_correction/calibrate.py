@@ -37,7 +37,9 @@ from .measure import (
     Runner,
     displacement_um,
     fit_line,
-    parse_speeds)
+    parse_speeds,
+    project,
+    response_axis)
 from .speeds import CAL_FE, CAL_SEC_PER_SPEED
 
 PROBE_MAG = 0.010      # rad probe amplitude
@@ -62,6 +64,13 @@ class Calibration(Runner):
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
         self.given_speeds = parse_speeds(gcmd, "SPEEDS", self.cfg["speeds"])
+        # AXES=3d (experimental): read each harmonic along the direction
+        # the probes move the accelerometer (all three axes) instead of
+        # along the motor direction - independent of axes_map
+        self.axes3d = gcmd.get("AXES", "along").lower()
+        if self.axes3d not in ("along", "3d"):
+            raise gcmd.error("AXES must be along or 3d")
+        self.axes3d = self.axes3d == "3d"
         hs = gcmd.get("HARMONICS", None)
         try:
             self.hs = sorted(set(int(x) for x in hs.split(",")
@@ -89,7 +98,8 @@ class Calibration(Runner):
             str(h): [c.real, c.imag] for h, c in cs.items()}})
         # the probes without any correction also feed the axes check
         bare = not any(abs(c) > 0 for c in cs.values())
-        z, nz, idx = self.lockin(m, cap, v, active, axes=bare)
+        lock = self.lockin3 if self.axes3d else self.lockin
+        z, nz, idx = lock(m, cap, v, active, axes=bare)
         return z, nz
 
     def point(self, m, v, sgn, delta, base=None, d0=None, targets=None):
@@ -117,6 +127,22 @@ class Calibration(Runner):
             for h in fit:
                 zs[h].append(z[h])
         nz = float(np.median(noise))
+        # AXES=3d: one read-out direction per harmonic, from the probes
+        dirs = {}
+        if self.axes3d:
+            for h in fit:
+                A = np.array([[1.0, x] for x in probes[h]], dtype=complex)
+                (dv, Gv), *_ = np.linalg.lstsq(
+                    A, np.array(zs[h], dtype=complex), rcond=None)
+                e = response_axis(dv, Gv, m.u)
+                if e is None:
+                    e = response_axis(dv, [m.u[0], m.u[1], 0.0], m.u)
+                dirs[h] = e
+                zs[h] = [project(z, e) for z in zs[h]]
+
+        def run(cs):
+            z, _ = self.run_at(m, v, sgn, delta, cs, fit)
+            return {h: project(z[h], dirs[h]) for h in fit} if dirs else z
         res, c1 = {}, dict(held)
         for h in fit:
             db, G, rr = fit_line(probes[h], zs[h])
@@ -135,9 +161,13 @@ class Calibration(Runner):
             res[h] = {"d": d, "G": G, "fit_rms": rr, "noise": nz, "c": c,
                       "ok": why is None, "why": why, "refined": False,
                       "base": b}
+            if h in dirs:
+                # share of the response along x, y, z (axes check)
+                res[h]["axes3d"] = [round(float(abs(x)) ** 2, 3)
+                                    for x in dirs[h]]
             c1[h] = c if why is None else 0j
         # r1: measure the fitted correction
-        z1, _ = self.run_at(m, v, sgn, delta, c1, fit)
+        z1 = run(c1)
 
         def rss(z):
             return sum(displacement_um(z[h], h, v, m.period) ** 2
@@ -162,7 +192,7 @@ class Calibration(Runner):
                         refine.append(h)
             if not refine:
                 break
-            z, _ = self.run_at(m, v, sgn, delta, nxt, fit)
+            z = run(nxt)
             if rss(z) >= rss(best_z):
                 break
             best_c, best_z = nxt, z

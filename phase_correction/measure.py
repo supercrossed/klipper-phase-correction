@@ -63,6 +63,28 @@ SNR_PROBE = 4.0
 FIT_RMS_MAX = 0.5
 
 
+def response_axis(d, G, u):
+    """Unit vector (complex, 3 axes) to read a harmonic along: the direction
+    the probes moved the accelerometer (G = response per rad of correction,
+    3 axes), phased so the projected G keeps the phase it has along the
+    motor direction u (continuity with the 1-axis reports).  None if the
+    probes did not move it."""
+    G = np.asarray(G, dtype=complex)
+    n = float(np.linalg.norm(G))
+    if n <= 0.0:
+        return None
+    uu = np.array([u[0], u[1], 0.0], dtype=float)
+    nu = float(np.linalg.norm(uu))
+    along = complex(np.dot(uu / nu, G)) if nu > 0 else 0j
+    rot = along / abs(along) if abs(along) > 0 else 1.0
+    return G / n * np.conj(rot)
+
+
+def project(z, e):
+    """A 3-axis lock-in value read along the unit vector e."""
+    return complex(np.vdot(e, z))
+
+
 def fit_line(xs, zs):
     """Least squares z = a + G*x over probe offsets x (real or complex),
     complex z: (a, G, rms residual)."""
@@ -718,6 +740,22 @@ class Runner:
             pt["speed"] = v
             self.axes.setdefault(m.name, []).append(pt)
         return out, float(np.sqrt(np.mean(np.square(noise)))), idx
+
+    def lockin3(self, m, cap, v, hs, axes=False):
+        """lockin() on all three accelerometer axes: ({h: complex[3]},
+        noise per direction, sample indices).  For reading a harmonic along
+        the direction the motor actually moves the accelerometer, whatever
+        the axes_map is."""
+        _, _, idx = self.lockin(m, cap, v, hs, axes=axes)
+        xyz = np.asarray(cap.xyz, dtype=float)[idx]
+        th = cap.theta[idx]
+        out = {h: 2.0 * np.mean(xyz * np.exp(-1j * h * th)[:, None], axis=0)
+               for h in hs}
+        fe = v / m.period
+        noise = [float(np.sum(np.abs(2.0 * np.mean(
+            xyz * np.exp(-1j * q * th)[:, None], axis=0)) ** 2)) / 3.0
+            for q in NOISE_ORDERS if q * fe <= m.fmax()] or [0.0]
+        return out, float(np.sqrt(np.mean(noise))), idx
 
     def axes_report(self):
         """{stepper: axes_verdict()} for the report."""
