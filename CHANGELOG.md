@@ -2,10 +2,20 @@
 
 ## Unreleased
 
+* **Fluidd**: with Mainsail and Fluidd side by side, the web panel is now
+  installed on both nginx sites (before, only Mainsail's, so Fluidd's
+  `/phase-correction/` showed Fluidd itself). The panel follows Fluidd's
+  light / dark mode and colour when Fluidd serves it.
+* Clearer error on a too old Klipper / Kalico: it names the running
+  version and what to update (Kalico `bleeding-edge-v2` works since its
+  October 2026 sync; tested against its current head).
+* Calibrate dialog: *Verify afterwards* is always ticked; it was off when
+  the current profile was already verified, but a new calibration needs a
+  new verification.
 * Web panel inside another page (iframe): no own *Printer* button and a
   transparent background, so it fits into the host page; links back to the
   printer leave the frame (or call `window.phaseCorrectionNavigate` when
-  the host page sets it). The panel follows Mainsail's light / dark mode
+  the host page sets it). The panel follows Mainsail's (or Fluidd's) light / dark mode
   and primary colour unless a theme was chosen with `?theme=`.
 
 ## 0.11.0 (2026-12-04)

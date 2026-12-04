@@ -31,8 +31,13 @@ correction off. Fix or delete the file, or recalibrate.
 The section itself cannot work, so Klipper stops until it is fixed or
 removed (comment out `[phase_correction]` to get the printer back):
 
-* "unsupported firmware": Klipper/Kalico too old or with another step
-  generator, see [hardware.md](hardware.md#firmware);
+* "this Klipper/Kalico is too old" / "unsupported firmware": the plugin
+  needs the step generator of Klipper v0.14+ or Kalico v2026.11+. The
+  message shows the version that runs. Kalico's `bleeding-edge-v2` branch
+  has it since its sync of October 2026: update the branch (Mainsail /
+  Fluidd update manager, or `git pull` in `~/klipper`), then `RESTART`.
+  Danger Klipper and other forks without it are not supported; see
+  [hardware.md](hardware.md#firmware);
 * "needs a Trinamic driver with register access": see
   [hardware.md](hardware.md). Standalone and STEP/DIR-only drivers cannot
   be supported because the electrical angle is unknown;

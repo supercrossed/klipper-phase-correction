@@ -266,17 +266,22 @@ if (EMBEDDED) document.addEventListener("click", e => {
   if (typeof window.phaseCorrectionNavigate === "function") window.phaseCorrectionNavigate("/");
   else window.top.location.href = "/";
 });
-// Mainsail's light / dark mode and primary colour (its settings in Moonraker's
-// database), unless a theme was chosen here
-async function mainsailTheme() {
-  let ui;
-  try { ui = (await rpc("server.database.get_item", { namespace: "mainsail", key: "uiSettings" })).value || {}; }
-  catch (e) { return; }
+// the host UI's light / dark mode and primary colour (its settings in
+// Moonraker's database), unless a theme was chosen here. Which UI: the page
+// at / on this port (Mainsail and Fluidd may run side by side).
+async function uiTheme() {
+  let fluidd = false, mode, color;
+  try { fluidd = /<title>[^<]*fluidd/i.test(await (await fetch("/", { cache: "no-store" })).text()); } catch (e) {}
+  try {
+    const ui = (await rpc("server.database.get_item", { namespace: fluidd ? "fluidd" : "mainsail", key: "uiSettings" })).value || {};
+    if (fluidd) { const t = ui.theme || {}; mode = t.isDark === false ? "light" : t.isDark ? "dark" : undefined; color = t.color; }
+    else { mode = ui.mode; color = ui.primary; }
+  } catch (e) { return; }
   const root = document.documentElement;
-  if (!THEME_CHOSEN && (ui.mode === "light" || ui.mode === "dark") && root.dataset.theme !== ui.mode) {
-    root.dataset.theme = ui.mode; render();
+  if (!THEME_CHOSEN && (mode === "light" || mode === "dark") && root.dataset.theme !== mode) {
+    root.dataset.theme = mode; render();
   }
-  if (/^#[0-9a-f]{6}$/i.test(ui.primary || "")) root.style.setProperty("--accent", ui.primary);
+  if (/^#[0-9a-f]{6}$/i.test(color || "")) root.style.setProperty("--accent", color);
 }
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const SERIES = () => [1,2,3,4,5,6,7,8].map(i => css("--s" + i));
@@ -305,7 +310,7 @@ function connect() {
       await rpc("server.connection.identify", { client_name: "phase-correction-panel",
         version: "1", type: "web", url: location.href });
     } catch (e) {}
-    mainsailTheme();
+    uiTheme();
     await initKlippy();
   };
   ws.onmessage = ev => {
@@ -1775,7 +1780,7 @@ document.getElementById("b-cal").onclick = async () => {
     "<li>Z moves to the calibration height first</li>" +
     "<li>The new profile is saved and enabled when it finishes" + (pc().previous !== undefined ? "; the current one is kept as the previous profile (Restore on the Overview)" : "") + "</li>" + NO_CANCEL() + "</ul>";
   const r0 = runState();
-  const ver = `<label class="toggle" style="margin:8px 0 4px"><input type="checkbox" id="cal-ver" ${r0.verified ? "" : "checked"}> Verify afterwards (+ about ${estMin("verify")} min, with the verification defaults)</label>`;
+  const ver = `<label class="toggle" style="margin:8px 0 4px"><input type="checkbox" id="cal-ver" checked> Verify afterwards (+ about ${estMin("verify")} min, with the verification defaults)</label>`;
   let after = false;
   if (await confirmRun("Start calibration?", text + ver + f.html + af.html, el => { f.bind(el); af.bind(el); el.querySelector("#cal-ver").onchange = e => { after = e.target.checked; }; after = el.querySelector("#cal-ver").checked; }, "Start calibration") && f.valid() && stillOk()) {
     // one script: Klipper runs the verification only when the calibration succeeded

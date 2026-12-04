@@ -5,13 +5,15 @@
 #   web/install-panel.sh            install (nginx location + sidebar item)
 #   web/install-panel.sh -u         remove both
 #
-#   NGINX_SITE=/etc/nginx/sites-available/fluidd  to pick the site file
+#   NGINX_SITE=/etc/nginx/sites-available/fluidd  the site file(s) to change
+#                    (default: every Mainsail and Fluidd site found, so
+#                    both ports serve the panel when both are installed)
 #   CONFIG_DIR=~/printer_data/config               Klipper config directory
 #   NO_NAVI=1                                      only the nginx part
 #   WEBCAM=1         also add it as a Mainsail webcam (HTML iframe) so it
 #                    can be shown inside the dashboard's webcam panel
 #
-# The nginx site file is backed up next to itself before any change.
+# Each nginx site file is backed up next to itself before any change.
 set -eu
 WEB_PATH=$(cd "$(dirname "$0")" && pwd)
 MOONRAKER=${MOONRAKER:-"http://localhost:7125"}
@@ -26,15 +28,11 @@ ICON="M16.5,21C13.5,21 12.31,16.76 11.05,12.28C10.14,9.04 9,5 7.5,5C4.11,5 4,11.
 if [ "$EUID" -eq 0 ]; then
     echo "[ERROR] do not run as root (sudo is used where needed)"; exit 1
 fi
-SITE=${NGINX_SITE:-}
-if [ -z "${SITE}" ]; then
-    for s in mainsail fluidd; do
-        if [ -f "/etc/nginx/sites-available/${s}" ]; then
-            SITE="/etc/nginx/sites-available/${s}"; break
-        fi
-    done
-fi
-[ -n "${SITE}" ] && [ -f "${SITE}" ] || {
+SITES=()
+for s in ${NGINX_SITE:-/etc/nginx/sites-available/mainsail /etc/nginx/sites-available/fluidd}; do
+    [ -f "${s}" ] && SITES+=("${s}")
+done
+[ "${#SITES[@]}" -gt 0 ] || {
     echo "[ERROR] nginx site file not found, set NGINX_SITE=..."; exit 1; }
 
 cam_uid() {
@@ -68,12 +66,13 @@ os.replace(path + ".tmp", path)
 EOF
 }
 
+# reload_nginx SITE BACKUP: restore the backup if the new config fails
 reload_nginx() {
     if sudo nginx -t 2>/dev/null; then
         sudo systemctl reload nginx
     else
-        echo "[ERROR] nginx config test failed, restoring backup"
-        sudo cp "$1" "${SITE}"
+        echo "[ERROR] nginx config test failed, restoring backup of $1"
+        sudo cp "$2" "$1"
         sudo nginx -t
         exit 1
     fi
@@ -89,13 +88,14 @@ remove_cam() {
 }
 
 if [ "${1:-}" = "-u" ]; then
-    if grep -q "${MARK}" "${SITE}"; then
+    for SITE in "${SITES[@]}"; do
+        grep -q "${MARK}" "${SITE}" || continue
         BAK="${SITE}.bak-phase-correction-$(date +%Y%m%d-%H%M%S)"
         sudo cp "${SITE}" "${BAK}"
         sudo sed -i "/${MARK} begin/,/${MARK} end/d" "${SITE}"
-        reload_nginx "${BAK}"
-        echo "[UNINSTALL] nginx location removed (backup ${BAK})"
-    fi
+        reload_nginx "${SITE}" "${BAK}"
+        echo "[UNINSTALL] nginx location removed from ${SITE} (backup ${BAK})"
+    done
     [ -f "${NAVI}" ] && navi 0 && echo "[UNINSTALL] sidebar item removed"
     remove_cam
     exit 0
@@ -107,6 +107,7 @@ if ! sudo -u www-data test -r "${WEB_PATH}/index.html" 2>/dev/null; then
     echo "       check the permissions of the parent directories (chmod o+x)"
 fi
 
+for SITE in "${SITES[@]}"; do
 if grep -q "${MARK}" "${SITE}"; then
     echo "[OK] nginx location already present in ${SITE}"
 else
@@ -131,9 +132,10 @@ open(out, "w").write(s[:m.start()] + block + s[m.start():])
 EOF
     sudo cp "${TMP}" "${SITE}"
     rm -f "${TMP}"
-    reload_nginx "${BAK}"
-    echo "[INSTALL] nginx: ${URL_PATH} -> ${WEB_PATH} (backup ${BAK})"
+    reload_nginx "${SITE}" "${BAK}"
+    echo "[INSTALL] nginx (${SITE}): ${URL_PATH} -> ${WEB_PATH} (backup ${BAK})"
 fi
+done
 
 if [ -z "${NO_NAVI:-}" ]; then
     navi 1
@@ -153,4 +155,5 @@ if [ -n "${WEBCAM:-}" ]; then
             && echo "[INSTALL] webcam entry '${NAME}' (HTML iframe)"
     fi
 fi
-echo "[DONE] Mainsail sidebar > ${NAME}, or http://<printer>${URL_PATH}"
+echo "[DONE] Mainsail sidebar > ${NAME}, or http://<printer>${URL_PATH}" \
+     "(Fluidd has no custom sidebar items: open the address or bookmark it)"

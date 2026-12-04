@@ -102,9 +102,19 @@ plugin versions) are not shown; run the command again.
 The panel also works in an iframe (e.g. a dashboard that embeds pages):
 it then drops its own *Printer* button and background, and its links back
 to the printer open in the whole window, or call
-`window.phaseCorrectionNavigate(path)` if the host page provides it. It
-follows Mainsail's light / dark mode and primary colour (from Moonraker's
-database) unless a theme was chosen with `?theme=light|dark`.
+`window.phaseCorrectionNavigate(path)` if the host page provides it.
+
+In any case the panel follows the light / dark mode and primary colour of
+the interface that serves it (Mainsail or Fluidd, from their settings in
+Moonraker's database), unless a theme was chosen with `?theme=light|dark`.
+
+## Fluidd
+
+The panel works the same in Fluidd, at `http://<printer>/phase-correction/`
+on Fluidd's address. When Mainsail and Fluidd are both installed (e.g.
+Mainsail on port 80, Fluidd on port 81), both nginx sites get it. Fluidd
+has no custom sidebar items, so open the address directly or bookmark it.
+With `WEBCAM=1` (see below) Fluidd can also show it as an iframe camera.
 
 ## Install
 
@@ -117,7 +127,7 @@ skips it). To install it separately, e.g. on another nginx site:
 
 The script (uses `sudo` for the nginx part):
 
-1. adds `location /phase-correction/` to the Mainsail (or Fluidd) nginx site,
+1. adds `location /phase-correction/` to every Mainsail and Fluidd nginx site,
    serving `~/klipper-phase-correction/web/`, after backing the site file up
    next to itself (`*.bak-phase-correction-<date>`), then tests and reloads
    nginx (it restores the backup if the test fails);
@@ -129,13 +139,14 @@ Open it from the sidebar, or directly at `http://<printer>/phase-correction/`.
 URL parameters: `?theme=light` for the light theme, `?tab=overview|calibration|verify`,
 and `?verify=<file>.json` / `?calibration=<file>.json` to open a given report (the overview shows it first).
 
-Options: `NGINX_SITE=/etc/nginx/sites-available/fluidd`,
+Options: `NGINX_SITE=/etc/nginx/sites-available/fluidd` (one or more site
+files instead of the Mainsail and Fluidd ones),
 `CONFIG_DIR=~/printer_data/config`, `MOONRAKER=http://localhost:7125`
 (another Moonraker instance), `NO_NAVI=1` (no sidebar item), `WEBCAM=1`
 (additionally register it as a Mainsail webcam of type HTML iframe, to show
 it inside the dashboard's webcam panel).
 
-Remove with `web/install-panel.sh -u` (removes the nginx block, the sidebar
+Remove with `web/install-panel.sh -u` (removes the nginx blocks, the sidebar
 item and the webcam entry).
 
 The page is served straight from the repository, so a Moonraker update of

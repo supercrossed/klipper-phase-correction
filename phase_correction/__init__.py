@@ -314,6 +314,13 @@ class PhaseCorrection:
         return out
 
     # setup -----------------------------------------------------------------
+    def _fw_version(self):
+        try:
+            return self.printer.get_start_args().get(
+                "software_version") or "version unknown"
+        except Exception:
+            return "version unknown"
+
     def _connect(self):
         self.toolhead = self.printer.lookup_object("toolhead")
         self._accel_chips = self._find_accel_chips()
@@ -327,8 +334,11 @@ class PhaseCorrection:
                    "syncemitter_get_stepcompress", "stepcompress_fill"):
             if not hasattr(flib, fn):
                 raise self.printer.config_error(
-                    "phase_correction: unsupported firmware (no %s) - needs "
-                    "Kalico v2026.11+ or Klipper v0.14+" % fn)
+                    "phase_correction: this Klipper/Kalico is too old (%s; "
+                    "no %s). Needs Klipper v0.14+ or Kalico v2026.11+ (main, "
+                    "or bleeding-edge-v2 updated since October 2026): update "
+                    "it in the update manager, then RESTART. See "
+                    "docs/troubleshooting.md." % (self._fw_version(), fn))
         if self.printer.lookup_object("motion_queuing", None) is None:
             raise self.printer.config_error(
                 "phase_correction: unsupported firmware (no motion_queuing)")
@@ -339,8 +349,8 @@ class PhaseCorrection:
             if not hasattr(kin[n], "_syncemitter"):
                 raise self.printer.config_error(
                     "phase_correction: unsupported firmware (stepper %s has "
-                    "no step generator hook) - needs Kalico v2026.11+ or "
-                    "Klipper v0.14+" % n)
+                    "no step generator hook; %s) - needs Kalico v2026.11+ "
+                    "or Klipper v0.14+" % (n, self._fw_version()))
             tmc = None
             for drv in TMC_DRIVERS:
                 tmc = self.printer.lookup_object("%s %s" % (drv, n), None)
