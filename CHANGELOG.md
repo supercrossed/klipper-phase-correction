@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+* **Settings tab** in the web panel: calibration / verification speed
+  points (add, remove, generate, automatic), toolhead speed limit,
+  acceleration, travel speed, margin, centre, Z height, model,
+  accelerometer, raw data and live view defaults, saved on the printer
+  (`settings.json`, no restart) with the source of each value shown. Also
+  `PHASE_CORRECTION_SETTINGS` and the API endpoint
+  `phase_correction/settings`; new options `live_speed`, `live_strokes`.
+
 ## 0.10.0 (2026-12-04)
 
 New tools for checking a setup; the correction itself is unchanged.

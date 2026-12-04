@@ -67,6 +67,9 @@ steppers: stepper_x, stepper_y
 #   command) as raw-<type>-<session>.npz next to the report, for a later
 #   analysis with tools/raw_lockin.py. About 5-15 MB per calibration;
 #   at most 160 MB are held per run. Old files are not deleted.
+#live_speed: 40
+#live_strokes: 24
+#   Defaults of PHASE_CORRECTION_LIVE (motor mm/s, strokes 2..400).
 
 # --- runtime behaviour (advanced; defaults scale with the motor) -----------
 #speed_min:
@@ -99,6 +102,23 @@ steppers: stepper_x, stepper_y
 #   Enables PHASE_CORRECTION_SET / _TABLE / _REF (manual tables, batch
 #   tests); see below.
 ```
+
+### Settings from the web panel
+
+The measurement settings (`calibration_speeds`, `verify_speeds`,
+`calibration_max_speed`, `calibration_accel`, `calibration_travel_speed`,
+`calibration_margin`, `calibration_center`, `calibration_z_height`,
+`calibration_model`, `accel_chip`, `keep_raw`, `live_speed`,
+`live_strokes`) can also be changed in the web panel's **Settings** tab or
+with `PHASE_CORRECTION_SETTINGS`. They are saved in
+`<results_dir>/settings.json` and apply from the next measurement, without
+a restart. Order: a command parameter (e.g. `SPEEDS=`) > the panel's
+setting > `printer.cfg` > the default. A value equal to `printer.cfg` is
+not stored; *Reset all* (or `PHASE_CORRECTION_SETTINGS RESET=1`) removes
+them all. A broken or invalid `settings.json` is ignored with a warning,
+it never stops Klipper. Everything that changes the correction itself
+(steppers, harmonics, fade, ...) stays in `printer.cfg`.
+
 
 ## Debug commands (`debug: True`)
 

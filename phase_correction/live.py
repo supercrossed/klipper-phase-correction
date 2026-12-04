@@ -10,8 +10,8 @@ import math
 
 from .measure import Runner, displacement_um
 
-LIVE_SPEED = 40.0     # motor mm/s: the largest gains on the test printer
-LIVE_STROKES = 24
+# SPEED / STROKES defaults: live_speed (40 mm/s motor speed, the largest
+# gains on the test printer) and live_strokes (24), settings.py
 LIVE_SWITCH = 2       # strokes per state: one in each direction
 MODES = ("alternate", "off", "on")
 
@@ -48,8 +48,8 @@ class LiveView(Runner):
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
         self.names = self.names[:1]       # one motor: STEPPER= or the first
-        self.speed = gcmd.get_float("SPEED", LIVE_SPEED, above=0.0)
-        self.strokes = gcmd.get_int("STROKES", LIVE_STROKES, minval=2,
+        self.speed = gcmd.get_float("SPEED", pc.live_speed, above=0.0)
+        self.strokes = gcmd.get_int("STROKES", pc.live_strokes, minval=2,
                                     maxval=400)
         self.switch = gcmd.get_int("SWITCH", LIVE_SWITCH, minval=1,
                                    maxval=20)

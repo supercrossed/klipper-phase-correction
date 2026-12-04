@@ -1,0 +1,94 @@
+# Unit tests for phase_correction/settings.py (no klippy, no numpy):
+#   python3 -m unittest tests/test_settings.py
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pc import load  # noqa: E402
+
+settings = load("settings")
+E = settings.SettingsError
+
+
+class Validate(unittest.TestCase):
+    def test_speeds(self):
+        self.assertEqual(settings.validate("calibration_speeds", "40, 20,20 280"),
+                         [20.0, 40.0, 280.0])
+        self.assertEqual(settings.validate("verify_speeds", [64, 20.5]),
+                         [20.5, 64.0])
+        for bad in ("a,b", [0.5], list(range(1, 17)), [2000]):
+            with self.assertRaises(E):
+                settings.validate("calibration_speeds", bad)
+
+    def test_auto(self):
+        self.assertIsNone(settings.validate("calibration_speeds", "auto"))
+        self.assertIsNone(settings.validate("calibration_center", None))
+        with self.assertRaises(E):
+            settings.validate("calibration_max_speed", None)
+
+    def test_numbers(self):
+        self.assertEqual(settings.validate("calibration_max_speed", "200"), 200.0)
+        with self.assertRaises(E):
+            settings.validate("calibration_max_speed", 10)
+        self.assertEqual(settings.validate("live_strokes", "24"), 24)
+        for bad in ("2.5", 1, 401):
+            with self.assertRaises(E):
+                settings.validate("live_strokes", bad)
+
+    def test_other(self):
+        self.assertEqual(settings.validate("calibration_center", "150, 120"),
+                         [150.0, 120.0])
+        self.assertIs(settings.validate("keep_raw", "1"), True)
+        self.assertIs(settings.validate("keep_raw", False), False)
+        self.assertEqual(settings.validate("accel_chip", " adxl345   toolhead"),
+                         "adxl345 toolhead")
+        for key, bad in (("calibration_model", "cubic"), ("keep_raw", "maybe"),
+                         ("calibration_center", "1"), ("nope", 1)):
+            with self.assertRaises(E):
+                settings.validate(key, bad)
+
+
+class MergeAndFile(unittest.TestCase):
+    def test_merge(self):
+        base = {"calibration_max_speed": (250.0, False),
+                "calibration_accel": (3000.0, True), "keep_raw": (False, False)}
+        v, src = settings.merge(base, {"keep_raw": True})
+        self.assertEqual(v, {"calibration_max_speed": 250.0,
+                             "calibration_accel": 3000.0, "keep_raw": True})
+        self.assertEqual(src, {"calibration_max_speed": "default",
+                               "calibration_accel": "printer.cfg",
+                               "keep_raw": "panel"})
+
+    def test_roundtrip_and_bad_entries(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "sub", settings.FILE)
+            self.assertEqual(settings.load(p), ({}, None))
+            settings.save(p, {"calibration_speeds": [20.0, 40.0],
+                              "calibration_center": None})
+            self.assertEqual(settings.load(p)[0],
+                             {"calibration_speeds": [20.0, 40.0],
+                              "calibration_center": None})
+            with open(p, "w") as f:
+                json.dump({"settings": {"keep_raw": True, "live_strokes": 1,
+                                        "bogus": 3}}, f)
+            ov, problem = settings.load(p)
+            self.assertEqual(ov, {"keep_raw": True})
+            self.assertIn("live_strokes", problem)
+            self.assertIn("bogus", problem)
+            with open(p, "w") as f:
+                f.write("{broken")
+            self.assertEqual(settings.load(p)[0], {})
+
+    def test_cfg_line(self):
+        self.assertEqual(settings.cfg_line("calibration_speeds", [20.0, 40.5]),
+                         "calibration_speeds: 20, 40.5")
+        self.assertEqual(settings.cfg_line("keep_raw", True), "keep_raw: True")
+        self.assertEqual(settings.cfg_line("calibration_center", None),
+                         "#calibration_center:")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -347,7 +347,7 @@ Other motors need other values: measure, do not copy.
 ## PHASE_CORRECTION_LIVE
 
 ```
-PHASE_CORRECTION_LIVE [STEPPER=<name>] [SPEED=40] [STROKES=24] [SWITCH=2]
+PHASE_CORRECTION_LIVE [STEPPER=<name>] [SPEED=] [STROKES=] [SWITCH=2]
     [MODE=alternate|off|on] [CENTER_X= CENTER_Y=] [Z_HEIGHT=] [ACCEL=]
     [ACCEL_CHIP=] [TRAVEL_SPEED=] [RAW=0|1]
 ```
@@ -359,6 +359,8 @@ the motor harmonics in µm, and the status object `live` (and the web
 panel's **Live** button) shows the RMS per harmonic for off and on and the
 change. About 1.5 s per stroke.
 
+* `SPEED` (motor mm/s) and `STROKES` default to `live_speed` (40) and
+  `live_strokes` (24).
 * `MODE=off` only watches the uncorrected motor (also without a
   calibration), `MODE=on` keeps the correction on.
 * Stop it after the current stroke with the panel's *Stop* button or
@@ -393,6 +395,7 @@ across and in Z, their ratios and warnings).
 | `PHASE_CORRECTION_SAVE [ADOPT=1]` | Save the tables to the configured profile. Each motor keeps the driver fingerprint it was calibrated with. `ADOPT=1` records the current setup for **every** motor with tables; check all listed differences first, and recalibrate a motor that really changed (`CALIBRATE STEPPER=`). |
 | `PHASE_CORRECTION_LOAD [FILE=]` | Load a profile (default: the configured `profile`). A relative `FILE=` is looked up in the results directory. The whole file is checked first; on any error (also a report or another JSON file) the previous tables stay. Motors that are not in the file keep their current tables. `SAVE` afterwards writes everything to the configured profile. |
 | `PHASE_CORRECTION_CLEAR [STEPPER=]` | Clear tables in memory. The saved profile comes back at the next restart; follow with `SAVE` to make it permanent. |
+| `PHASE_CORRECTION_SETTINGS [<OPTION>=<value>] [<OPTION>=default] [RESET=1]` | Show or change the measurement settings that the web panel's Settings tab edits (see [configuration](configuration.md#settings-from-the-web-panel)). Option names as in `printer.cfg`, e.g. `CALIBRATION_MAX_SPEED=200`, `CALIBRATION_SPEEDS=20,40,80`, `CALIBRATION_CENTER=auto`, `ACCEL_CHIP="adxl345 toolhead"`; `=default` goes back to `printer.cfg`. Refused while a measurement runs. |
 | `PHASE_CORRECTION_REFIT REPORT= [MODEL=static] [STEPPER=] [OUT=]` | Rebuild the tables from a saved `calibration-*.json` with another model, without moving the printer. Reports of another format (`schema`) are refused. Without `OUT=` the result is applied (then `SAVE`; refused while printing); with `OUT=name.json` it is written as a separate profile in the results directory, e.g. for a `VERIFY ARMS=` comparison. |
 
 ENABLE, DISABLE, LOAD, CLEAR, `STATUS MSCNT=1`, REFIT without `OUT=` and the

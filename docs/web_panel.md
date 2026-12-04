@@ -26,6 +26,15 @@ below).
   motor at one speed (chosen in the dialog) and shows the motor harmonics
   with the correction off and on as bars, updated after every stroke, with
   a *Stop* button ([live view](calibration.md#phase_correction_live)).
+* **Settings**: the measurement defaults, edited and saved on the printer
+  without a restart: calibration and verification speed points (add,
+  remove, generate log-spaced, or automatic; points above the toolhead
+  limit shown crossed out, estimated time), toolhead speed limit,
+  acceleration, travel speed, margin, centre, Z height, calibration model,
+  accelerometer, raw data and the live view defaults. Each value shows
+  where it comes from (*default*, *printer.cfg*, *panel*) and can be reset;
+  changes stay a draft until *Save*. See
+  [configuration](configuration.md#settings-from-the-web-panel).
 * **Overview**: per motor, the newest verified result (or the calibration's
   estimate if there is no verification yet), plus an off/on graph.
 * **Speed choice**: the Calibrate and Verify dialogs have a *Speeds*
@@ -149,7 +158,8 @@ If the file exists, append the object to its array.
 * Moonraker websocket on the same host: subscribes to the `phase_correction`
   status object and sends G-code through `printer.gcode.script`. The live
   view's *Stop* calls `printer.phase_correction.live_stop` (a Klipper API
-  endpoint that Moonraker forwards).
+  endpoint that Moonraker forwards); *Save* in Settings calls
+  `printer.phase_correction.settings` the same way.
 * Reports (`calibration-*.json`, `verify-*.json`) are read from
   `results_dir` through Moonraker's file API. That works only when
   `results_dir` is inside the config directory (the default).

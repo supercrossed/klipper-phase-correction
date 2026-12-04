@@ -156,6 +156,39 @@ table.data th, table.data td { padding: 3px 8px; text-align: right; border-botto
 table.data th:first-child, table.data td:first-child { text-align: left; }
 table.data th { color: var(--ink-2); font-weight: 600; }
 details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-top: 6px; }
+/* settings tab */
+.set input[type=number], .set input[type=text] { width: 76px; background: var(--surface-2); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font: inherit; }
+.set input:focus, .set select:focus { outline: none; border-color: var(--accent); }
+.set input.bad { border-color: var(--crit); }
+.set input.nar { width: 60px; }
+.fld { display: grid; grid-template-columns: minmax(130px, 190px) 1fr auto; gap: 4px 12px; align-items: center;
+  padding: 7px 0; border-top: 1px solid var(--grid); }
+.fld:first-of-type { border-top: 0; }
+.fld .lbl { font-weight: 600; font-size: 12.5px; }
+.fld .hint { grid-column: 2 / 4; color: var(--ink-2); font-size: 11.5px; }
+.fld .ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.src { font-size: 10.5px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; padding: 1px 7px;
+  border-radius: 999px; border: 1px solid var(--border); color: var(--ink-2); white-space: nowrap; }
+.src.panel { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.src.cfg { color: var(--ink); }
+.src.edit { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.rst { background: none; border: 0; color: var(--ink-2); cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; }
+.rst:hover { color: var(--accent); }
+.spd { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--border); background: var(--surface-2);
+  border-radius: 999px; padding: 1px 4px 1px 9px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.spd.skip { opacity: .45; text-decoration: line-through; }
+.spd button { background: none; border: 0; color: var(--ink-2); cursor: pointer; padding: 0 3px; font-size: 13px; line-height: 1; }
+.spd button:hover { color: var(--crit); }
+.spd.auto { padding-right: 9px; opacity: .7; }
+.savebar { position: sticky; bottom: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 9px 14px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.28); }
+.savebar.dirty { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
+.toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+pre.cfg { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--plane);
+  border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 6px 0 0; overflow: auto; }
+@media (max-width: 560px) { .fld { grid-template-columns: 1fr auto; } .fld .ctl { grid-column: 1 / 3; grid-row: 2; } .fld .hint { grid-column: 1 / 3; } }
 @media (max-width: 520px) {
   body { padding: 10px 12px 20px; }
   .tile .v { font-size: 22px; }
@@ -181,6 +214,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-
   <button class="tab" data-tab="overview">Overview</button>
   <button class="tab" data-tab="calibration">Calibration</button>
   <button class="tab" data-tab="verify">Verification</button>
+  <button class="tab" data-tab="settings">Settings</button>
 </div>
 <div id="view"></div>
 <div id="tip"></div>
@@ -213,7 +247,7 @@ const S = {
   stepper: {}, specSpeed: {}, lastReport: null, error: null,
 };
 try { S.tab = localStorage.getItem("ps-tab") || "overview"; } catch (e) {}
-{ const q = new URLSearchParams(location.search), t = q.get("tab"); if (["overview", "calibration", "verify"].includes(t)) S.tab = t;
+{ const q = new URLSearchParams(location.search), t = q.get("tab"); if (["overview", "calibration", "verify", "settings"].includes(t)) S.tab = t;
   // ?calibration=<file>.json / ?verify=<file>.json open that report (links)
   S.pin = {};
   for (const k of ["calibration", "verify"]) { const f = q.get(k); if (f && /^[\w.-]+\.json$/.test(f)) S.sel[k] = S.pin[k] = f; } }
@@ -277,7 +311,7 @@ async function initKlippy() {
       S.error = "Klipper has no [phase_correction] section."; render(); return;
     }
     const r = await rpc("printer.objects.subscribe", { objects: {
-      phase_correction: null, print_stats: ["state"], toolhead: ["homed_axes", "max_velocity"],
+      phase_correction: null, print_stats: ["state"], toolhead: ["homed_axes", "max_velocity", "axis_minimum", "axis_maximum"],
       idle_timeout: ["state"] } });
     S.status = r.status;
     await refreshFiles();
@@ -348,7 +382,8 @@ function onStatus(force) {
     S.lastReport = p.last_report;
   }
   const key = JSON.stringify([p.enabled, !!p.progress, p.profile_ok, p.broken, p.saved, p.active,
-    p.profile_problems, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes]);
+    p.profile_problems, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes,
+    S.tab === "settings" ? [p.settings, p.speeds] : 0]);
   const liveKey = JSON.stringify([p.progress, (p.recent || []).length, p.live]);
   if (force || key !== lastKey) { lastKey = key; lastLiveKey = liveKey; render(); }
   else if (liveKey !== lastLiveKey) { lastLiveKey = liveKey; renderLive(); }
@@ -671,11 +706,12 @@ function render() {
   if (!S.connected) html = `<div class="empty">Connecting to Moonraker…</div>`;
   else if (S.error) html = `<div class="errbox">${esc(S.error)}</div>`;
   else if (!S.klippyReady) html = `<div class="empty">Waiting for Klipper…</div>`;
-  else html = S.tab === "overview" ? viewOverview() : S.tab === "calibration" ? viewReportTab("calibration") : viewReportTab("verify");
+  else html = S.tab === "overview" ? viewOverview() : S.tab === "settings" ? viewSettings() : S.tab === "calibration" ? viewReportTab("calibration") : viewReportTab("verify");
   v.innerHTML = html;
   bindView();
   drawAll();
-  if (S.tab !== "overview") fillReport(S.tab);
+  if (S.tab === "settings") bindSettings();
+  else if (S.tab !== "overview") fillReport(S.tab);
   else fillOverview();
 }
 
@@ -1104,6 +1140,226 @@ function confirmRun(title, body, onOpen) {
     d.showModal();
   });
 }
+// ---------------------------------------------------------------- settings tab
+// Measurement settings: printer.cfg values with the panel's overrides
+// (phase_correction/settings.json, written by the plugin). Edits stay a
+// draft in the page until Save; a command parameter still overrides them.
+const SET_FIELDS = {
+  calibration_max_speed: { label: "Toolhead speed limit", unit: "mm/s", step: 5, min: 11,
+    hint: "Fastest toolhead speed of calibration and verification; faster points are skipped. max_velocity applies too." },
+  calibration_accel: { label: "Acceleration", unit: "mm/s²", step: 500, min: 1,
+    hint: "Of the measuring moves (motor), capped by max_accel. Higher: more room for fast points on a small bed." },
+  calibration_travel_speed: { label: "Travel speed", unit: "mm/s", step: 10, min: 1, hint: "Positioning moves between the measurements." },
+  calibration_margin: { label: "Margin to the axis limits", unit: "mm", step: 1, min: 0, hint: "The strokes keep this distance from the axis limits." },
+  calibration_center: { label: "Centre X, Y", unit: "mm", auto: "[resonance_tester] probe point, else the middle of the bed",
+    hint: "Where the strokes cross; the middle of the free bed area." },
+  calibration_z_height: { label: "Z height", unit: "mm", step: 1, min: 0, auto: "[resonance_tester] probe point Z, else 20",
+    hint: "Z during the measurements." },
+  calibration_model: { label: "Calibration model", options: ["table", "static"],
+    hint: "table: one point per speed (recommended). static: H1/H2 constant per direction." },
+  accel_chip: { label: "Accelerometer", auto: "from [resonance_tester], per motor axis", hint: "Used by all measurements." },
+  keep_raw: { label: "Keep raw data", hint: "Every measurement also writes raw-*.npz (5–15 MB each) for tools/raw_lockin.py." },
+  live_speed: { label: "Live view speed", unit: "mm/s", step: 5, min: 1, hint: "Motor speed of the Live button's dialog." },
+  live_strokes: { label: "Live view strokes", step: 2, min: 2, max: 400, hint: "Strokes of the Live button's dialog." },
+};
+const SET_SPEEDS = { calibration_speeds: "calibration", verify_speeds: "verify" };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function setServer() { return pc().settings || null; }
+function setDraft() {
+  const st = setServer();
+  if (!S.setDraft && st) S.setDraft = JSON.parse(JSON.stringify(st.values));
+  return S.setDraft;
+}
+function setDirty() {
+  const st = setServer(), d = S.setDraft;
+  return st && d ? Object.keys(st.values).filter(k => !same(st.values[k], d[k])) : [];
+}
+function srcBadge(key) {
+  const st = setServer(), d = setDraft();
+  if (!same(st.values[key], d[key])) return `<span class="src edit" title="not saved yet">edited</span>`;
+  const s = st.sources[key];
+  return s === "panel" ? `<span class="src panel" title="set here (settings.json), overrides printer.cfg">panel</span>`
+    : s === "printer.cfg" ? `<span class="src cfg" title="from printer.cfg">printer.cfg</span>`
+    : `<span class="src" title="built-in default">default</span>`;
+}
+function rstBtn(key) {
+  const st = setServer(), d = setDraft();
+  // back to printer.cfg / the default
+  return same(d[key], st.config[key]) ? "" :
+    `<button class="rst" data-rst="${key}" title="back to ${st.config[key] == null ? "automatic" : esc(fmtVal(st.config[key]))} (${st.sources[key] === "printer.cfg" || (st.sources[key] === "panel" && st.config[key] != null) ? "printer.cfg" : "default"})">↺</button>`;
+}
+function fmtVal(v) { return v == null ? "auto" : Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "on" : "off") : String(v); }
+function fld(key, ctl, more = "") {
+  const f = SET_FIELDS[key];
+  return `<div class="fld"><div class="lbl">${esc(f.label)}</div><div class="ctl">${ctl}</div><div class="row" style="gap:4px">${srcBadge(key)}${rstBtn(key)}</div>
+    <div class="hint">${esc(f.hint)}${f.auto ? ` Automatic: ${esc(f.auto)}.` : ""}${esc(more)}</div></div>`;
+}
+function numIn(key, v, extra = "") {
+  const f = SET_FIELDS[key];
+  return `<input type="number" data-k="${key}" value="${v == null ? "" : esc(v)}" step="${f.step || 1}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${extra}>${f.unit ? `<span class="muted">${esc(f.unit)}</span>` : ""}`;
+}
+function autoBox(key, isAuto) {
+  return `<label class="toggle"><input type="checkbox" data-auto="${key}" ${isAuto ? "checked" : ""}> automatic</label>`;
+}
+// speed lists: chips (crossed out = above the toolhead limit for some
+// motor), remove / add / generate, automatic = the plugin's defaults
+function speedEditor(key) {
+  const type = SET_SPEEDS[key], d = setDraft(), info = spInfo(type);
+  const isAuto = d[key] == null;
+  const list = isAuto ? info.def : d[key];
+  const lim = Math.min(d.calibration_max_speed, info.vmax || Infinity);
+  const runs = info.un.map(u => list.filter(v => v * u <= lim + 1e-9).length);
+  const min = Math.round(runs.reduce((a, b) => a + b, 0) * info.sec / 60);
+  const chips = list.map(v => {
+    const skip = info.un.some(u => v * u > lim + 1e-9);
+    const tip = `motor ${v} mm/s ≈ toolhead ${info.un.map(u => fmt(v * u, 0)).join(" / ")} mm/s${skip ? " · above the toolhead limit: skipped" : ""}`;
+    return `<span class="spd ${skip ? "skip" : ""} ${isAuto ? "auto" : ""}" title="${tip}">${v}${isAuto ? "" : `<button data-del="${key}" data-v="${v}" title="remove">×</button>`}</span>`;
+  }).join("");
+  const lo = list[0] || 20, hi = list[list.length - 1] || 280;
+  const g = (S.gen || {})[key] || { lo, hi, n: list.length || 12 };
+  const notes = [];
+  if (Math.max(...runs) < list.length) notes.push(`${list.length - Math.min(...runs)} point(s) above the toolhead limit ${fmt(lim, 0)} mm/s are skipped`);
+  if (list.some(v => v < 20)) notes.push("below 20 mm/s many points are skipped (weak signal)");
+  if (type === "calibration") notes.push(`above ~${fmt(1.25 * Math.max(...list.filter(v => info.un.every(u => v * u <= lim + 1e-9)), 1), 0)} mm/s motor speed the correction fades out`);
+  return `<div class="card"><div class="row" style="justify-content:space-between"><div>
+      <h3>${type === "calibration" ? "Calibration speeds" : "Verification speeds"}</h3>
+      <div class="sub" style="margin:0">${list.length} points × ${info.un.length} motor${info.un.length > 1 ? "s" : ""} · about ${min} min${type === "verify" ? " (3 repeats)" : ""} · motor speed</div></div>
+      <div class="row" style="gap:6px">${autoBox(key, isAuto)}${srcBadge(key)}${rstBtn(key)}</div></div>
+    ${speedStrip(list, lim, info)}
+    <div class="chips" style="margin-top:6px">${chips}</div>
+    ${isAuto ? `<div class="sub" style="margin:6px 0 0">Automatic: electrical ${type === "calibration" ? "25–350 Hz, 12 points" : "25–350 Hz, 8 points"} for this motor. Untick <i>automatic</i> or generate a list to change it.</div>` : `
+    <div class="sp-row"><span class="muted">Add</span><input type="number" data-add="${key}" min="1" max="1000" step="1" placeholder="mm/s" ${list.length >= info.maxPoints ? "disabled" : ""}>
+      <span class="muted">${list.length}/${info.maxPoints} points</span></div>`}
+    <div class="sp-row"><span class="muted">Generate</span><input type="number" data-gen="${key}" data-g="lo" class="nar" min="1" max="1000" value="${esc(g.lo)}"> –
+      <input type="number" data-gen="${key}" data-g="hi" class="nar" min="1" max="1000" value="${esc(g.hi)}"> mm/s,
+      <input type="number" data-gen="${key}" data-g="n" class="nar" min="1" max="${info.maxPoints}" value="${esc(g.n)}"> points
+      <button class="btn" data-genbtn="${key}" title="log-spaced points">Generate</button></div>
+    ${notes.length ? `<div class="muted small">${notes.map(esc).join(" · ")}</div>` : ""}</div>`;
+}
+// the points on a log speed axis; the part above the toolhead limit
+// (fastest motor) shaded
+function speedStrip(list, lim, info) {
+  const W = 600, H = 34, l = 8, r = 8, lo = Math.log(5), hi = Math.log(500);
+  const x = v => l + (W - l - r) * (Math.log(Math.min(500, Math.max(5, v))) - lo) / (hi - lo);
+  const cut = lim / Math.max(...info.un);
+  let g = `<line x1="${l}" x2="${W - r}" y1="20" y2="20" stroke="var(--axis)"/>`;
+  if (cut < 500) g += `<rect x="${x(cut)}" y="8" width="${W - r - x(cut)}" height="18" fill="var(--grid)" opacity=".8"><title>above the toolhead limit for the fastest motor</title></rect>`;
+  for (const t of [5, 10, 20, 50, 100, 200, 500]) g += `<line x1="${x(t)}" x2="${x(t)}" y1="20" y2="24" stroke="var(--axis)"/><text x="${x(t)}" y="33" text-anchor="middle" style="font-size:10px">${t}</text>`;
+  for (const v of list) g += `<circle cx="${x(v)}" cy="20" r="4.5" fill="${v * Math.max(...info.un) > lim + 1e-9 ? "var(--ink-2)" : "var(--accent)"}" stroke="var(--surface)" stroke-width="2"><title>${v} mm/s</title></circle>`;
+  return `<div class="chart" style="margin-top:6px"><svg viewBox="0 0 ${W} ${H + 2}" width="100%" height="${H + 2}" preserveAspectRatio="none">${g}</svg></div>`;
+}
+function viewSettings() {
+  const st = setServer();
+  if (!st) return `<div class="card empty">This plugin version has no settings in the panel; update it.</div>`;
+  const d = setDraft(), p = pc(), busy = !!p.progress;
+  const info = spInfo("calibration");
+  let h = `<div class="set">`;
+  if (st.problem) h += `<div class="warnbox">${esc(st.problem)}</div>`;
+  if (busy) h += `<div class="warnbox">A measurement is running; settings can be saved after it.</div>`;
+  h += `<div class="sub">Defaults for <b>Calibrate</b>, <b>Verify</b> and <b>Live</b>. Saved on the printer (<span class="muted" title="${esc(st.file)}">${esc(st.file.split("/").slice(-2).join("/"))}</span>) and used from the next measurement on, no restart. They override printer.cfg; a command parameter (e.g. <code>SPEEDS=</code>) overrides them.</div>`;
+  h += `<div class="grid2">${speedEditor("calibration_speeds")}${speedEditor("verify_speeds")}</div>`;
+  const c = d.calibration_center;
+  h += `<div class="grid2"><div class="card"><h3>Motion</h3>
+    ${fld("calibration_max_speed", numIn("calibration_max_speed", d.calibration_max_speed), info.vmax ? ` Now max_velocity = ${fmt(info.vmax, 0)} mm/s.` : "")}
+    ${fld("calibration_accel", numIn("calibration_accel", d.calibration_accel))}
+    ${fld("calibration_travel_speed", numIn("calibration_travel_speed", d.calibration_travel_speed))}
+    ${fld("calibration_margin", numIn("calibration_margin", d.calibration_margin))}
+    ${fld("calibration_center", autoBox("calibration_center", c == null) + (c == null ? "" :
+      `<input type="number" class="nar" data-k="calibration_center" data-i="0" value="${esc(c[0])}" step="1" title="X"><input type="number" class="nar" data-k="calibration_center" data-i="1" value="${esc(c[1])}" step="1" title="Y"><span class="muted">mm</span>`))}
+    ${fld("calibration_z_height", autoBox("calibration_z_height", d.calibration_z_height == null) + (d.calibration_z_height == null ? "" : numIn("calibration_z_height", d.calibration_z_height)))}
+  </div><div class="card"><h3>Analysis and data</h3>
+    ${fld("calibration_model", `<select data-k="calibration_model">${SET_FIELDS.calibration_model.options.map(o => `<option ${o === d.calibration_model ? "selected" : ""}>${o}</option>`).join("")}</select>`)}
+    ${fld("accel_chip", `<select data-k="accel_chip"><option value="" ${d.accel_chip == null ? "selected" : ""}>automatic</option>${uniq((st.accel_chips || []).concat(d.accel_chip ? [d.accel_chip] : [])).map(n => `<option ${n === d.accel_chip ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`)}
+    ${fld("keep_raw", `<label class="toggle"><input type="checkbox" data-k="keep_raw" ${d.keep_raw ? "checked" : ""}> write raw data</label>`)}
+    <h3 style="margin-top:12px">Live view</h3>
+    ${fld("live_speed", numIn("live_speed", d.live_speed))}
+    ${fld("live_strokes", numIn("live_strokes", d.live_strokes))}
+  </div></div>`;
+  const panel = Object.keys(st.values).filter(k => st.sources[k] === "panel");
+  if (panel.length) h += `<details class="card" style="padding:8px 14px"><summary>Make them permanent in printer.cfg (${panel.length} setting${panel.length > 1 ? "s" : ""} from the panel)</summary>
+    <div class="small muted" style="margin-top:6px">Optional: copy these lines into the <code>[phase_correction]</code> section and press <i>Reset all</i> here. Until then the panel values apply.</div>
+    <pre class="cfg">${esc(panel.sort().map(k => cfgLine(k, st.values[k])).join("\n"))}</pre></details>`;
+  const dirty = setDirty();
+  h += `<div class="savebar ${dirty.length ? "dirty" : ""}"><span class="${dirty.length ? "" : "muted"}" style="margin-right:auto">${dirty.length ? `${dirty.length} unsaved change${dirty.length > 1 ? "s" : ""}: ${esc(dirty.map(k => (SET_FIELDS[k] || {}).label || (k === "calibration_speeds" ? "calibration speeds" : "verification speeds")).join(", "))}` : panel.length ? `${panel.length} setting${panel.length > 1 ? "s" : ""} from the panel, the rest from printer.cfg / defaults` : "All settings from printer.cfg / defaults"}</span>
+    <span id="set-msg" class="small"></span>
+    <button class="btn" id="set-resetall" ${!panel.length || busy ? "disabled" : ""} title="remove all panel settings (back to printer.cfg / defaults)">Reset all</button>
+    <button class="btn" id="set-discard" ${dirty.length ? "" : "disabled"}>Discard</button>
+    <button class="btn primary" id="set-save" ${dirty.length && !busy ? "" : "disabled"}>Save</button></div>`;
+  return h + `</div>`;
+}
+function cfgLine(k, v) {
+  return v == null ? `#${k}:` : `${k}: ${Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "True" : "False") : v}`;
+}
+function renderSettings() {
+  const y = window.scrollY;
+  document.getElementById("view").innerHTML = viewSettings();
+  bindSettings();
+  window.scrollTo(0, y);
+}
+function bindSettings() {
+  const v = document.getElementById("view"), d = setDraft();
+  if (!d) return;
+  const st = setServer(), info = spInfo("calibration");
+  const num = x => { const n = parseFloat(x); return isFinite(n) ? n : null; };
+  v.querySelectorAll("[data-k]").forEach(el => el.onchange = () => {
+    const k = el.dataset.k;
+    if (el.type === "checkbox") d[k] = el.checked;
+    else if (el.tagName === "SELECT") d[k] = el.value === "" ? null : el.value;
+    else if (k === "calibration_center") { const c = (d[k] || [0, 0]).slice(); c[+el.dataset.i] = num(el.value) ?? 0; d[k] = c; }
+    else { const n = num(el.value); if (n == null) { el.classList.add("bad"); return; } d[k] = k === "live_strokes" ? Math.round(n) : n; }
+    renderSettings();
+  });
+  v.querySelectorAll("[data-auto]").forEach(el => el.onchange = () => {
+    const k = el.dataset.auto;
+    if (el.checked) d[k] = null;
+    else if (SET_SPEEDS[k]) d[k] = spInfo(SET_SPEEDS[k]).def.slice();
+    else if (k === "calibration_center") {
+      const t = S.status.toolhead || {}, lo = t.axis_minimum, hi = t.axis_maximum;
+      d[k] = lo && hi ? [Math.round((lo[0] + hi[0]) / 2), Math.round((lo[1] + hi[1]) / 2)] : [150, 150];
+    } else if (k === "calibration_z_height") d[k] = 20;
+    renderSettings();
+  });
+  v.querySelectorAll("[data-rst]").forEach(el => el.onclick = () => { const k = el.dataset.rst; d[k] = JSON.parse(JSON.stringify(st.config[k])); renderSettings(); });
+  v.querySelectorAll("[data-del]").forEach(el => el.onclick = () => {
+    const k = el.dataset.del, x = +el.dataset.v; d[k] = d[k].filter(s => s !== x);
+    if (!d[k].length) d[k] = null; renderSettings(); });
+  v.querySelectorAll("[data-add]").forEach(el => el.onchange = () => {
+    const k = el.dataset.add, x = num(el.value);
+    if (x == null || x < 1 || x > 1000) { el.classList.add("bad"); return; }
+    const r = x < 10 ? Math.round(10 * x) / 10 : Math.round(x);
+    d[k] = [...new Set((d[k] || []).concat([r]))].sort((a, b) => a - b).slice(0, info.maxPoints); renderSettings(); });
+  S.gen = S.gen || {};
+  v.querySelectorAll("[data-gen]").forEach(el => el.onchange = () => {
+    const k = el.dataset.gen, cur = d[k] || spInfo(SET_SPEEDS[k]).def;
+    S.gen[k] = Object.assign({ lo: cur[0], hi: cur[cur.length - 1], n: cur.length }, S.gen[k] || {}, { [el.dataset.g]: num(el.value) }); });
+  v.querySelectorAll("[data-genbtn]").forEach(el => el.onclick = () => {
+    const k = el.dataset.genbtn, cur = d[k] || spInfo(SET_SPEEDS[k]).def;
+    const g = Object.assign({ lo: cur[0], hi: cur[cur.length - 1], n: cur.length }, S.gen[k] || {});
+    const lo = Math.max(1, Math.min(g.lo, g.hi)), hi = Math.min(1000, Math.max(g.lo, g.hi)), n = Math.max(1, Math.min(info.maxPoints, Math.round(g.n || 1)));
+    const r = x => x < 10 ? Math.round(10 * x) / 10 : Math.round(x);
+    d[k] = [...new Set(n < 2 || lo === hi ? [r(lo)] : Array.from({ length: n }, (_, i) => r(lo * (hi / lo) ** (i / (n - 1)))))];
+    renderSettings(); });
+  const msg = t => { const m = document.getElementById("set-msg"); if (m) m.innerHTML = t; };
+  const send = async params => {
+    try {
+      const r = await rpc("printer.phase_correction.settings", params);
+      S.setDraft = null;
+      if (r && r.settings) S.status.phase_correction = Object.assign({}, pc(), { settings: r.settings });
+      renderSettings();
+      msg(`<span style="color:var(--good-ink)">saved${r && r.changed && r.changed.length ? "" : " (no change)"}</span>`);
+    } catch (e) { msg(`<span style="color:var(--crit)">${esc(e.message)}</span>`); }
+  };
+  document.getElementById("set-save").onclick = () => {
+    const set = {}; for (const k of setDirty()) set[k] = d[k];
+    send({ set });
+  };
+  document.getElementById("set-discard").onclick = () => { S.setDraft = null; renderSettings(); };
+  document.getElementById("set-resetall").onclick = async () => {
+    if (await confirmRun("Reset all panel settings?", "All settings go back to printer.cfg or the built-in defaults.", el => { document.getElementById("dlg-yes").textContent = "Reset"; }))
+      send({ reset: true });
+    document.getElementById("dlg-yes").textContent = "Start";
+  };
+}
 // ---------------------------------------------------------------- measuring speeds
 // The dialogs of Calibrate/Verify offer the speed points: a preset (quick /
 // standard / fine), the motor speed range, the toolhead speed limit
@@ -1178,7 +1434,7 @@ function spForm(type) {
     <div class="sp-row"><span class="muted">Toolhead limit</span><input type="number" id="sp-max" min="11" max="2000" step="5" value="${esc(st.max)}"> mm/s${info.vmax ? ` <span class="muted">(max_velocity ${fmt(info.vmax, 0)})</span>` : ""}</div>
     <div class="chips" id="sp-chips"></div>
     <div class="muted" id="sp-sum" style="margin-top:6px"></div>
-    <div class="sp-row"><a href="#" id="sp-reset">reset to ${info.configured ? "printer.cfg" : "defaults"}</a><span class="muted">click a speed to leave it out · motor speed${unTxt !== "1.00" ? `, toolhead = motor × ${esc(unTxt)}` : ""}</span></div>
+    <div class="sp-row"><a href="#" id="sp-reset">reset to the defaults</a> <a href="?tab=settings" title="change the defaults">(Settings)</a><span class="muted">click a speed to leave it out · motor speed${unTxt !== "1.00" ? `, toolhead = motor × ${esc(unTxt)}` : ""}</span></div>
   </details>`;
   const bind = el => {
     el.querySelectorAll("[data-preset]").forEach(c => c.onclick = () => { st.preset = c.dataset.preset; st.off = []; draw(el); });

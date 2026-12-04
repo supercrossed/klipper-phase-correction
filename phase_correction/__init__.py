@@ -21,7 +21,7 @@ import logging
 import os
 import time
 
-from . import core, models, plots, profiles, speeds, tables
+from . import core, models, plots, profiles, settings, speeds, tables
 from .actuators import capabilities
 from .profiles import MAX_TOTAL_MAG, NSPD, ProfileError
 from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
@@ -70,7 +70,6 @@ class PhaseCorrection:
         self.compression_error = config.getfloat(
             "compression_error", 0.000002, minval=0.0000005,
             maxval=STOCK_MAX_ERROR)
-        self.accel_chip = config.get("accel_chip", None)
         self.auto_enable = config.getboolean("auto_enable", True)
         # default next to printer.cfg, so multiple instances stay separate
         cfg_dir = os.path.dirname(os.path.abspath(os.path.expanduser(
@@ -87,8 +86,6 @@ class PhaseCorrection:
         self.results_root = (None, None) if rel.startswith("..") \
             else ("config", rel)
         self.debug = config.getboolean("debug", False)
-        # keep every stroke's accelerometer data (raw-*.npz) by default
-        self.keep_raw = config.getboolean("keep_raw", False)
 
         def floats(name, count=None):
             v = config.get(name, None)
@@ -103,24 +100,50 @@ class PhaseCorrection:
                 raise config.error("phase_correction: %s needs %d values"
                                    % (name, count))
             return vals
-        self.cal_cfg = {
-            "speeds": floats("calibration_speeds"),
-            "verify_speeds": floats("verify_speeds"),
-            "center": floats("calibration_center", 2),
-            "z_height": config.getfloat("calibration_z_height", None),
-            "max_speed": config.getfloat("calibration_max_speed", 250.0,
-                                         above=10.0),
-            "accel": config.getfloat("calibration_accel", 4000.0,
-                                     above=0.0),
-            "travel_speed": config.getfloat("calibration_travel_speed",
-                                            150.0, above=0.0),
-            "margin": config.getfloat("calibration_margin", 10.0,
-                                      minval=0.0),
-            "model": config.getchoice("calibration_model",
-                                      {m: m for m in models.MODELS},
-                                      "table"),
-        }
+        def speed_list(name):
+            v = floats(name)
+            if v is None:
+                return None
+            try:
+                return settings.validate(name, v)
+            except settings.SettingsError as e:
+                raise config.error("phase_correction: %s" % e)
+        # measurement settings: (printer.cfg value or default, set in
+        # printer.cfg); the web panel can override them (settings.py)
+        self.cfg_base = {}
+
+        def base(key, value):
+            self.cfg_base[key] = (value, config.get(key, None) is not None)
+        base("calibration_speeds", speed_list("calibration_speeds"))
+        base("verify_speeds", speed_list("verify_speeds"))
+        base("calibration_center", floats("calibration_center", 2))
+        base("calibration_z_height",
+             config.getfloat("calibration_z_height", None))
+        base("calibration_max_speed",
+             config.getfloat("calibration_max_speed", 250.0, above=10.0))
+        base("calibration_accel",
+             config.getfloat("calibration_accel", 4000.0, above=0.0))
+        base("calibration_travel_speed",
+             config.getfloat("calibration_travel_speed", 150.0, above=0.0))
+        base("calibration_margin",
+             config.getfloat("calibration_margin", 10.0, minval=0.0))
+        base("calibration_model",
+             config.getchoice("calibration_model",
+                              {m: m for m in models.MODELS}, "table"))
+        base("accel_chip", config.get("accel_chip", None))
+        # keep every stroke's accelerometer data (raw-*.npz) by default
+        base("keep_raw", config.getboolean("keep_raw", False))
+        base("live_speed", config.getfloat("live_speed", 40.0, above=0.0))
+        base("live_strokes",
+             config.getint("live_strokes", 24, minval=2, maxval=400))
+        self.settings_path = os.path.join(self.results_dir, settings.FILE)
+        self.overrides, self.settings_problem = settings.load(
+            self.settings_path)
+        if self.settings_problem:
+            logging.warning("phase_correction: %s", self.settings_problem)
         self._speed_status = None     # see speed_status()
+        self._accel_chips = []        # filled at connect
+        self.apply_settings()
         self.kinematics_name = config.getsection("printer").get(
             "kinematics", None, note_valid=False)
         self.enabled = False          # user state
@@ -166,10 +189,90 @@ class PhaseCorrection:
         webhooks = self.printer.lookup_object("webhooks")
         webhooks.register_endpoint("phase_correction/live_stop",
                                    self._handle_live_stop)
+        # the web panel's Settings tab (Moonraker: POST
+        # /printer/phase_correction/settings {"set": {...}, "reset": [...]})
+        webhooks.register_endpoint("phase_correction/settings",
+                                   self._handle_settings)
+        gcode.register_command("PHASE_CORRECTION_SETTINGS",
+                               self.cmd_SETTINGS,
+                               desc=self.cmd_SETTINGS_help)
+
+    # measurement settings (printer.cfg + web panel overrides) -------------
+    def apply_settings(self):
+        v, self.settings_sources = settings.merge(self.cfg_base,
+                                                  self.overrides)
+        self.settings_values = v
+        # read once by each measurement when it starts (measure.Runner)
+        self.cal_cfg = {
+            "speeds": v["calibration_speeds"],
+            "verify_speeds": v["verify_speeds"],
+            "center": v["calibration_center"],
+            "z_height": v["calibration_z_height"],
+            "max_speed": v["calibration_max_speed"],
+            "accel": v["calibration_accel"],
+            "travel_speed": v["calibration_travel_speed"],
+            "margin": v["calibration_margin"],
+            "model": v["calibration_model"],
+        }
+        self.accel_chip = v["accel_chip"]
+        self.keep_raw = v["keep_raw"]
+        self.live_speed = v["live_speed"]
+        self.live_strokes = v["live_strokes"]
+        self._speed_status = None
+
+    def change_settings(self, values=None, reset=()):
+        """Set ({key: value}, None = automatic) and/or reset (keys, or
+        True for all) panel overrides; validated as a whole, then saved.
+        -> list of changed keys."""
+        if self.progress is not None or self.calibrating is not None:
+            raise settings.SettingsError(
+                "not while a measurement is running")
+        new = dict(self.overrides)
+        if reset is True:
+            new = {}
+        else:
+            for key in reset:
+                if key not in settings.SCHEMA:
+                    raise settings.SettingsError("unknown setting %s" % key)
+                new.pop(key, None)
+        for key, value in (values or {}).items():
+            new[key] = settings.validate(key, value)
+        # a value equal to printer.cfg / the default is no override
+        for key in list(new):
+            if new[key] == self.cfg_base[key][0]:
+                del new[key]
+        changed = sorted(k for k in set(new) | set(self.overrides)
+                         if new.get(k, KeyError) !=
+                         self.overrides.get(k, KeyError))
+        if changed:
+            try:
+                settings.save(self.settings_path, new)
+            except OSError as e:
+                raise settings.SettingsError("cannot write %s (%s)"
+                                             % (self.settings_path, e))
+            self.overrides = new
+            self.settings_problem = None
+            self.apply_settings()
+        return changed
+
+    def settings_status(self):
+        return {"values": self.settings_values,
+                "sources": self.settings_sources,
+                "config": {k: v for k, (v, _) in self.cfg_base.items()},
+                "file": self.settings_path,
+                "problem": self.settings_problem,
+                "accel_chips": self._accel_chips}
+
+    def _find_accel_chips(self):
+        return sorted(name for name, _ in self.printer.lookup_objects()
+                      if name.split()[0] in (
+                          "adxl345", "lis2dw", "lis3dh", "mpu9250",
+                          "icm20948", "beacon"))
 
     # setup -----------------------------------------------------------------
     def _connect(self):
         self.toolhead = self.printer.lookup_object("toolhead")
+        self._accel_chips = self._find_accel_chips()
         kin = {s.get_name(): s
                for s in self.toolhead.get_kinematics().get_steppers()}
         # firmware compatibility first, before any stepper is wrapped
@@ -597,6 +700,61 @@ class PhaseCorrection:
     def set_live(self, live):
         self.live = live
 
+    def _handle_settings(self, web_request):
+        values = web_request.get_dict("set", {})
+        reset = web_request.get("reset", [])
+        if reset is not True and not isinstance(reset, list):
+            raise web_request.error("reset: a list of settings or true")
+        try:
+            changed = self.change_settings(values, reset)
+        except settings.SettingsError as e:
+            raise web_request.error(str(e))
+        if changed:
+            self._respond("phase correction settings changed (panel): %s"
+                          % ", ".join(changed))
+        web_request.send({"changed": changed,
+                          "settings": self.settings_status()})
+
+    cmd_SETTINGS_help = ("Measurement settings (as the web panel's Settings "
+                         "tab): list them, or <OPTION>=<value> / "
+                         "<OPTION>=default / RESET=1")
+
+    def cmd_SETTINGS(self, gcmd):
+        params = gcmd.get_command_parameters()
+        values, reset = {}, []
+        for k, v in params.items():
+            key = k.lower()
+            if key == "reset":
+                if v.strip() not in ("0", ""):
+                    reset = True
+                continue
+            if key not in settings.SCHEMA:
+                raise gcmd.error("unknown setting %s (one of: %s)" % (
+                    k, ", ".join(sorted(x.upper() for x in settings.SCHEMA))))
+            if v.strip().lower() == "default":
+                if reset is not True:
+                    reset.append(key)
+            else:
+                values[key] = v
+        if values or reset:
+            try:
+                changed = self.change_settings(values, reset)
+            except settings.SettingsError as e:
+                raise gcmd.error(str(e))
+            gcmd.respond_info("changed: %s" % (", ".join(changed) or
+                                               "nothing"))
+        lines = ["phase correction measurement settings (panel > "
+                 "printer.cfg > default; saved in %s):" % self.settings_path]
+        for key in sorted(settings.SCHEMA):
+            v = self.settings_values[key]
+            lines.append("  %s = %s  (%s)" % (
+                key, "auto" if v is None else
+                ", ".join("%g" % x for x in v) if isinstance(v, list)
+                else v, self.settings_sources[key]))
+        if self.settings_problem:
+            lines.append("  note: %s" % self.settings_problem)
+        gcmd.respond_info("\n".join(lines))
+
     cmd_LOAD_help = "Load a calibration profile (FILE= optional)"
 
     def cmd_LOAD(self, gcmd):
@@ -839,7 +997,8 @@ class PhaseCorrection:
                 "last_report": self.last_report,
                 "results_root": root,
                 "results_path": rel,
-                "speeds": self.speed_status()}
+                "speeds": self.speed_status(),
+                "settings": self.settings_status()}
 
     def speed_status(self):
         """Measuring speeds for the panels: what the config sets (motor
