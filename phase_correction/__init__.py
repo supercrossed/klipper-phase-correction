@@ -264,10 +264,13 @@ class PhaseCorrection:
                 "accel_chips": self._accel_chips}
 
     def _find_accel_chips(self):
+        # "adxl345", "adxl345 toolhead", "beacon" (not "beacon model x")
         return sorted(name for name, _ in self.printer.lookup_objects()
                       if name.split()[0] in (
                           "adxl345", "lis2dw", "lis3dh", "mpu9250",
-                          "icm20948", "beacon"))
+                          "icm20948", "beacon")
+                      and len(name.split()) <= 2
+                      and name.split()[0] != "beacon" or name == "beacon")
 
     # setup -----------------------------------------------------------------
     def _connect(self):
