@@ -7,6 +7,10 @@
 #   ./install.sh --no-moonraker   do not touch moonraker.conf
 #   ./install.sh -u               remove the link and the update entry
 #   ./install.sh --check          why Moonraker does not offer updates
+#   ./install.sh --version v0.9.0 install that release and pin Moonraker's
+#                                 updates to it (pinned_commit)
+#   ./install.sh --version main   back to the newest commit, no pin
+#   ./install.sh --force          also while a print or measurement runs
 # Klipper is not restarted: add (or remove) the [phase_correction] section in
 # printer.cfg first, then restart Klipper once. Moonraker is restarted (over
 # its API) only when moonraker.conf was changed.
@@ -15,22 +19,29 @@
 set -eu
 KLIPPER_PATH=${KLIPPER_PATH:-"${HOME}/klipper"}
 MOONRAKER=${MOONRAKER:-"http://localhost:7125"}
-SRC_PATH=$(cd "$(dirname "$0")" && pwd)
+# PC_SRC: the checkout, when this script runs from elsewhere (see --version)
+SRC_PATH=${PC_SRC:-$(cd "$(dirname "$0")" && pwd)}
 PKG=phase_correction
 LINK_TARGET="${SRC_PATH}/${PKG}"
 SECTION="[update_manager phase_correction]"
 BEGIN="# >>> phase_correction update entry (added by install.sh) >>>"
 END="# <<< phase_correction update entry <<<"
 
-UNINSTALL=0; MOONRAKER_REG=1; PANEL=0; CHECK=0
-for a in "$@"; do
-    case "$a" in
+UNINSTALL=0; MOONRAKER_REG=1; PANEL=0; CHECK=0; VERSION=""; FORCE=0
+while [ $# -gt 0 ]; do
+    case "$1" in
         -u) UNINSTALL=1 ;;
         --check) CHECK=1 ;;
         --no-moonraker) MOONRAKER_REG=0 ;;
         --panel) PANEL=1 ;;
-        *) echo "[ERROR] unknown option $a (see the header of $0)"; exit 1 ;;
+        --force) FORCE=1 ;;
+        --version)
+            [ $# -ge 2 ] || { echo "[ERROR] --version needs a tag (v0.9.0) or main"; exit 1; }
+            VERSION=$2; shift ;;
+        --version=*) VERSION=${1#--version=} ;;
+        *) echo "[ERROR] unknown option $1 (see the header of $0)"; exit 1 ;;
     esac
+    shift
 done
 
 if [ "$(id -u)" -eq 0 ]; then
@@ -87,6 +98,95 @@ restart_moonraker() {
 }
 backup() { cp -p "$1" "$1.bak-phase-correction-$(date +%Y%m%d-%H%M%S)"; }
 
+# Refuse while a print or a phase correction measurement runs: Moonraker
+# would restart Klipper after the update, and a changed plugin under a
+# running Klipper is only picked up at that restart anyway.
+check_idle() {
+    local q state busy
+    q=$(api GET "/printer/objects/query?print_stats=state&phase_correction=progress")
+    if [ -z "${q}" ]; then
+        echo "[WARN] Moonraker not reachable at ${MOONRAKER}: cannot check" \
+             "that the printer is idle"; return 0
+    fi
+    state=$(echo "${q}" | python3 -c '
+import sys, json
+s = json.load(sys.stdin).get("result", {}).get("status", {})
+busy = (s.get("phase_correction") or {}).get("progress")
+print(s.get("print_stats", {}).get("state", "?"), "measuring" if busy else "-")' \
+        2>/dev/null || echo "? -")
+    busy=${state#* }; state=${state%% *}
+    if [ "${state}" = printing ] || [ "${state}" = paused ] || [ "${busy}" = measuring ]; then
+        if [ "${FORCE}" = 1 ]; then
+            echo "[WARN] printer is ${state}${busy:+ / ${busy}}; --force given"
+        else
+            echo "[ERROR] the printer is busy (print: ${state}," \
+                 "phase correction: ${busy}); run again when it is idle" \
+                 "(or --force)"; exit 1
+        fi
+    fi
+}
+
+# --version: put the checkout on that tag (or back on the newest commit of
+# its branch); the branch stays checked out, Moonraker refuses detached heads
+checkout_version() {
+    local branch sha remote
+    branch=$(git -C "${SRC_PATH}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    if [ -z "${branch}" ] || [ "${branch}" = HEAD ]; then
+        echo "[ERROR] ${SRC_PATH} is not a git checkout on a branch"; exit 1
+    fi
+    if [ -n "$(git -C "${SRC_PATH}" status --porcelain --untracked-files=no)" ]; then
+        echo "[ERROR] ${SRC_PATH} has local changes; commit or discard" \
+             "them first (git -C ${SRC_PATH} status)"; exit 1
+    fi
+    remote=$(git -C "${SRC_PATH}" config "branch.${branch}.remote" || echo origin)
+    git -C "${SRC_PATH}" fetch --quiet --tags "${remote}" || \
+        echo "[WARN] git fetch ${remote} failed; using the tags and commits" \
+             "already in ${SRC_PATH}"
+    if [ "${VERSION}" = "${branch}" ] || [ "${VERSION}" = main ]; then
+        sha=$(git -C "${SRC_PATH}" rev-parse "${remote}/${branch}")
+        PIN=""
+    else
+        if ! sha=$(git -C "${SRC_PATH}" rev-parse -q --verify "refs/tags/${VERSION}^{commit}"); then
+            echo "[ERROR] no release ${VERSION}; available:" \
+                 "$(git -C "${SRC_PATH}" tag -l 'v*' --sort=-v:refname | head -8 | tr '\n' ' ')"
+            exit 1
+        fi
+        PIN=${sha}
+        if ! git -C "${SRC_PATH}" show "${sha}:install.sh" | grep -q -- '--version)'; then
+            echo "[NOTE] ${VERSION} is older than install.sh --version; to" \
+                 "return to the newest version later:"
+            UNPIN="PC_SRC=${SRC_PATH} bash <(git -C ${SRC_PATH} show ${remote}/${branch}:install.sh) --version main"
+            echo "  ${UNPIN}"
+        fi
+    fi
+    git -C "${SRC_PATH}" reset --quiet --hard "${sha}"
+    echo "[VERSION] ${SRC_PATH} at ${VERSION} ($(git -C "${SRC_PATH}" describe --tags --always))"
+}
+# Write (or drop) pinned_commit in our update entry
+set_pin() {
+    local conf
+    conf=$(moonraker_conf)
+    [ -f "${conf}" ] && grep -qF "${BEGIN}" "${conf}" || return 0
+    if grep -q "^pinned_commit: ${PIN:-none}\$" "${conf}"; then return 0; fi
+    if [ -z "${PIN}" ] && ! awk -v b="${BEGIN}" -v e="${END}" \
+            '$0==b{f=1} $0==e{f=0} f && /^pinned_commit:/{x=1} END{exit !x}' "${conf}"; then
+        return 0
+    fi
+    backup "${conf}"
+    awk -v b="${BEGIN}" -v e="${END}" -v pin="${PIN}" '
+        $0 == b { f = 1 }
+        f && /^pinned_commit:/ { next }
+        f && $0 == e { if (pin != "") print "pinned_commit: " pin; f = 0 }
+        { print }' "${conf}" > "${conf}.tmp" && mv "${conf}.tmp" "${conf}"
+    if [ -n "${PIN}" ]; then
+        echo "[MOONRAKER] updates pinned to ${VERSION} (${PIN:0:8}); back" \
+             "to the newest: ${UNPIN:-./install.sh --version main}"
+    else
+        echo "[MOONRAKER] update pin removed"
+    fi
+    restart_moonraker
+}
+
 # Add the [update_manager phase_correction] entry (once). Uses this
 # checkout's path and its git remote, so a deploy-key alias keeps working.
 register_moonraker() {
@@ -123,6 +223,7 @@ register_moonraker() {
         echo "managed_services: klipper"
         echo "info_tags:"
         echo "  desc=Phase correction (Klipper plugin)"
+        [ -z "${PIN:-}" ] || echo "pinned_commit: ${PIN}"
         echo "${END}"
     } >> "${conf}"
     echo "[MOONRAKER] added ${SECTION} to ${conf} (backup next to it)"
@@ -238,6 +339,7 @@ if [ "${CHECK}" = 1 ]; then
     if check_updates; then exit 0; else exit 1; fi
 fi
 
+[ "${FORCE}" = 1 ] || check_idle
 if [ "${UNINSTALL}" = 1 ]; then
     check_foreign "${LINK}"
     rm -f "${LINK}"
@@ -249,6 +351,8 @@ if [ "${UNINSTALL}" = 1 ]; then
     exit 0
 fi
 
+PIN=""; UNPIN=""
+[ -n "${VERSION}" ] && checkout_version
 check_foreign "${LINK}"
 # a second copy in klippy/extras would shadow or clash with the plugin link
 if [ "${DEST}" != "${KLIPPER_PATH}/klippy/extras" ]; then
@@ -267,6 +371,7 @@ ln -sfnT "${LINK_TARGET}" "${LINK}"
 rm -f "${LINK_TARGET}"/phase_sk*.so* "${LINK_TARGET}"/phase_sk*.tmp
 echo "[INSTALL] ${LINK} -> ${LINK_TARGET}"
 [ "${MOONRAKER_REG}" = 1 ] && register_moonraker
+[ "${MOONRAKER_REG}" = 1 ] && [ -n "${VERSION}" ] && set_pin
 [ "${PANEL}" = 1 ] && "${SRC_PATH}/web/install-panel.sh"
 echo "Next: add [phase_correction] to printer.cfg (see docs/configuration.md)," \
      "then restart Klipper while the printer is idle."

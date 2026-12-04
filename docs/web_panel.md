@@ -13,8 +13,8 @@ below).
 ## What it shows
 
 * **Status and buttons**: correction on/off, profile state (mismatch,
-  not calibrated), and the **Enable/Disable**, **Verify** and **Calibrate**
-  buttons. The measurement buttons are only active when all axes are homed
+  not calibrated), and the **Enable/Disable**, **Live**, **Verify** and
+  **Calibrate** buttons. The measurement buttons are only active when all axes are homed
   and nothing is printing; they ask for confirmation first. Enable/Disable
   acts at once.
 * **Live progress**: while `PHASE_CORRECTION_CALIBRATE` or
@@ -22,6 +22,10 @@ below).
   the point, speed, direction, ON/OFF state, remaining time and the console
   output. The graph fills in as points are measured. Mainsail's status line
   shows the same progress (`M117`-style message, needs `[display_status]`).
+* **Live view**: the **Live** button runs `PHASE_CORRECTION_LIVE` for one
+  motor at one speed (chosen in the dialog) and shows the motor harmonics
+  with the correction off and on as bars, updated after every stroke, with
+  a *Stop* button ([live view](calibration.md#phase_correction_live)).
 * **Overview**: per motor, the newest verified result (or the calibration's
   estimate if there is no verification yet), plus an off/on graph.
 * **Speed choice**: the Calibrate and Verify dialogs have a *Speeds*
@@ -143,13 +147,15 @@ If the file exists, append the object to its array.
 ## How it talks to the printer
 
 * Moonraker websocket on the same host: subscribes to the `phase_correction`
-  status object and sends G-code through `printer.gcode.script`.
+  status object and sends G-code through `printer.gcode.script`. The live
+  view's *Stop* calls `printer.phase_correction.live_stop` (a Klipper API
+  endpoint that Moonraker forwards).
 * Reports (`calibration-*.json`, `verify-*.json`) are read from
   `results_dir` through Moonraker's file API. That works only when
   `results_dir` is inside the config directory (the default).
 
 The page does nothing on its own. It only moves the printer when you press
-Verify or Calibrate and confirm. It connects to Moonraker without
+Live, Verify or Calibrate and confirm. It connects to Moonraker without
 credentials: if Moonraker requires a login, add your network to
 `trusted_clients`, otherwise the page cannot connect.
 

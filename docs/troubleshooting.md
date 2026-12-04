@@ -95,6 +95,26 @@ raise `ACCEL=`, set `CENTER_X`/`CENTER_Y` to the middle of the free area,
 lower `calibration_margin`, or accept it. Unmeasured top speeds are not
 corrected.
 
+**"no accelerometer data from [adxl345] (N samples in 0.4 s)"**
+The accelerometer was read for a moment at standstill before any motion
+and delivered nothing. Check it with `ACCELEROMETER_QUERY` and its wiring
+/ MCU; with several chips, check that the right one is used (`ACCEL_CHIP=`).
+"delivers only N samples/s" means the data is too sparse to measure the
+motor harmonics (a chip configured for a low rate, or a lossy connection).
+
+**Axes check warning**
+"WARNING: stepper_x: the motor harmonics are 2.3x stronger across the
+motor's direction than along it ... axes_map ... may be wrong". The
+strokes without correction are split into three directions: along the
+motor's toolhead direction (on CoreXY the diagonals), across it and Z. The
+motor error acts along the motor, so a working setup has most of it
+there. Check the accelerometer's `axes_map` (e.g. with
+`ACCELEROMETER_QUERY` while you tilt or push the toolhead along +X: the X
+reading should change in the positive direction), fix it, restart and
+calibrate again. A loose accelerometer mount or a toolhead that rocks
+around its carriage can also cause it; then the warning stays with a
+correct `axes_map`. The numbers are in the report under `axes_check`.
+
 **"cruise too short (N samples)"**
 The accelerometer delivered too few samples for one move. Check that the
 chip streams (`ACCELEROMETER_QUERY`) and that the bed is big enough for the

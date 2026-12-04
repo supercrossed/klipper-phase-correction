@@ -87,6 +87,8 @@ class PhaseCorrection:
         self.results_root = (None, None) if rel.startswith("..") \
             else ("config", rel)
         self.debug = config.getboolean("debug", False)
+        # keep every stroke's accelerometer data (raw-*.npz) by default
+        self.keep_raw = config.getboolean("keep_raw", False)
 
         def floats(name, count=None):
             v = config.get(name, None)
@@ -141,6 +143,8 @@ class PhaseCorrection:
         self.progress = None
         self.recent = []
         self.last_report = None
+        self.live = None              # PHASE_CORRECTION_LIVE result
+        self.live_stop = False        # stop request for the live view
         self.caps = {}                # stepper -> {capability: bool}
         self.printer.register_event_handler("klippy:connect", self._connect)
         self.printer.register_event_handler("klippy:ready", self._ready)
@@ -148,7 +152,7 @@ class PhaseCorrection:
                                             self._sync_mcu_position)
         gcode = self.printer.lookup_object("gcode")
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
-                "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT"]
+                "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE"]
         if self.debug:
             # tests and research: change the live state without calibration
             cmds += ["SET", "TABLE", "REF", "DIRECT_TEST"]
@@ -156,6 +160,12 @@ class PhaseCorrection:
             gcode.register_command("PHASE_CORRECTION_" + cmd,
                                    getattr(self, "cmd_" + cmd),
                                    desc=getattr(self, "cmd_%s_help" % cmd))
+        # the G-code queue is busy while the live view runs: its stop
+        # request comes over the API (Moonraker: POST
+        # /printer/phase_correction/live_stop)
+        webhooks = self.printer.lookup_object("webhooks")
+        webhooks.register_endpoint("phase_correction/live_stop",
+                                   self._handle_live_stop)
 
     # setup -----------------------------------------------------------------
     def _connect(self):
@@ -571,6 +581,22 @@ class PhaseCorrection:
     def cmd_VERIFY(self, gcmd):
         self._measure(gcmd, "verify", "Verification")
 
+    cmd_LIVE_help = ("Live view of the motor harmonics, correction off/on "
+                     "in turns (moves the printer): [STEPPER=] [SPEED=40] "
+                     "[STROKES=24] [SWITCH=2] [MODE=alternate|off|on]")
+
+    def cmd_LIVE(self, gcmd):
+        self._measure(gcmd, "live", "LiveView")
+
+    def _handle_live_stop(self, web_request):
+        running = bool(self.progress) and self.progress.get("mode") == "live"
+        if running:
+            self.live_stop = True
+        web_request.send({"stopping": running})
+
+    def set_live(self, live):
+        self.live = live
+
     cmd_LOAD_help = "Load a calibration profile (FILE= optional)"
 
     def cmd_LOAD(self, gcmd):
@@ -809,6 +835,7 @@ class PhaseCorrection:
                 "broken": self.broken,
                 "progress": self.progress,
                 "recent": self.recent,
+                "live": self.live,
                 "last_report": self.last_report,
                 "results_root": root,
                 "results_path": rel,

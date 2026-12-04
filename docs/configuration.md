@@ -62,6 +62,11 @@ steppers: stepper_x, stepper_y
 #   How measured points become tables: table (one point per speed) or
 #   static (H1/H2 constant per direction, H4/H8 tables). On the test
 #   printer static was slightly worse. See calibration.md.
+#keep_raw: False
+#   Keep the raw accelerometer data of every measurement (RAW=1 on each
+#   command) as raw-<type>-<session>.npz next to the report, for a later
+#   analysis with tools/raw_lockin.py. About 5-15 MB per calibration;
+#   at most 160 MB are held per run. Old files are not deleted.
 
 # --- runtime behaviour (advanced; defaults scale with the motor) -----------
 #speed_min:

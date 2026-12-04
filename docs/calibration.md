@@ -41,7 +41,7 @@
 PHASE_CORRECTION_CALIBRATE [STEPPER=<name>] [SPEEDS=<mm/s,...>]
     [HARMONICS=1,2,...] [CENTER_X= CENTER_Y=] [Z_HEIGHT=]
     [MAX_SPEED=<toolhead mm/s>] [ACCEL=<motor mm/s^2>] [ACCEL_CHIP=<name>]
-    [TRAVEL_SPEED=<mm/s>] [MODEL=table|static]
+    [TRAVEL_SPEED=<mm/s>] [MODEL=table|static] [RAW=0|1]
 ```
 
 All parameters are optional:
@@ -58,6 +58,7 @@ All parameters are optional:
 | `ACCEL_CHIP` | see [hardware](hardware.md#accelerometers) | |
 | `TRAVEL_SPEED` | `calibration_travel_speed` (150) | positioning moves |
 | `MODEL` | `calibration_model` (`table`) | see step 4 below |
+| `RAW` | `keep_raw` (0) | `1` also writes every stroke's accelerometer data as `raw-calibration-<session>.npz` (see [raw data](#raw-data)) |
 
 It takes about 7–8 min per motor on a 300 mm bed (14–16 min for two on the
 test printer).
@@ -103,7 +104,9 @@ What the choice means:
 The motion is planned like Shake&Tune's measurement macros:
 
 1. **Plan.** Choose the centre, Z and accelerometer (the console prints
-   them). Then solve each motor's direction from the kinematics: on CoreXY
+   them). Each accelerometer is read for 0.4 s at standstill first: with
+   no data the command stops before anything moves, and the measured
+   sample rate (printed) sets which harmonics are measurable. Then solve each motor's direction from the kinematics: on CoreXY
    motor A moves the toolhead along +X+Y, motor B along +X−Y. The speeds
    follow from the motor's electrical period, are capped by `MAX_SPEED`,
    and are fitted to the bed. Speeds that do not fit are skipped and
@@ -126,6 +129,12 @@ The motion is planned like Shake&Tune's measurement macros:
 
    Each stored point is a correction that was measured on the printer;
    candidates that measured worse are dropped.
+
+   The uncorrected strokes also feed an **axes check**: the motor error
+   moves the toolhead along the motor's direction, so its harmonics should
+   be strongest along it. If they are clearly stronger across it or in Z,
+   the accelerometer's `axes_map` is probably wrong and the console warns
+   (see [troubleshooting](troubleshooting.md#axes-check-warning)).
 3. **Analyse.** The electrical angle of every accelerometer sample is
    known. The lock-in amplitude of each harmonic is fitted with
    `a = d + G·c`, giving the motor's own error `d` and the system response
@@ -197,7 +206,7 @@ heat maps, curves per harmonic and the correction that was stored:
 ```
 PHASE_CORRECTION_VERIFY [STEPPER=] [SPEEDS=] [REPEATS=3] [ARMS=off,on]
     [FORCE=1] [CENTER_X= CENTER_Y=] [Z_HEIGHT=] [MAX_SPEED=] [ACCEL=]
-    [ACCEL_CHIP=] [TRAVEL_SPEED=]
+    [ACCEL_CHIP=] [TRAVEL_SPEED=] [RAW=0|1]
 ```
 
 An independent measurement: new runs in randomised, interleaved ON/OFF
@@ -334,6 +343,45 @@ printer (Voron Trident, OMC 17HS19-2504S-H, 64 µsteps):
   the table itself and also shows with the correction off.
 
 Other motors need other values: measure, do not copy.
+
+## PHASE_CORRECTION_LIVE
+
+```
+PHASE_CORRECTION_LIVE [STEPPER=<name>] [SPEED=40] [STROKES=24] [SWITCH=2]
+    [MODE=alternate|off|on] [CENTER_X= CENTER_Y=] [Z_HEIGHT=] [ACCEL=]
+    [ACCEL_CHIP=] [TRAVEL_SPEED=] [RAW=0|1]
+```
+
+A quick look at one motor (default: the first configured) at one motor
+speed: strokes back and forth through the centre, the correction switched
+off and on every `SWITCH` strokes. After every stroke the console prints
+the motor harmonics in µm, and the status object `live` (and the web
+panel's **Live** button) shows the RMS per harmonic for off and on and the
+change. About 1.5 s per stroke.
+
+* `MODE=off` only watches the uncorrected motor (also without a
+  calibration), `MODE=on` keeps the correction on.
+* Stop it after the current stroke with the panel's *Stop* button or
+  `POST /printer/phase_correction/live_stop` (the G-code queue is busy
+  while it runs, so a G-code cannot stop it). An emergency stop works too.
+* The correction state from before is restored afterwards.
+* A few strokes at one speed are not a verification: use
+  `PHASE_CORRECTION_VERIFY` for numbers with confidence intervals. With
+  `RAW=1` it also writes `live-<session>.json` and the raw data.
+
+## Raw data
+
+With `RAW=1` (or `keep_raw: True`) CALIBRATE, VERIFY, CALIBRATE_LUT and
+LIVE keep every stroke's accelerometer samples and write them as
+`raw-<type>-<session>.npz` next to the report (the report's `raw` field
+names it). Each stroke has the sample times, the acceleration in X/Y/Z
+(after `axes_map`), the motor's electrical angle and position, plus the
+motor, speed, direction and what was measured (probe correction, arm,
+repeat). `tools/raw_lockin.py` analyses a file again without the printer:
+the lock-in per harmonic and the axes check per stroke, grouped like the
+report ([tools](tools.md)). Reports also contain `accel_rates` (samples/s
+per accelerometer) and `axes_check` (per motor: median displacement along,
+across and in Z, their ratios and warnings).
 
 ## Other commands
 

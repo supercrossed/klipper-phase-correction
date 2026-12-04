@@ -10,6 +10,25 @@
   [docs/how_it_works.md](docs/how_it_works.md).
 * `tools/readme_figures.py` regenerates the README figures from a
   verification report.
+* **`PHASE_CORRECTION_LIVE`**: one motor at one speed, strokes back and
+  forth with the correction off and on in turns; the motor harmonics per
+  state after every stroke in the console, the status (`live`) and the web
+  panel (new **Live** button with bars and a Stop button). Stop request:
+  `POST /printer/phase_correction/live_stop`.
+* **Axes check**: the strokes without correction (calibration baseline,
+  verification `off`, live `off`) are split into the motor's direction,
+  across it and Z; a console warning points to a probably wrong
+  `axes_map`. Reports carry it as `axes_check`.
+* **Accelerometer check before any motion**: every measurement reads each
+  accelerometer for 0.4 s at standstill, stops with a clear error when no
+  data comes, and uses the measured sample rate for the measurable band
+  from the first point. Reports carry `accel_rates`.
+* **Raw data**: `RAW=1` on every measurement (or `keep_raw: True`) writes
+  every stroke's accelerometer data as `raw-<type>-<session>.npz`;
+  `tools/raw_lockin.py` analyses it again offline.
+* `install.sh --version <tag>` installs a release and pins Moonraker's
+  update entry to it (`pinned_commit`); `--version main` goes back.
+  `install.sh` refuses to run while printing or measuring (`--force`).
 
 ## 0.9.0 (2026-12-04)
 

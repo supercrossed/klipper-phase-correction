@@ -113,7 +113,8 @@ class LutCalibration(Runner):
                             self.progress(n, v, sgn)
                             pc.idle()
                             x = lut.apply_offset(n, t)[H]
-                            cap = self.cruise(m, v, sgn, delta)
+                            cap = self.cruise(m, v, sgn, delta, tag={
+                                "lut_h%d" % H: x})
                             z, nz, _ = self.lockin(m, cap, v, [H])
                             xs.append(x)
                             zs.append(z[H])

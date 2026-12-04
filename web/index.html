@@ -172,6 +172,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-
   <span id="status" class="pill"><span class="dot"></span><span>connecting…</span></span>
   <div class="btns">
     <button class="btn" id="b-toggle" disabled>Enable</button>
+    <button class="btn" id="b-live" disabled>Live</button>
     <button class="btn" id="b-verify" disabled>Verify</button>
     <button class="btn primary" id="b-cal" disabled>Calibrate</button>
   </div>
@@ -341,15 +342,14 @@ function onStatus(force) {
   const p = pc();
   if (p.last_report && p.last_report !== S.lastReport) {
     if (S.lastReport !== null) {
-      const t = p.last_report.startsWith("verify") ? "verify" : "calibration";
-      S.sel[t] = p.last_report;
-      refreshFiles().then(render);
+      const t = p.last_report.startsWith("verify") ? "verify" : p.last_report.startsWith("calibration") ? "calibration" : null;
+      if (t) { S.sel[t] = p.last_report; refreshFiles().then(render); }
     }
     S.lastReport = p.last_report;
   }
   const key = JSON.stringify([p.enabled, !!p.progress, p.profile_ok, p.broken, p.saved, p.active,
     p.profile_problems, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes]);
-  const liveKey = JSON.stringify([p.progress, (p.recent || []).length]);
+  const liveKey = JSON.stringify([p.progress, (p.recent || []).length, p.live]);
   if (force || key !== lastKey) { lastKey = key; lastLiveKey = liveKey; render(); }
   else if (liveKey !== lastLiveKey) { lastLiveKey = liveKey; renderLive(); }
 }
@@ -366,6 +366,7 @@ function renderLive() {
 }
 function liveHtml() {
   const p = pc();
+  if ((p.progress && p.progress.mode === "live") || (!p.progress && p.live)) return viewLiveHarm(p);
   return p.progress ? viewLive(p) : (p.recent || []).length ? viewLive(p, true) : "";
 }
 
@@ -520,7 +521,7 @@ function drawBars(spec, w, h, id) {
   const all = spec.series.flatMap(s => s.values.flatMap(v => [v.y, v.lo, v.hi])).filter(v => v != null && isFinite(v));
   let y0 = Math.min(0, ...all), y1 = Math.max(0, ...all);
   const t0 = niceTicks(y0, y1, 4), st = t0.length > 1 ? t0[1] - t0[0] : 1;
-  y0 = Math.floor(y0 / st - 1e-9) * st; y1 = Math.ceil(y1 / st + 1e-9) * st;
+  y0 = Math.floor(y0 / st + 1e-9) * st; y1 = Math.ceil(y1 / st - 1e-9) * st;
   const sy = scale("lin", y0, y1, h - m.b, m.t);
   const bw = (w - m.l - m.r) / cats.length;
   let g = "";
@@ -635,7 +636,7 @@ function statusPill() {
   else if (!S.klippyReady) { txt = "Klipper not ready"; cls = "warn"; }
   else if (S.error) { txt = "not configured"; cls = "warn"; }
   else if (p.broken) { txt = "error"; cls = "crit"; }
-  else if (p.progress) { txt = p.progress.mode === "verification" ? "verifying" : "measuring"; cls = "run"; }
+  else if (p.progress) { txt = { verification: "verifying", live: "live view" }[p.progress.mode] || "measuring"; cls = "run"; }
   else if (p.enabled) { txt = "active"; cls = "good"; }
   else if (p.profile_ok === false) { txt = "profile mismatch"; cls = "warn"; }
   else if (!p.saved) { txt = "not calibrated"; cls = "warn"; }
@@ -650,6 +651,8 @@ function buttons() {
   const homed = ["x", "y", "z"].every(a => ha.includes(a));
   const ok = S.connected && S.klippyReady && !S.error && !p.broken;
   const bt = document.getElementById("b-toggle"), bv = document.getElementById("b-verify"), bc = document.getElementById("b-cal");
+  const bl = document.getElementById("b-live");
+  bl.disabled = !ok || busy || printing || !homed;
   bt.textContent = p.enabled ? "Disable" : "Enable";
   bt.disabled = !ok || busy || (!p.enabled && !p.saved);
   bv.disabled = !ok || busy || printing || !homed || !p.saved;
@@ -657,6 +660,7 @@ function buttons() {
   const why = !homed ? "Home all axes (G28) first" : printing ? "Printer is printing" : busy ? "Measurement running" : "";
   bv.title = why || (!p.saved ? "Calibrate first" : "Measure vibration with phase correction on vs off");
   bc.title = why || "Calibrate phase correction";
+  bl.title = why || "Live view: one motor at one speed, correction off/on in turns";
 }
 function render() {
   statusPill(); buttons();
@@ -753,6 +757,45 @@ function viewLive(p, done) {
   if (S.log.length) h += `<details ${done ? "" : "open"}><summary>Console</summary><div class="console" id="console">${esc(S.log.slice(-60).join("\n"))}</div></details>`;
   return h + `</div>`;
 }
+// PHASE_CORRECTION_LIVE: harmonics per state, last stroke, stop button
+function viewLiveHarm(p) {
+  const L = p.live || {}, pr = p.progress && p.progress.mode === "live" ? p.progress : null;
+  const running = !!pr;
+  if (!running) S.liveStopping = false;
+  const hs = (L.harmonics || []).map(String);
+  const t = L.total || {};
+  let h = `<div class="card"><div class="row" style="justify-content:space-between"><div>`;
+  h += `<h3>Live view${L.stepper || (pr && pr.stepper) ? " · " + esc(L.stepper || pr.stepper) : ""}${running ? "" : " · finished"}</h3>`;
+  h += `<div class="sub" style="margin:0">${fmt(L.speed != null ? L.speed : pr && pr.speed, 0)} mm/s motor speed · stroke ${L.stroke || 0} of ${L.strokes || (pr && pr.total) || "?"}${running && L.state ? ` · correction <b>${esc(L.state)}</b>` : ""}</div></div>`;
+  h += `<div style="text-align:right"><div class="big">${t.change != null ? pct(t.change) : "…"}</div><div class="muted small">motor harmonics on vs off</div></div></div>`;
+  if (running) {
+    const frac = pr.total ? (pr.index - 1) / pr.total : 0;
+    h += `<div class="progress"><div style="width:${(100 * frac).toFixed(1)}%"></div></div>`;
+  }
+  if (hs.length) {
+    const ser = [["off", "phase correction off", css("--off")], ["on", "phase correction on", css("--on")]]
+      .filter(([k]) => (L.n || {})[k]);
+    const last = L.last || {};
+    h += legend(ser.map(([, label, color]) => ({ label, color, sq: true })));
+    h += chart({ type: "bars", categories: hs.map(x => "H" + x), height: 200, yLabel: "vibration [µm]", yFmt: v => fmt(v, 1),
+      series: ser.map(([k, label, color]) => ({ name: label, color, values: hs.map(x => {
+        const y = (L[k] || {})[x];
+        return y == null ? null : { y, tip: `H${x} ${label}: ${fmt(y, 2)} µm (${L.n[k]} strokes)${L.state === k && last[x] != null ? ` · last stroke ${fmt(last[x], 2)} µm` : ""}` };
+      }) })) });
+    h += `<div class="kv" style="margin-top:6px"><span class="k">All harmonics</span><span>off ${t.off != null ? fmt(t.off, 2) + " µm" : "–"} · on ${t.on != null ? fmt(t.on, 2) + " µm" : "–"}</span>
+      <span class="k">Strokes</span><span>${(L.n || {}).off || 0} off · ${(L.n || {}).on || 0} on</span></div>`;
+  } else h += `<div class="sub">Waiting for the first stroke…</div>`;
+  if (running) h += `<div class="btns" style="justify-content:flex-end;margin-top:8px"><button class="btn" id="b-live-stop" ${S.liveStopping ? "disabled" : ""}>${S.liveStopping ? "Stopping…" : "Stop after this stroke"}</button></div>`;
+  else h += `<div class="sub" style="margin-top:8px">A few strokes at one speed: a quick look. <b>Verify</b> measures all speeds with confidence intervals.</div>`;
+  if (S.log.length) h += `<details><summary>Console</summary><div class="console" id="console">${esc(S.log.slice(-60).join("\n"))}</div></details>`;
+  return h + `</div>`;
+}
+document.addEventListener("click", async e => {
+  if (!e.target || e.target.id !== "b-live-stop") return;
+  S.liveStopping = true; renderLive();
+  try { await rpc("printer.phase_correction.live_stop", {}); }
+  catch (err) { S.liveStopping = false; alert(err.message); renderLive(); }
+});
 async function fillOverview() {
   const el = document.getElementById("ov-latest");
   if (!el) return;
@@ -1172,6 +1215,35 @@ document.getElementById("b-cal").onclick = async () => {
   if (await confirmRun("Start calibration?", text + f.html, f.bind) && f.valid()) {
     S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_CALIBRATE" + f.args());
   }
+};
+document.getElementById("b-live").onclick = async () => {
+  const p = pc(), steppers = p.steppers || [];
+  let st = {};
+  try { st = JSON.parse(localStorage.getItem("ps-live")) || {}; } catch (e) {}
+  st = Object.assign({ stepper: steppers[0], speed: 40, strokes: 24 }, st);
+  if (!steppers.includes(st.stepper)) st.stepper = steppers[0];
+  const calibrated = n => !(p.profile_problems || {})[n] && !!p.saved;
+  const text = "One motor runs strokes back and forth through the bed centre at one speed; the correction " +
+    "switches off and on every two strokes and the chart shows the motor harmonics of both states as they come in." +
+    "<ul><li><b>Whole bed clear</b>, all axes homed</li><li>Stop it here at any time (after the current stroke)</li>" +
+    "<li>The correction state is restored afterwards</li></ul>" +
+    `<div class="sp-row"><span class="muted">Motor</span><select id="lv-st">${steppers.map(n => `<option ${n === st.stepper ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>` +
+    `<div class="sp-row"><span class="muted">Motor speed</span><input type="number" id="lv-v" min="5" max="400" step="5" value="${esc(st.speed)}"> mm/s</div>` +
+    `<div class="sp-row"><span class="muted">Strokes</span><input type="number" id="lv-n" min="2" max="400" step="2" value="${esc(st.strokes)}"></div>` +
+    `<div class="muted small" id="lv-note"></div>`;
+  const read = el => ({ stepper: el.querySelector("#lv-st").value, speed: parseFloat(el.querySelector("#lv-v").value), strokes: parseInt(el.querySelector("#lv-n").value, 10) });
+  let body = null;
+  const check = () => {
+    const r = read(body), okv = r.speed >= 5 && r.speed <= 400 && r.strokes >= 2 && r.strokes <= 400;
+    body.querySelector("#lv-note").textContent = !calibrated(r.stepper) ? "No usable calibration for this motor: only the uncorrected vibration is shown (MODE=off)." : "";
+    document.getElementById("dlg-yes").disabled = !okv;
+  };
+  const go = await confirmRun("Start live view?", text, el => { body = el; el.querySelectorAll("input,select").forEach(i => i.oninput = check); check(); });
+  if (!go || !body) return;
+  const r = read(body);
+  try { localStorage.setItem("ps-live", JSON.stringify(r)); } catch (e) {}
+  S.log = []; S.liveStopping = false; setTab("overview");
+  gcode(`PHASE_CORRECTION_LIVE STEPPER=${r.stepper} SPEED=${r.speed} STROKES=${r.strokes}${calibrated(r.stepper) ? "" : " MODE=off"}`);
 };
 document.getElementById("b-verify").onclick = async () => {
   const f = spForm("verify");

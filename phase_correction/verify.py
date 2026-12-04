@@ -335,8 +335,10 @@ class Verification(Runner):
                                           repeats=self.repeats,
                                           speeds=[p[0] for p in
                                                   plans[name]])
-                            cap = self.cruise(m, v, sgn, delta)
-                            z, nz, idx = self.lockin(m, cap, v, hs)
+                            cap = self.cruise(m, v, sgn, delta, tag={
+                                "arm": arm, "rep": rep})
+                            z, nz, idx = self.lockin(m, cap, v, hs,
+                                                     axes=arm == "off")
                             dh = {h: (displacement_um(z[h], h, v, m.period)
                                       if m.measurable(h, v) else 0.0)
                                   for h in hs}
@@ -462,7 +464,7 @@ class Verification(Runner):
             lines.append("report %s (+ .png)" % path)
         except self.printer.command_error as e:
             lines.append("report NOT WRITTEN (%s)" % e)
-        note = self.current_note()
-        if note:
-            lines.append(note)
+        for note in (self.current_note(), self.axes_note()):
+            if note:
+                lines.append(note)
         self.info("\n".join(lines))

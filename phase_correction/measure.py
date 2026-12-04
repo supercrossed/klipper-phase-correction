@@ -17,6 +17,7 @@ import numpy as np
 
 from .actuators import has_field
 from .plots import plot
+from .raw import RawStore
 from .speeds import MAX_SPEEDS, default_speeds
 
 # noise floor of the lock-in: the same demodulation at orders between the
@@ -35,6 +36,16 @@ ACCEL_OBJECTS = ("adxl345", "lis2dw", "lis3dh", "mpu9250", "icm20948",
                  "beacon")
 VEL_HALF_WINDOW = 0.005  # s, speed estimate for the cruise detection
 CS_POLL = 0.025       # s between DRV_STATUS reads while a cruise runs
+PREFLIGHT_S = 0.4     # s of accelerometer data read before a measurement
+PREFLIGHT_MIN_RATE = 400.0   # samples/s below which the data is unusable
+
+# axes check: the motor error moves the toolhead along the motor's direction,
+# so its harmonics show up mostly along it.  Much more of them across that
+# direction, or in Z, points to a wrong axes_map of the accelerometer
+AXES_ACROSS_WARN = 1.5   # median across/along ratio that warns
+AXES_Z_WARN = 2.0        # median z/along ratio that warns
+AXES_SNR = 3.0           # a point counts when a direction stands above noise
+AXES_MIN_POINTS = 3
 
 
 # report format: 3 is the first public one.  Readers check it: a verify
@@ -167,6 +178,58 @@ def displacement_um(z, h, v, period):
     return 1000.0 * abs(z) / (2 * math.pi * f) ** 2
 
 
+def axes_lockin(xyz, theta, u, harmonics, v, period, fmax):
+    """The measurable motor harmonics in three directions: along the
+    toolhead motion of the motor, across it in the XY plane, and Z.
+    -> {"along", "across", "z": displacement RSS over the harmonics [um],
+    "<dir>_noise": the same at the in-between orders}"""
+    e = np.asarray(u[:2], dtype=float)
+    e = e / np.linalg.norm(e)
+    xyz = np.asarray(xyz, dtype=float)
+    dirs = (("along", xyz[:, 0] * e[0] + xyz[:, 1] * e[1]),
+            ("across", -xyz[:, 0] * e[1] + xyz[:, 1] * e[0]),
+            ("z", xyz[:, 2]))
+    fe = v / period
+    hs = [h for h in harmonics if h * fe <= fmax]
+    qs = [q for q in NOISE_ORDERS if q * fe <= fmax]
+    out = {}
+    for name, a in dirs:
+        a = a - np.mean(a)
+
+        def disp(order):
+            return displacement_um(2.0 * np.mean(a * np.exp(
+                -1j * order * theta)), order, v, period)
+        out[name] = float(math.sqrt(sum(disp(h) ** 2 for h in hs)))
+        out[name + "_noise"] = float(math.sqrt(
+            len(hs) * np.mean([disp(q) ** 2 for q in qs]))) if qs else 0.0
+    return out
+
+
+def axes_verdict(points):
+    """Summary of axes_lockin() points of uncorrected strokes of one motor,
+    None with too few usable points.  "warn": the directions that point to
+    a wrong axes_map ("across", "z")."""
+    use = [p for p in points
+           if any(p[k] > AXES_SNR * p[k + "_noise"]
+                  for k in ("along", "across", "z"))]
+    if len(use) < AXES_MIN_POINTS:
+        return None
+
+    def med(xs):
+        return float(np.median(xs))
+    tiny = 1e-9
+    r_across = med([p["across"] / max(p["along"], tiny) for p in use])
+    r_z = med([p["z"] / max(p["along"], tiny) for p in use])
+    warn = [k for k, r, lim in (("across", r_across, AXES_ACROSS_WARN),
+                                ("z", r_z, AXES_Z_WARN)) if r > lim]
+    return {"points": len(use),
+            "along_um": round(med([p["along"] for p in use]), 4),
+            "across_um": round(med([p["across"] for p in use]), 4),
+            "z_um": round(med([p["z"] for p in use]), 4),
+            "across_ratio": round(r_across, 3), "z_ratio": round(r_z, 3),
+            "warn": warn}
+
+
 class Motor:
     """Per-motor calibration geometry."""
 
@@ -208,6 +271,13 @@ class Runner:
             "TRAVEL_SPEED", self.cfg["travel_speed"], above=0.0)
         # (stepper, speed) -> lowest CS_ACTUAL seen in a cruise (CoolStep)
         self.cs_min = {}
+        # stepper -> axes_lockin() points of uncorrected strokes
+        self.axes = {}
+        # accelerometer -> samples/s seen before the measurement
+        self.accel_rates = {}
+        keep = gcmd.get_int("RAW", 1 if pc.keep_raw else 0, minval=0,
+                            maxval=1)
+        self.raw = RawStore() if keep else None
 
     def info(self, msg):
         self.gcmd.respond_info(msg)   # also lands in klippy.log
@@ -217,6 +287,7 @@ class Runner:
         self.p_mode, self.p_total, self.p_done = mode, total, 0
         self.p_t0 = time.time()
         self.pc.clear_recent()
+        self.pc.set_live(None)        # a new run replaces the live view
 
     def progress(self, stepper, speed, sgn, **extra):
         el = time.time() - self.p_t0
@@ -273,6 +344,43 @@ class Runner:
                       % (n, u[0], u[1], chip_name, m.period,
                          ", accel limited to %.0f mm/s^2 by max_accel"
                          % (m.accel * m.un) if m.accel < self.accel else ""))
+        self.accel_preflight()
+
+    def accel_preflight(self):
+        """Read each accelerometer for a moment at standstill: fail early
+        (before anything moves) when it delivers nothing, and know its real
+        sample rate (the measurable band) from the start."""
+        for m in self.motors.values():
+            if m.chip_name not in self.accel_rates:
+                self.accel_rates[m.chip_name] = self._sample_rate(m)
+            m.fs = self.accel_rates[m.chip_name]
+        for name, fs in sorted(self.accel_rates.items()):
+            self.info("accelerometer [%s]: %.0f samples/s, harmonics up to "
+                      "%.0f Hz are measured" % (name, fs, FMAX_FRACTION * fs))
+
+    def _sample_rate(self, m):
+        th = self.toolhead
+        th.wait_moves()
+        client = m.chip.start_internal_client()
+        try:
+            th.dwell(PREFLIGHT_S)
+        finally:
+            client.finish_measurements()
+        th.wait_moves()
+        samples = client.get_samples()
+        t = sorted(s[0] for s in samples or [])
+        if len(t) < 50 or t[-1] <= t[0]:
+            raise self.gcmd.error(
+                "no accelerometer data from [%s] (%d samples in %.1f s) - "
+                "check it with ACCELEROMETER_QUERY CHIP=%s" % (
+                    m.chip_name, len(t), PREFLIGHT_S,
+                    m.chip_name.split()[-1]))
+        fs = (len(t) - 1) / (t[-1] - t[0])
+        if fs < PREFLIGHT_MIN_RATE:
+            raise self.gcmd.error(
+                "accelerometer [%s] delivers only %.0f samples/s (at least "
+                "%.0f needed)" % (m.chip_name, fs, PREFLIGHT_MIN_RATE))
+        return float(fs)
 
     def _center_z(self):
         lo, hi = self.limits
@@ -386,8 +494,9 @@ class Runner:
         if first is not None and raising:
             raise first
 
-    def cruise(self, m, v, sgn, delta):
-        """Constant speed cruise of motor m at v (motor mm/s)."""
+    def cruise(self, m, v, sgn, delta, tag=None):
+        """Constant speed cruise of motor m at v (motor mm/s).  tag: what
+        the caller measured (kept with the raw data, RAW=1)."""
         u = m.u[:2]
         un = m.un
         c = self.center[:2]
@@ -430,10 +539,17 @@ class Runner:
         pos = (mcu - mcu[0]) * stepper.get_step_dist()
         acc = (arr[:, 1] * u[0] + arr[:, 2] * u[1]) / np.linalg.norm(u)
         cap = CaptureData(t, acc, theta, pos)
+        cap.xyz = arr[:, 1:4]
         cap.cs = cs
         cap.tx_bytes = (tx1 - tx0) if tx0 is not None and tx1 is not None \
             else None
         m.fs = cap.fs
+        if self.raw is not None:
+            self.raw.add({"stepper": m.name, "speed": v, "dir": sgn,
+                          "u": [float(x) for x in m.u],
+                          "period_mm": m.period, "chip": m.chip_name,
+                          "fs": cap.fs, "tag": tag or {}},
+                         t, cap.xyz, theta, pos)
         return cap
 
     def poll_current(self, m):
@@ -503,7 +619,10 @@ class Runner:
                     return None
         return None
 
-    def lockin(self, m, cap, v, hs):
+    def lockin(self, m, cap, v, hs, axes=False):
+        """Lock-in of the harmonics hs in the cruise part of a stroke:
+        ({h: complex}, noise, sample indices).  axes: the stroke ran
+        without correction; also feed the axes check."""
         # cruise = samples at the commanded speed.  The speed comes from the
         # step position, averaged over at least half an electrical period:
         # at low speed a short window sees few steps (quantization) and the
@@ -521,7 +640,40 @@ class Runner:
         fe = v / m.period
         noise = [abs(2.0 * np.mean(a * np.exp(-1j * q * th)))
                  for q in NOISE_ORDERS if q * fe <= m.fmax()] or [0.0]
+        if axes:
+            pt = axes_lockin(cap.xyz[idx], th, m.u, self.pc.harmonics, v,
+                             m.period, m.fmax())
+            pt["speed"] = v
+            self.axes.setdefault(m.name, []).append(pt)
         return out, float(np.sqrt(np.mean(np.square(noise)))), idx
+
+    def axes_report(self):
+        """{stepper: axes_verdict()} for the report."""
+        return {n: axes_verdict(pts) for n, pts in sorted(self.axes.items())}
+
+    def axes_note(self):
+        """Console note when the axes check points to a wrong axes_map,
+        else None."""
+        lines = []
+        for n, r in sorted(self.axes_report().items()):
+            if not r or not r["warn"]:
+                continue
+            m = self.motors[n]
+            what = []
+            if "across" in r["warn"]:
+                what.append("%.1fx stronger across the motor's direction "
+                            "than along it" % r["across_ratio"])
+            if "z" in r["warn"]:
+                what.append("%.1fx stronger in Z than along the motor's "
+                            "direction" % r["z_ratio"])
+            lines.append(
+                "WARNING: %s: the motor harmonics are %s (median of %d "
+                "strokes without correction). The accelerometer's axes_map "
+                "of [%s] may be wrong, which makes the measurement see the "
+                "wrong direction - check it (docs/troubleshooting.md, "
+                "axes check) and calibrate again" % (
+                    n, " and ".join(what), r["points"], m.chip_name))
+        return "\n".join(lines) or None
 
     def speeds_for(self, m, given, default_fe):
         if given:
@@ -551,6 +703,19 @@ class Runner:
         data.setdefault("type", prefix)
         data.setdefault("session", self.session)
         data.setdefault("meta", self.pc.meta())
+        data.setdefault("accel_rates", {k: round(v, 1) for k, v in
+                                        self.accel_rates.items()})
+        data.setdefault("axes_check", self.axes_report())
+        if self.raw is not None and self.raw.cruises:
+            raw_path = os.path.join(self.pc.results_dir, "raw-%s-%s.npz"
+                                    % (prefix, self.session))
+            try:
+                self.raw.write(raw_path, prefix, self.session, data["meta"])
+                data["raw"] = {"file": os.path.basename(raw_path),
+                               "strokes": len(self.raw.cruises),
+                               "truncated": self.raw.truncated}
+            except OSError as e:
+                self.info("raw data NOT WRITTEN (%s)" % e)
         tmp = path + ".tmp"
         try:
             with open(tmp, "w") as f:

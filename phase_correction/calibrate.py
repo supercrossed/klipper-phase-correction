@@ -78,8 +78,11 @@ class Calibration(Runner):
         """One cruise with the correction cs applied; lock-in of active."""
         self.pc.idle()
         self.pc.store.set_constant(m.name, cs)
-        cap = self.cruise(m, v, sgn, delta)
-        z, nz, idx = self.lockin(m, cap, v, active)
+        cap = self.cruise(m, v, sgn, delta, tag={"cs": {
+            str(h): [c.real, c.imag] for h, c in cs.items()}})
+        # the probes without any correction also feed the axes check
+        bare = not any(abs(c) > 0 for c in cs.values())
+        z, nz, idx = self.lockin(m, cap, v, active, axes=bare)
         return z, nz
 
     def point(self, m, v, sgn, delta, base=None, d0=None, targets=None):
@@ -393,9 +396,9 @@ class Calibration(Runner):
         if pc.profile_problems:
             lines.append("correction stays off for %s (profile mismatch)"
                          % pc.problem_text())
-        note = self.current_note()
-        if note:
-            lines.append(note)
+        for note in (self.current_note(), self.axes_note()):
+            if note:
+                lines.append(note)
         lines.append("PHASE_CORRECTION_VERIFY measures the real effect "
                      "(on vs off).")
         self.info("\n".join(lines))

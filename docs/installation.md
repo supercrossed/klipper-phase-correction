@@ -51,6 +51,27 @@ firmware's headers change, for example after a firmware update.
 
 Use `KLIPPER_PATH=/path/to/klipper ./install.sh` for a non-default location.
 
+`install.sh` (also `-u` and `--version`) refuses to run while a print is
+running or paused, or a phase correction measurement is running (asked
+through Moonraker; if Moonraker cannot be reached it warns and goes on).
+`--force` skips this check.
+
+### A specific release: `--version`
+
+```bash
+~/klipper-phase-correction/install.sh --version v0.10.0   # that release
+~/klipper-phase-correction/install.sh --version main      # back to the newest
+```
+
+`--version <tag>` moves the checkout to that release (it stays on its
+branch, which Moonraker needs; local changes are refused) and adds
+`pinned_commit` to the update entry, so Moonraker's update manager stays
+on that release instead of offering newer commits. `--version main`
+removes the pin and moves to the newest commit. Restart Klipper afterwards
+while the printer is idle. Releases older than this option (v0.9.0 and
+before) have no `--version` in their `install.sh`; the installer prints
+the command to return from them.
+
 Then add the section to `printer.cfg`, at least:
 
 ```ini
