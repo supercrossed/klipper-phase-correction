@@ -24,10 +24,17 @@ below).
   the next step is the highlighted one. The Calibrate dialog can run the
   verification right after it (*Verify afterwards*, one script: the
   verification starts only if the calibration succeeded).
-* **Errors**: a failed command stays on the Overview (with *dismiss*)
-  instead of a browser alert. A calibration or verification cannot be
-  cancelled; the run card has an **Emergency stop** button (two clicks;
-  Klipper then needs `FIRMWARE_RESTART`).
+* **Errors and stopping**: a failed command stays on the Overview (with
+  *dismiss*) instead of a browser alert. The run card has **Stop after
+  this point** (a calibration keeps the previous profile, a verification
+  writes no report and restores the correction state) and **Emergency
+  stop** (two clicks; Klipper then needs `FIRMWARE_RESTART`). After a run
+  the card says how it ended (finished, stopped, failed with the message),
+  links the report and shows the run's warnings (status `last_run`).
+* **Previous profile**: the Profile card offers *Restore…* when a previous
+  profile exists (`PHASE_CORRECTION_RESTORE`; again swaps back).
+* **Checks**: missing numpy or no accelerometer is shown before you press
+  a button.
 * **Live progress**: while `PHASE_CORRECTION_CALIBRATE` or
   `PHASE_CORRECTION_VERIFY` runs, from the panel or from the console, you see
   the point, speed, direction, ON/OFF state, remaining time and the console
@@ -49,7 +56,9 @@ below).
 * **Overview**: per motor, the newest verified result with its date and
   95 % interval (*no clear change* when the interval includes zero), or
   the calibration's estimate when there is no verification newer than the
-  profile (an older verification is marked as such), plus an off/on graph.
+  profile (a verification of other tables is marked as such; with 0.11
+  reports this is exact, by `tables_id`, older ones by date), plus an
+  off/on graph.
   Only a verified reduction is shown in green.
 * **Speed choice**: the Calibrate and Verify dialogs have a *Speeds*
   section (presets, motor speed range, toolhead limit, points to leave
@@ -180,8 +189,8 @@ If the file exists, append the object to its array.
 
 * Moonraker websocket on the same host: subscribes to the `phase_correction`
   status object and sends G-code through `printer.gcode.script`. The live
-  view's *Stop* calls `printer.phase_correction.live_stop` (a Klipper API
-  endpoint that Moonraker forwards); *Save* in Settings calls
+  view's and the run card's *Stop* call `printer.phase_correction.stop` (a
+  Klipper API endpoint that Moonraker forwards); *Save* in Settings calls
   `printer.phase_correction.settings` the same way.
 * Reports (`calibration-*.json`, `verify-*.json`) are read from
   `results_dir` through Moonraker's file API. That works only when

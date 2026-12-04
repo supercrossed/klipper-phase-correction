@@ -31,8 +31,13 @@
   acceleration 4000 mm/s², both limited by the printer's `max_velocity` /
   `max_accel`. During the run `max_accel` is set to at most 5000 and
   `minimum_cruise_ratio` to 0; both are restored at the end.
-* A measurement cannot be paused or cancelled except with an emergency stop.
-  The saved profile is only written at the end of a calibration.
+* A measurement cannot be paused. It can be stopped before its next point
+  (`POST /printer/phase_correction/stop`, the web panel's *Stop after this
+  point*; the G-code queue is busy meanwhile): a calibration then keeps the
+  previous tables, a verification writes no report. An emergency stop
+  ends it at once. The saved profile is only written at the end of a
+  calibration; the one it replaces is kept as `profile.prev.json`
+  (`PHASE_CORRECTION_RESTORE`).
 * Heaters are not touched.
 
 ## PHASE_CORRECTION_CALIBRATE
@@ -366,8 +371,9 @@ change. About 1.5 s per stroke.
 * `MODE=off` only watches the uncorrected motor (also without a
   calibration), `MODE=on` keeps the correction on.
 * Stop it after the current stroke with the panel's *Stop* button or
-  `POST /printer/phase_correction/live_stop` (the G-code queue is busy
-  while it runs, so a G-code cannot stop it). An emergency stop works too.
+  `POST /printer/phase_correction/stop` (the G-code queue is busy while it
+  runs, so a G-code cannot stop it; `live_stop` is the older name). An
+  emergency stop works too.
 * The correction state from before is restored afterwards.
 * A few strokes at one speed are not a verification: use
   `PHASE_CORRECTION_VERIFY` for numbers with confidence intervals. With
@@ -395,6 +401,7 @@ across and in Z, their ratios and warnings).
 | `PHASE_CORRECTION_ENABLE [FORCE=1] [ALLOW_PRINT=1]` | Enable. Refused with "no calibration" when there are no tables, and with "profile does not match the driver setup (...)" when **any** calibrated motor's fingerprint differs from the current setup. `FORCE=1` enables anyway and also corrects the mismatched motors, until `DISABLE`, `LOAD`, the next calibration or a restart. (At startup it is different: matching motors are enabled automatically and only mismatched ones stay off. To get that state back after a manual `DISABLE`, restart or `CLEAR STEPPER=` the mismatched motor.) |
 | `PHASE_CORRECTION_DISABLE [ALLOW_PRINT=1]` | Disable until the next restart (or `ENABLE`). The step output is then stock (see [how it works](how_it_works.md)). A microstep table in `printer.cfg` stays active. |
 | `PHASE_CORRECTION_SAVE [ADOPT=1]` | Save the tables to the configured profile. Each motor keeps the driver fingerprint it was calibrated with. `ADOPT=1` records the current setup for **every** motor with tables; check all listed differences first, and recalibrate a motor that really changed (`CALIBRATE STEPPER=`). |
+| `PHASE_CORRECTION_RESTORE` | Swap the profile with the previous one (`profile.prev.json` next to it). A calibration or `SAVE` that changes the tables keeps the replaced profile there; `RESTORE` loads it (whole file checked first, as `LOAD`) and makes the replaced one the previous, so `RESTORE` again goes back. Not while printing. |
 | `PHASE_CORRECTION_LOAD [FILE=]` | Load a profile (default: the configured `profile`). A relative `FILE=` is looked up in the results directory. The whole file is checked first; on any error (also a report or another JSON file) the previous tables stay. Motors that are not in the file keep their current tables. `SAVE` afterwards writes everything to the configured profile. |
 | `PHASE_CORRECTION_CLEAR [STEPPER=]` | Clear tables in memory. The saved profile comes back at the next restart; follow with `SAVE` to make it permanent. |
 | `PHASE_CORRECTION_SETTINGS [<OPTION>=<value>] [<OPTION>=default] [RESET=1]` | Show or change the measurement settings that the web panel's Settings tab edits (see [configuration](configuration.md#settings-from-the-web-panel)). Option names as in `printer.cfg`, e.g. `CALIBRATION_MAX_SPEED=200`, `CALIBRATION_SPEEDS=20,40,80`, `CALIBRATION_CENTER=auto`, `ACCEL_CHIP="adxl345 toolhead"`; `=default` goes back to `printer.cfg`. Refused while a measurement runs. |

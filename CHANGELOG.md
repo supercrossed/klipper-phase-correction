@@ -9,6 +9,19 @@
   (`settings.json`, no restart) with the source of each value shown. Also
   `PHASE_CORRECTION_SETTINGS` and the API endpoint
   `phase_correction/settings`; new options `live_speed`, `live_strokes`.
+* **Stop a calibration or verification** before its next point:
+  `POST /printer/phase_correction/stop` and *Stop after this point* in the
+  panel's run card (a calibration keeps the previous tables, a
+  verification writes no report and restores the correction state);
+  `live_stop` stays as an alias.
+* **Previous profile**: a calibration or `SAVE` that changes the tables
+  keeps the replaced profile as `profile.prev.json`;
+  `PHASE_CORRECTION_RESTORE` swaps it back (and again forth). Panel:
+  *Restore…* in the Profile card.
+* Status: `last_run` (outcome of the last measurement: finished / stopped
+  / failed, report, warnings), `tables_id` (identity of the tables in use;
+  reports carry it too, so a verification is matched to the tables it
+  measured), `previous`, `checks` (numpy, accelerometer).
 * Web panel after a review of its use:
   * **Next step** card on the Overview (home / calibrate / verify, with the
     time) and the reason a button is disabled; the next step's button is

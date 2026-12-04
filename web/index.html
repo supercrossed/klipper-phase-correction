@@ -401,12 +401,14 @@ function onStatus(force) {
   }
   const key = JSON.stringify([p.enabled, !!p.progress, p.profile_ok, p.broken, p.saved, p.active,
     p.profile_problems, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes,
+    p.last_run, p.previous, p.tables_id, p.checks,
     S.tab === "settings" ? [p.settings, p.speeds] : 0]);
   const liveKey = JSON.stringify([p.progress, (p.recent || []).length, p.live]);
   if (force || key !== lastKey) { lastKey = key; lastLiveKey = liveKey; render(); }
   else if (liveKey !== lastLiveKey) { lastLiveKey = liveKey; renderLive(); }
 }
 function renderLive() {
+  if (!pc().progress) S.stopping = false;
   statusPill(); buttons();
   const el = document.getElementById("live");
   if (!el) return;
@@ -415,7 +417,7 @@ function renderLive() {
   if (open !== null && el.querySelector("details")) el.querySelector("details").open = open;
   const c = document.getElementById("console");
   if (c) c.scrollTop = c.scrollHeight;
-  bindEstop();
+  bindEstop(); bindGoto();
   drawAll();
 }
 function liveHtml() {
@@ -431,6 +433,13 @@ const pct = x => x == null || !isFinite(x) ? "–" : (x >= 0 ? "+" : "−") + Ma
 const rms = a => a.length ? Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length) : NaN;
 const uniq = a => [...new Set(a)];
 const fmtTime = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+// does a report belong to the tables in use? true / false, or null when
+// the report or the plugin is older than tables_id (0.11)
+function fits(data, n) {
+  const cur = pc().tables_id, rid = data && data.tables_id;
+  if (!cur || !rid || !(n in cur) || !(n in rid)) return null;
+  return rid[n] === cur[n];
+}
 // "...-YYYYMMDD-HHMMSS" in a report name, or "YYYY-MM-DD HH:MM:SS" -> ms
 function tstamp(x) {
   const m = /(\d{4})-?(\d\d)-?(\d\d)[- ](\d\d):?(\d\d):?(\d\d)/.exec(x || "");
@@ -787,6 +796,9 @@ function nextStep() {
   const r = runState(), p = r.p;
   if (!r.ok || r.busy) return "";
   const mism = Object.keys(p.profile_problems || {}).length;
+  const ck = p.checks || {};
+  if (ck.numpy === false) return `<div class="errbox"><b>numpy is missing</b> in Klipper's Python environment: measurements cannot start. Install it (<a href="https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/installation.md" target="_blank" rel="noopener">installation</a>), then restart Klipper.</div>`;
+  if (ck.accelerometer === false) return `<div class="errbox"><b>No accelerometer</b> in the configuration (adxl345, lis2dw, beacon, …): measurements need one.</div>`;
   let msg, act = "";
   if (r.printing) msg = "Measurements are available after the print ends.";
   else if (!p.saved || mism) {
@@ -814,6 +826,7 @@ function viewOverview() {
     <span class="k">Steppers</span><span>${esc((p.steppers || []).join(", ") || "–")}</span>
     <span class="k">Harmonics</span><span>${esc((p.harmonics || []).map(x => "H" + x).join(" ") || "–")}</span>
     <span class="k">Profile saved</span><span>${esc(p.saved || "never")}</span>
+    ${p.previous ? `<span class="k">Previous</span><span>saved ${esc(p.previous)} <button class="btn" id="b-restore" style="margin-left:8px;padding:2px 10px" ${runState().busy || runState().printing ? "disabled" : ""} title="swap the current profile with the previous one (again swaps back)">Restore…</button></span>` : ""}
     <span class="k">Correction</span><span>${p.enabled ? "on" : "off"}${Object.entries(p.active || {}).length ? " (" + Object.entries(p.active).map(([n, a]) => `${esc(n)} ${a ? "attached" : "idle"}`).join(", ") + ")" : ""}</span>
     <span class="k">Results</span><span class="muted">${esc(resultsDir() || p.profile || "–")}</span>
     <span class="k">Plugin</span><span class="muted">${esc(p.version || "older than 0.8")}</span></div></div>`;
@@ -823,6 +836,25 @@ function speedAxis(pr, seen) {
   const all = uniq(((pr && pr.speeds) || []).concat(seen)).sort((a, b) => a - b);
   if (all.length < 2) return { xLabel: "motor speed [mm/s]", xTicks: all, xFmt: v => String(v), xDomain: all.length ? [all[0] * 0.8, all[0] * 1.25] : null, xlog: true };
   return { xlog: true, xTicks: all, xFmt: v => String(v), xDomain: [all[0] / 1.08, all[all.length - 1] * 1.08], xLabel: "motor speed [mm/s]" };
+}
+const canStop = () => "last_run" in pc();   // phase_correction/stop (0.11+)
+async function requestStop() {
+  S.stopping = true; renderLive();
+  try { await rpc(canStop() ? "printer.phase_correction.stop" : "printer.phase_correction.live_stop", {}); }
+  catch (err) { S.stopping = false; S.cmdError = { cmd: "Stop", msg: err.message }; render(); }
+}
+// the outcome of the last run (status last_run, 0.11+)
+function runOutcome(p, mode) {
+  const r = p.last_run;
+  if (!r || (r.mode !== mode && !(mode === "calibration" && r.mode === "lut"))) return null;
+  const tab = r.mode === "verification" ? "verify" : "calibration";
+  let h = r.ok && !r.stopped ? `<span style="color:var(--good-ink)"><b>finished</b></span> ${esc(r.finished || "")}`
+    : r.stopped ? `<b>stopped on request</b> ${esc(r.finished || "")}${r.mode === "calibration" ? " · the previous calibration is kept" : r.mode === "verification" ? " · no report, correction state restored" : ""}`
+    : `<span style="color:var(--crit)"><b>failed</b></span> ${esc(r.finished || "")}: ${esc(r.error || "")}`;
+  if (r.report && /^(calibration|verify)-/.test(r.report)) h += ` · <a href="#" data-goto="${tab}" data-file="${esc(r.report)}">open the report</a>`;
+  else if (r.ok && !r.stopped && r.mode !== "live" && r.mode !== "lut") h += " · <b>report not written</b> (see the console)";
+  for (const w of r.warnings || []) h += `<div class="warnbox" style="margin-top:6px">${esc(w)}</div>`;
+  return h;
 }
 function viewLive(p, done) {
   const pr = p.progress || {};
@@ -839,9 +871,10 @@ function viewLive(p, done) {
       <div class="sub" style="margin:0">Point ${pr.index} of ${pr.total} · ${fmt(pr.speed, 0)} mm/s ${pr.dir > 0 ? "→ forward" : "← reverse"}${mode === "verification" ? ` · arm <b>${esc(pr.arm || (pr.on ? "on" : "off"))}</b> · repeat ${pr.repeat}/${pr.repeats}` : ""}</div></div>
       <div style="text-align:right"><div class="big">${pr.eta != null ? fmtTime(pr.eta) : "…"}</div><div class="muted small">remaining · ${fmtTime(pr.elapsed || 0)} elapsed</div></div></div>
       <div class="progress"><div style="width:${(100 * frac).toFixed(1)}%"></div></div>
-      ${mode === "live" ? "" : `<div class="row" style="justify-content:flex-end;margin-top:8px;gap:8px"><span class="muted small" id="estop-note">${S.estopArm ? "Click again: Klipper shuts down and needs FIRMWARE_RESTART" : "cannot be cancelled otherwise"}</span><button class="btn crit" id="b-estop">${S.estopArm ? "Confirm emergency stop" : "Emergency stop"}</button></div>`}`;
+      ${mode === "live" ? "" : `<div class="row" style="justify-content:flex-end;margin-top:8px;gap:8px">${canStop() ? `<button class="btn" id="b-run-stop" ${S.stopping ? "disabled" : ""} title="${mode === "calibration" ? "ends before the next point; the previous calibration is kept" : "ends before the next point; no report, the correction state is restored"}">${S.stopping ? "Stopping after this point…" : "Stop after this point"}</button>` : `<span class="muted small">cannot be cancelled otherwise</span>`}<button class="btn crit" id="b-estop" title="Klipper shuts down at once and needs FIRMWARE_RESTART">${S.estopArm ? "Click again: emergency stop" : "Emergency stop"}</button></div>`}`;
   } else {
-    h += `<h3>Last ${title} run · ${esc(stepper)}</h3><div class="sub">${items.length} measurements${S.cmdError ? " · <b>ended with an error</b> (above)" : " · ended"}; the report is in the ${mode === "verification" ? "Verification" : mode === "lut" ? "console" : "Calibration"} tab when it was written</div>`;
+    const out = runOutcome(p, mode);
+    h += `<h3>${title} · last run · ${esc(stepper)}</h3><div class="sub">${items.length} measurements · ${out || (S.cmdError ? "<b>ended with an error</b> (above)" : `ended; the report is in the ${mode === "verification" ? "Verification" : mode === "lut" ? "console" : "Calibration"} tab when it was written`)}</div>`;
   }
   const C = SERIES();
   if (mode === "lut") {
@@ -883,7 +916,7 @@ function viewLive(p, done) {
 function viewLiveHarm(p) {
   const L = p.live || {}, pr = p.progress && p.progress.mode === "live" ? p.progress : null;
   const running = !!pr;
-  if (!running) S.liveStopping = false;
+  if (!running) S.stopping = false;
   const hs = (L.harmonics || []).map(String);
   const t = L.total || {};
   let h = `<div class="card"><div class="row" style="justify-content:space-between"><div>`;
@@ -907,17 +940,24 @@ function viewLiveHarm(p) {
     h += `<div class="kv" style="margin-top:6px"><span class="k">All harmonics</span><span>off ${t.off != null ? fmt(t.off, 2) + " µm" : "–"} · on ${t.on != null ? fmt(t.on, 2) + " µm" : "–"}</span>
       <span class="k">Strokes</span><span>${(L.n || {}).off || 0} off · ${(L.n || {}).on || 0} on</span></div>`;
   } else h += `<div class="sub">Waiting for the first stroke…</div>`;
-  if (running) h += `<div class="btns" style="justify-content:flex-end;margin-top:8px"><button class="btn" id="b-live-stop" ${S.liveStopping ? "disabled" : ""}>${S.liveStopping ? "Stopping…" : "Stop after this stroke"}</button></div>`;
+  if (running) h += `<div class="btns" style="justify-content:flex-end;margin-top:8px"><button class="btn" id="b-live-stop" ${S.stopping ? "disabled" : ""}>${S.stopping ? "Stopping…" : "Stop after this stroke"}</button></div>`;
   else h += `<div class="sub" style="margin-top:8px">A few strokes at one speed: a quick look. <b>Verify</b> measures all speeds with confidence intervals.</div>`;
   if (S.log.length) h += `<details><summary>Console</summary><div class="console" id="console">${esc(S.log.slice(-60).join("\n"))}</div></details>`;
   return h + `</div>`;
 }
 document.addEventListener("click", async e => {
-  if (!e.target || e.target.id !== "b-live-stop") return;
-  S.liveStopping = true; renderLive();
-  try { await rpc("printer.phase_correction.live_stop", {}); }
-  catch (err) { S.liveStopping = false; S.cmdError = { cmd: "Stop", msg: err.message }; render(); }
+  if (!e.target || (e.target.id !== "b-live-stop" && e.target.id !== "b-run-stop")) return;
+  requestStop();
 });
+// a verification measured other tables than the ones in use: by tables_id
+// when both know it, else by time (older than the motor's calibration or
+// than the saved profile)
+function isStale(ver, cal, n) {
+  const f = fits(ver.data, n);
+  if (f !== null) return !f;
+  const vt = tstamp(ver.file), ct = cal && tstamp(cal.file), pt = tstamp(pc().saved);
+  return !!(vt && ((ct && vt < ct) || (pt && vt < pt - 60000)));
+}
 async function fillOverview() {
   const el = document.getElementById("ov-latest");
   if (!el) return;
@@ -940,11 +980,12 @@ async function fillOverview() {
       const files = S.files.filter(f => f.filename.startsWith(type + "-"));
       // a report given in the URL comes first, then the newest ones
       files.sort((a, b) => (b.filename === pin) - (a.filename === pin));
+      // the newest report per motor; one of the tables in use wins over newer ones of other tables
       for (const f of files.slice(0, 8)) {
-        if (want.length && want.every(n => out[n])) break;
+        if (want.length && want.every(n => out[n] && fits(out[n].data, n) !== false)) break;
         let d; try { d = await loadReport(f.filename); } catch (e) { continue; }
         if (!readable(d)) continue;
-        for (const n of names(d)) if (!out[n]) out[n] = { file: f.filename, data: d };
+        for (const n of names(d)) if (!out[n] || (fits(out[n].data, n) === false && fits(d, n) === true)) out[n] = { file: f.filename, data: d };
       }
       return out;
     };
@@ -957,22 +998,18 @@ async function fillOverview() {
       const kh = s && verKpi(s.disp_harm), kb = s && verKpi(s.disp_band);
       // a verification older than the motor's calibration (or than the
       // saved profile) measured other tables: show it, but not as the result
-      const vt = vers[n] && tstamp(vers[n].file), ct = cals[n] && tstamp(cals[n].file), pt = tstamp(pc().saved);
-      const stale = vt && ((ct && vt < ct) || (pt && vt < pt - 60000));
+      const stale = vers[n] && isStale(vers[n], cals[n], n);
       const ci = kh && kh.ci && kh.ci[0] != null ? kh.ci : null;
       const clear = ci ? ci[1] < 0 : kh && kh.change < 0;
       const ciTxt = ci ? ` · 95 % ${pctRange(ci[0], ci[1])}` : "";
       if (kh && !stale) h += tile(`${n} · verified ${kh.lo}–${kh.hi} mm/s · ${reportDate(vers[n].file)}`, clear ? pct(kh.change) : ci && ci[0] > 0 ? `higher ${pct(kh.change)}` : `no clear change`,
         `motor vibration${ciTxt} · per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? ` · all vibration ${pct(kb.change)}` : ""}`, clear);
       else if (k) h += tile(`${n} · calibration estimate ${k.lo}–${k.hi} mm/s · ${reportDate(cals[n].file)}`, pct(k.change),
-        `weakest ${k.worst.speed} mm/s ${pct(k.worst.change)} · ${stale ? `last verification (${reportDate(vers[n].file)}) is older than the profile: verify again` : "not verified yet: press Verify"}`, false);
-      else if (kh) h += tile(`${n} · older verification · ${reportDate(vers[n].file)}`, pct(kh.change), `measured before the current profile was saved: verify again${ciTxt}`, false);
+        `weakest ${k.worst.speed} mm/s ${pct(k.worst.change)}${fits(cals[n].data, n) === false ? " · not the tables in use" : ""} · ${stale ? `last verification (${reportDate(vers[n].file)}) measured other tables: verify again` : "not verified yet: press Verify"}`, false);
+      else if (kh) h += tile(`${n} · older verification · ${reportDate(vers[n].file)}`, pct(kh.change), `measured other tables than the ones in use: verify again${ciTxt}`, false);
     }
     h += `</div>`;
-    const okAll = want.length > 0 && want.every(n => {
-      const vt = vers[n] && tstamp(vers[n].file), ct = cals[n] && tstamp(cals[n].file), pt = tstamp(pc().saved);
-      return vt && !((ct && vt < ct) || (pt && vt < pt - 60000));
-    });
+    const okAll = want.length > 0 && want.every(n => vers[n] && !isStale(vers[n], cals[n], n));
     if (okAll !== !!S.verified) {
       S.verified = okAll; buttons();
       const nx = document.getElementById("ov-next");
@@ -980,7 +1017,7 @@ async function fillOverview() {
     }
     if (Object.keys(vers).length) {
       h += `<div class="grid2">`;
-      for (const n of Object.keys(vers).sort()) { const an = armNames(vers[n].data); h += `<div class="card"><h3>${esc(n)}: motor harmonics, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">verification ${esc(reportDate(vers[n].file))}${(cals[n] && tstamp(vers[n].file) < tstamp(cals[n].file)) || (tstamp(pc().saved) && tstamp(vers[n].file) < tstamp(pc().saved) - 60000) ? " · <b>older than the profile</b>" : ""} · shaded = vibration removed · <a href="#" data-goto="verify" data-file="${esc(vers[n].file)}" data-st="${esc(n)}">details</a></div>${onOffChart(verSummary(vers[n].data)[n], "disp_harm", 200, an)}</div>`; }
+      for (const n of Object.keys(vers).sort()) { const an = armNames(vers[n].data); h += `<div class="card"><h3>${esc(n)}: motor harmonics, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">verification ${esc(reportDate(vers[n].file))}${isStale(vers[n], cals[n], n) ? " · <b>other tables than the ones in use</b>" : ""} · shaded = vibration removed · <a href="#" data-goto="verify" data-file="${esc(vers[n].file)}" data-st="${esc(n)}">details</a></div>${onOffChart(verSummary(vers[n].data)[n], "disp_harm", 200, an)}</div>`; }
       h += `</div>`;
     }
     el.innerHTML = h;
@@ -1262,6 +1299,12 @@ function bindEstop() {
 }
 function bindView() {
   bindEstop();
+  const rb = document.getElementById("b-restore");
+  if (rb) rb.onclick = async () => {
+    const p = pc();
+    if (await confirmRun("Restore the previous profile?", `The tables saved ${esc(p.previous)} replace the current ones (saved ${esc(p.saved || "?")}) at once; the current profile becomes the previous one, so <i>Restore</i> again swaps back. Run <b>Verify</b> afterwards to measure them.`, null, "Restore") && stillOk(true))
+      gcode("PHASE_CORRECTION_RESTORE");
+  };
   document.querySelectorAll("[data-click]").forEach(b => b.onclick = () => document.getElementById(b.dataset.click).click());
   const ex = document.getElementById("err-x");
   if (ex) ex.onclick = e => { e.preventDefault(); S.cmdError = null; render(); };
@@ -1269,6 +1312,9 @@ function bindView() {
   if (sel) sel.onchange = () => { S.sel[S.tab] = sel.value; render(); };
   document.querySelectorAll("[data-stepper]").forEach(c => c.onclick = () => { S.stepper[S.tab] = c.dataset.stepper; fillReport(S.tab); });
   document.querySelectorAll("[data-spec]").forEach(c => c.onclick = () => { S.specSpeed[S.stepper.verify] = +c.dataset.spec; fillReport("verify"); });
+  bindGoto();
+}
+function bindGoto() {
   document.querySelectorAll("[data-goto]").forEach(a => a.onclick = e => {
     e.preventDefault();
     if (a.dataset.file) S.sel[a.dataset.goto] = a.dataset.file;
@@ -1302,12 +1348,15 @@ function confirmRun(title, body, onOpen, yes = "Start") {
   });
 }
 // the printer may have changed while the dialog was open
-function stillOk() {
+function stillOk(noHoming) {
   const r = runState();
-  if (r.why) { S.cmdError = { cmd: "Not started", msg: r.why }; setTab("overview"); return false; }
+  const why = noHoming ? (!r.ok ? r.why : r.busy ? "A measurement is running" : r.printing ? "Printer is printing" : "") : r.why;
+  if (why) { S.cmdError = { cmd: "Not started", msg: why }; setTab("overview"); return false; }
   return true;
 }
-const NO_CANCEL = "<li><b>Cannot be paused or cancelled</b>: only an emergency stop ends it (button in the run card; Klipper then needs FIRMWARE_RESTART)</li>";
+const NO_CANCEL = () => canStop()
+  ? "<li><b>Stop</b>: <i>Stop after this point</i> in the run card (a calibration then keeps the previous profile); <i>Emergency stop</i> shuts Klipper down at once</li>"
+  : "<li><b>Cannot be paused or cancelled</b>: only an emergency stop ends it (button in the run card; Klipper then needs FIRMWARE_RESTART)</li>";
 // ---------------------------------------------------------------- settings tab
 // Measurement settings: printer.cfg values with the panel's overrides
 // (phase_correction/settings.json, written by the plugin). Edits stay a
@@ -1656,7 +1705,7 @@ document.getElementById("b-cal").onclick = async () => {
     "from the axis limits); nothing loose on the toolhead</li>" +
     "<li>All axes homed (G28), heaters may stay off</li>" +
     "<li>Z moves to the calibration height first</li>" +
-    "<li>The new profile is saved and enabled when it finishes</li>" + NO_CANCEL + "</ul>";
+    "<li>The new profile is saved and enabled when it finishes" + (pc().previous !== undefined ? "; the current one is kept as the previous profile (Restore on the Overview)" : "") + "</li>" + NO_CANCEL() + "</ul>";
   const r0 = runState();
   const ver = `<label class="toggle" style="margin:8px 0 4px"><input type="checkbox" id="cal-ver" ${r0.verified ? "" : "checked"}> Verify afterwards (+ about ${estMin("verify")} min, with the verification defaults)</label>`;
   let after = false;
@@ -1690,14 +1739,14 @@ document.getElementById("b-live").onclick = async () => {
   if (!go || !body || !stillOk()) return;
   const r = read(body);
   try { localStorage.setItem("ps-live-stepper", r.stepper); } catch (e) {}
-  S.log = []; S.liveStopping = false; setTab("overview");
+  S.log = []; S.stopping = false; setTab("overview");
   gcode(`PHASE_CORRECTION_LIVE STEPPER=${r.stepper}${r.speed !== defSpeed ? ` SPEED=${r.speed}` : ""}${r.strokes !== defStrokes ? ` STROKES=${r.strokes}` : ""}${calibrated(r.stepper) ? "" : " MODE=off"}`);
 };
 document.getElementById("b-verify").onclick = async () => {
   const f = spForm("verify");
   const text = "Measures vibration with phase correction on and off in random order, with the same " +
     "strokes as the calibration. Time and speeds: see <i>Speeds</i> below.<ul>" +
-    "<li>Whole bed clear</li><li>The correction state is restored afterwards</li>" + NO_CANCEL + "</ul>";
+    "<li>Whole bed clear</li><li>The correction state is restored afterwards</li>" + NO_CANCEL() + "</ul>";
   if (await confirmRun("Start verification?", text + f.html, f.bind, "Start verification") && f.valid() && stillOk()) {
     S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_VERIFY" + f.args());
   }

@@ -17,6 +17,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import importlib
+import importlib.util
 import logging
 import os
 import time
@@ -167,7 +168,13 @@ class PhaseCorrection:
         self.recent = []
         self.last_report = None
         self.live = None              # PHASE_CORRECTION_LIVE result
-        self.live_stop = False        # stop request for the live view
+        # stop request (API phase_correction/stop): the running measurement
+        # ends before its next point
+        self.stop_request = False
+        self.last_run = None          # outcome of the last measurement
+        self.run_warnings = []        # notes of the running measurement
+        self._ids = {}                # stepper -> tables_id (cache)
+        self.has_numpy = importlib.util.find_spec("numpy") is not None
         self.caps = {}                # stepper -> {capability: bool}
         self.printer.register_event_handler("klippy:connect", self._connect)
         self.printer.register_event_handler("klippy:ready", self._ready)
@@ -175,7 +182,7 @@ class PhaseCorrection:
                                             self._sync_mcu_position)
         gcode = self.printer.lookup_object("gcode")
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
-                "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE"]
+                "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE"]
         if self.debug:
             # tests and research: change the live state without calibration
             cmds += ["SET", "TABLE", "REF", "DIRECT_TEST"]
@@ -183,12 +190,14 @@ class PhaseCorrection:
             gcode.register_command("PHASE_CORRECTION_" + cmd,
                                    getattr(self, "cmd_" + cmd),
                                    desc=getattr(self, "cmd_%s_help" % cmd))
-        # the G-code queue is busy while the live view runs: its stop
+        # the G-code queue is busy while a measurement runs: its stop
         # request comes over the API (Moonraker: POST
-        # /printer/phase_correction/live_stop)
+        # /printer/phase_correction/stop; live_stop is the 0.10 name)
         webhooks = self.printer.lookup_object("webhooks")
+        webhooks.register_endpoint("phase_correction/stop",
+                                   self._handle_stop)
         webhooks.register_endpoint("phase_correction/live_stop",
-                                   self._handle_live_stop)
+                                   self._handle_stop)
         # the web panel's Settings tab (Moonraker: POST
         # /printer/phase_correction/settings {"set": {...}, "reset": [...]})
         webhooks.register_endpoint("phase_correction/settings",
@@ -442,6 +451,7 @@ class PhaseCorrection:
 
     # helpers ---------------------------------------------------------------
     def _push(self, name):
+        self._ids.pop(name, None)
         st = self.steppers.get(name)
         if st is not None:          # before connect: pushed when attaching
             st.push_tables()
@@ -532,10 +542,36 @@ class PhaseCorrection:
         logging.info("phase_correction: loaded %s", path)
         return True
 
+    def tables_ids(self):
+        """{stepper: id of the tables in use, or None} (see
+        profiles.tables_id); cached until the tables change (_push)."""
+        for n in self.names:
+            if n not in self._ids:
+                self._ids[n] = profiles.tables_id(self.store.tables[n],
+                                                  self.harmonics)
+        return {n: self._ids[n] for n in self.names}
+
+    def previous_status(self):
+        """Saved time of the previous profile (RESTORE), or None."""
+        path = profiles.previous_path(self.profile_path)
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        if getattr(self, "_prev_cache", (None,))[0] != st.st_mtime:
+            try:
+                saved = profiles.read(path).get("saved") or "?"
+            except ProfileError:
+                saved = None
+            self._prev_cache = (st.st_mtime, saved)
+        return self._prev_cache[1]
+
     def save_profile(self, extra=None):
         data = profiles.build(self.names, self.harmonics, self.store.tables,
                               self.store.provenance, extra)
         try:
+            # the profile it replaces stays as profile.prev.json
+            profiles.backup_previous(self.profile_path, data)
             profiles.write_atomic(self.profile_path, data)
         except ProfileError as e:
             raise self.printer.command_error(str(e))
@@ -646,20 +682,43 @@ class PhaseCorrection:
         self.forced = False
         gcmd.respond_info("phase correction disabled")
 
+    MODES = {"calibrate": "calibration", "verify": "verification",
+             "lut_calibrate": "lut", "live": "live", "direct_test": "direct"}
+
     def _measure(self, gcmd, module, cls):
-        """Run a measurement; its module (numpy) is imported on demand."""
-        if self.broken:
-            raise gcmd.error("phase_correction disabled: %s" % self.broken)
+        """Run a measurement; its module (numpy) is imported on demand.
+        Its outcome is kept in last_run (status) for the panels."""
+        run = {"mode": self.MODES.get(module, module),
+               "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "stepper": gcmd.get("STEPPER", None)}
+        before = self.last_report
+        self.run_warnings = []
+        self.stop_request = False
+        error = None
         try:
-            mod = importlib.import_module("." + module, __name__)
-        except ImportError as e:
-            raise gcmd.error("phase correction measurements need numpy in the "
-                             "klippy environment (%s) - see "
-                             "docs/installation.md" % e)
-        try:
+            if self.broken:
+                raise gcmd.error("phase_correction disabled: %s"
+                                 % self.broken)
+            try:
+                mod = importlib.import_module("." + module, __name__)
+            except ImportError as e:
+                raise gcmd.error("phase correction measurements need numpy "
+                                 "in the klippy environment (%s) - see "
+                                 "docs/installation.md" % e)
             getattr(mod, cls)(self, gcmd).run()
+        except Exception as e:
+            error = str(e)
+            raise
         finally:
             self.set_progress()
+            run.update(finished=time.strftime("%Y-%m-%d %H:%M:%S"),
+                       ok=error is None, error=error,
+                       stopped=bool(self.stop_request),
+                       report=self.last_report
+                       if self.last_report != before else None,
+                       warnings=list(self.run_warnings))
+            self.stop_request = False
+            self.last_run = run
 
     cmd_CALIBRATE_help = ("Calibrate phase correction (moves the printer): "
                           "[STEPPER=] [SPEEDS=mm/s,..] [HARMONICS=1,2,..]")
@@ -694,11 +753,54 @@ class PhaseCorrection:
     def cmd_LIVE(self, gcmd):
         self._measure(gcmd, "live", "LiveView")
 
-    def _handle_live_stop(self, web_request):
-        running = bool(self.progress) and self.progress.get("mode") == "live"
+    def _handle_stop(self, web_request):
+        """Stop the running measurement before its next point (live view:
+        after the current stroke).  A calibration keeps the previous
+        tables, a verification restores the correction state."""
+        running = bool(self.progress)
         if running:
-            self.live_stop = True
-        web_request.send({"stopping": running})
+            self.stop_request = True
+        web_request.send({"stopping": running,
+                          "mode": (self.progress or {}).get("mode")})
+
+    cmd_RESTORE_help = ("Swap the profile with the previous one "
+                        "(profile.prev.json, kept by every calibration / "
+                        "SAVE that changed the tables)")
+
+    def cmd_RESTORE(self, gcmd):
+        self.check_not_printing(gcmd)
+        prev = profiles.previous_path(self.profile_path)
+        if not os.path.exists(prev):
+            raise gcmd.error("no previous profile (%s)" % prev)
+        self.idle()
+        try:
+            self._load_profile(path=prev)
+        except ProfileError as e:
+            raise gcmd.error("previous profile not loaded (current tables "
+                             "kept): %s" % e)
+        # swap the files: RESTORE again goes back
+        tmp = self.profile_path + ".swap"
+        try:
+            if os.path.exists(self.profile_path):
+                os.replace(self.profile_path, tmp)
+                os.replace(prev, self.profile_path)
+                os.replace(tmp, prev)
+            else:
+                os.replace(prev, self.profile_path)
+        except OSError as e:
+            raise gcmd.error("tables restored in memory, but the files were "
+                             "not swapped (%s) - SAVE keeps them" % e)
+        self.check_profile()
+        self.idle()
+        msg = "restored the profile saved %s" % (
+            (self.profile or {}).get("saved") or "?")
+        if os.path.exists(prev):
+            msg += "; the replaced one is now the previous profile " \
+                   "(RESTORE again swaps back)"
+        if self.profile_problems:
+            msg += " - profile mismatch, correction off for %s" \
+                % self.problem_text()
+        gcmd.respond_info(msg)
 
     def set_live(self, live):
         self.live = live
@@ -998,6 +1100,12 @@ class PhaseCorrection:
                 "recent": self.recent,
                 "live": self.live,
                 "last_report": self.last_report,
+                "last_run": self.last_run,
+                "tables_id": self.tables_ids(),
+                "previous": self.previous_status(),
+                "checks": {"numpy": self.has_numpy,
+                           "accelerometer": bool(self._accel_chips),
+                           "auto_enable": self.auto_enable},
                 "results_root": root,
                 "results_path": rel,
                 "speeds": self.speed_status(),

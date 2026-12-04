@@ -2,7 +2,7 @@
 # strokes back and forth at one speed, with the correction switched off and
 # on in turns.  Every stroke is a lock-in like the calibration's; the result
 # is published in the status object ("live") for the web panels and printed
-# in the console.  A stop request (POST /printer/phase_correction/live_stop)
+# in the console.  A stop request (POST /printer/phase_correction/stop)
 # ends it after the current stroke.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
@@ -81,16 +81,15 @@ class LiveView(Runner):
                       self.mode,
                       " ".join("H%d" % h for h in measurable),
                       "stop: panel or POST /printer/phase_correction/"
-                      "live_stop"))
+                      "stop"))
         was_enabled = pc.enabled
         points = []
-        pc.live_stop = False
         self.progress_start("live", self.strokes)
         ok = False
         try:
             self.begin()
             for i in range(self.strokes):
-                if pc.live_stop:
+                if pc.stop_request:
                     self.info("live view stopped after %d strokes" % i)
                     break
                 state = live_state(i, self.switch, self.mode)

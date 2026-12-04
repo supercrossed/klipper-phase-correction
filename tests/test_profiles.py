@@ -184,5 +184,61 @@ class Fingerprint(unittest.TestCase):
             {"run_current": "1.2"}, {"run_current": 1.2})), 1)
 
 
+
+class TablesId(unittest.TestCase):
+    T = {1: {1: [(20.0, 0.01, 0.5), (40.0, 0.02, 0.6)], 2: []},
+         0: {1: [(20.0, 0.01, 0.4)], 2: []}}
+
+    def test_none_without_tables(self):
+        self.assertIsNone(profiles.tables_id(profiles.empty_tables([1, 2]),
+                                             [1, 2]))
+
+    def test_stable_through_a_profile_file(self):
+        # the id after save + read + parse equals the id in memory
+        a = profiles.tables_id(self.T, [1, 2])
+        data = profiles.build(["stepper_x"], [1, 2], {"stepper_x": self.T},
+                              {"stepper_x": {"fingerprint": {"mres": 2}}})
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "profile.json")
+            profiles.write_atomic(path, data)
+            parsed, _ = profiles.parse(profiles.read(path), ["stepper_x"],
+                                       [1, 2])
+        self.assertEqual(profiles.tables_id(parsed["stepper_x"]["tables"],
+                                            [1, 2]), a)
+        # lists instead of tuples, ints instead of floats, other key order
+        t2 = {0: {2: [], 1: [[20, 0.01, 0.4]]},
+              1: {2: [], 1: [[20, 0.01, 0.5], [40, 0.02, 0.6]]}}
+        self.assertEqual(profiles.tables_id(t2, [2, 1]), a)
+
+    def test_changes_with_the_tables(self):
+        t = {d: {h: list(p) for h, p in v.items()} for d, v in self.T.items()}
+        t[1][1] = [(20.0, 0.01, 0.5), (40.0, 0.021, 0.6)]
+        self.assertNotEqual(profiles.tables_id(t, [1, 2]),
+                            profiles.tables_id(self.T, [1, 2]))
+
+
+class Previous(unittest.TestCase):
+    def test_path(self):
+        self.assertEqual(profiles.previous_path("/a/profile.json"),
+                         "/a/profile.prev.json")
+        self.assertEqual(profiles.previous_path("/a/prof"),
+                         "/a/prof.prev.json")
+
+    def test_backup_only_when_tables_change(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "profile.json")
+            prev = profiles.previous_path(path)
+            # nothing there yet: nothing to keep
+            self.assertFalse(profiles.backup_previous(path, good()))
+            profiles.write_atomic(path, good())
+            # same tables (e.g. SAVE again, other time): backup untouched
+            same = dict(good(), saved="2026-12-04 10:00:00")
+            self.assertFalse(profiles.backup_previous(path, same))
+            self.assertFalse(os.path.exists(prev))
+            other = good({"pos": {"1": [[20, 0.02, 0.5]]}, "neg": {}})
+            self.assertTrue(profiles.backup_previous(path, other))
+            self.assertEqual(profiles.read(prev), good())
+
+
 if __name__ == "__main__":
     unittest.main()

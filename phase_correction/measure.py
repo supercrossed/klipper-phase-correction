@@ -293,6 +293,18 @@ class Runner:
         self.pc.set_live(None)        # a new run replaces the live view
 
     def progress(self, stepper, speed, sgn, **extra):
+        """Announce the next point; a stop request (API
+        phase_correction/stop) ends the measurement here, before the
+        point, through the normal error path (the caller's cleanup
+        restores the tables and the correction state).  The live view
+        checks the request itself and ends normally."""
+        if self.pc.stop_request and self.p_mode != "live":
+            raise self.gcmd.error(
+                "phase correction %s stopped on request after %d of %d "
+                "points%s" % (self.p_mode, self.p_done, self.p_total, {
+                    "calibration": " - the previous calibration is kept",
+                    "verification": " - no report; the correction state is "
+                                    "restored"}.get(self.p_mode, "")))
         el = time.time() - self.p_t0
         eta = (el / self.p_done * (self.p_total - self.p_done)
                if self.p_done else None)
@@ -604,7 +616,7 @@ class Runner:
                     "%d at %g mm/s" % (c, v) for v, c in pts), irun))
         if not low:
             return None
-        return ("note: CoolStep lowered the coil current while measuring: "
+        return self._warn("note: CoolStep lowered the coil current while measuring: "
                 "CS_ACTUAL %s. The motor error changes with the current; "
                 "see docs/troubleshooting.md (CoolStep)" % "; ".join(low))
 
@@ -676,7 +688,13 @@ class Runner:
                 "wrong direction - check it (docs/troubleshooting.md, "
                 "axes check) and calibrate again" % (
                     n, " and ".join(what), r["points"], m.chip_name))
-        return "\n".join(lines) or None
+        return self._warn("\n".join(lines)) if lines else None
+
+    def _warn(self, note):
+        """A note of the run, also kept for the panels (last_run)."""
+        if note not in self.pc.run_warnings:
+            self.pc.run_warnings.append(note)
+        return note
 
     def speeds_for(self, m, given, default_fe):
         if given:
@@ -709,6 +727,11 @@ class Runner:
         data.setdefault("accel_rates", {k: round(v, 1) for k, v in
                                         self.accel_rates.items()})
         data.setdefault("axes_check", self.axes_report())
+        # the tables loaded when the report is written: after a calibration
+        # the new ones, after a verification the ones its "on" arm used
+        # (restored by then), so a panel can tell whether a report belongs
+        # to the tables in use (status tables_id)
+        data.setdefault("tables_id", self.pc.tables_ids())
         if self.raw is not None and self.raw.cruises:
             raw_path = os.path.join(self.pc.results_dir, "raw-%s-%s.npz"
                                     % (prefix, self.session))

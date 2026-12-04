@@ -126,8 +126,8 @@ steppers: stepper_x, stepper_y
 > [!WARNING]
 > The calibration moves the toolhead across the bed at 20–280 mm/s motor speed.
 > * Clear the **whole bed** first.
-> * It cannot be paused or cancelled except with an emergency stop.
-> * At the end it overwrites `phase_correction/profile.json` and enables the correction.
+> * It cannot be paused; the web panel's *Stop after this point* (or an emergency stop) ends it, keeping the previous calibration.
+> * At the end it overwrites `phase_correction/profile.json` (the old one is kept as `profile.prev.json`, `PHASE_CORRECTION_RESTORE` brings it back) and enables the correction.
 
 ```gcode
 G28                             ; all axes

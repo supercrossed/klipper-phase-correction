@@ -4,6 +4,7 @@
 # the live plugin after the whole file has been parsed and validated.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
+import hashlib
 import json
 import math
 import os
@@ -204,6 +205,49 @@ def write_atomic(path, data):
         except OSError:
             pass
         raise ProfileError("cannot write %s: %s" % (path, e))
+
+
+def tables_id(tables, harmonics):
+    """Short identity of one motor's tables, or None without tables.  The
+    same tables give the same id before and after a save or a restart
+    (tuples / lists, int / float and the order of the keys do not
+    matter), so a report can say which tables it measured."""
+    if not has_tables(tables):
+        return None
+    canon = [[d, h, [[float("%.9g" % x) for x in p]
+                     for p in tables.get(d, {}).get(h, [])]]
+             for d in (0, 1) for h in sorted(harmonics)]
+    return hashlib.sha1(json.dumps(canon, separators=(",", ":"))
+                        .encode("ascii")).hexdigest()[:10]
+
+
+def previous_path(path):
+    """profile.json -> profile.prev.json (the backup RESTORE swaps in)."""
+    root, ext = os.path.splitext(path)
+    return root + ".prev" + (ext or ".json")
+
+
+def _tables_of(data):
+    st = (data or {}).get("steppers")
+    if not isinstance(st, dict):
+        return None
+    return json.loads(json.dumps(
+        {n: (e or {}).get("tables") for n, e in st.items()
+         if isinstance(e, dict)}))
+
+
+def backup_previous(path, new_data):
+    """Before writing new_data to path: keep the file there as the
+    previous profile, unless its tables are the same (a SAVE without a
+    change must not overwrite the backup).  -> True when backed up."""
+    try:
+        old = read(path)
+    except ProfileError:
+        return False        # missing or unreadable: nothing worth keeping
+    if _tables_of(old) == _tables_of(new_data):
+        return False
+    write_atomic(previous_path(path), old)
+    return True
 
 
 def fingerprint_diff(saved, now):
