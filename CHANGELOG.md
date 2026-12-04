@@ -9,6 +9,31 @@
   (`settings.json`, no restart) with the source of each value shown. Also
   `PHASE_CORRECTION_SETTINGS` and the API endpoint
   `phase_correction/settings`; new options `live_speed`, `live_strokes`.
+* Web panel after a review of its use:
+  * **Next step** card on the Overview (home / calibrate / verify, with the
+    time) and the reason a button is disabled; the next step's button is
+    the highlighted one. *Verify afterwards* in the Calibrate dialog.
+  * Honest results: a verification older than the profile is no longer
+    shown as the result; dates, 95 % interval, *no clear change*; green
+    only for a verified reduction. Status pill shows attached motors.
+  * Calibration tab starts with one before/after graph; heat maps and
+    tables folded. Skipped points count as unchanged in every graph.
+  * Report axes check warning; GitHub test report link; Docs links.
+  * Settings: only non-default sources labelled, rarely used options under
+    *Advanced*, focus and the *saved* message kept, edits from another
+    client no longer mark untouched fields as edited.
+  * Emergency stop in the run card; dialogs say a run cannot be cancelled;
+    command errors stay on the page instead of an alert.
+  * Keyboard and touch: chips and focus outlines, values by tap, larger
+    targets, labels; better contrast; narrow phone layouts.
+  * Fixes: the panel stayed disconnected after a connection loss while the
+    Settings tab was open; the Calibrate / Verify dialogs reused a speed
+    limit remembered in the browser over the printer's (Settings /
+    printer.cfg); the Live dialog ignored `live_speed` / `live_strokes`;
+    Enable/Disable was clickable during a print; *Automatic* speeds
+    previewed the configured list; the dialog accepted speeds that no
+    motor can reach under the limit; "No calibration yet" with a profile
+    but no readable reports.
 
 ## 0.10.0 (2026-12-04)
 

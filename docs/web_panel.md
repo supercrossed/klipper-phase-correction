@@ -12,11 +12,22 @@ below).
 
 ## What it shows
 
-* **Status and buttons**: correction on/off, profile state (mismatch,
-  not calibrated), and the **Enable/Disable**, **Live**, **Verify** and
-  **Calibrate** buttons. The measurement buttons are only active when all axes are homed
-  and nothing is printing; they ask for confirmation first. Enable/Disable
-  acts at once.
+* **Status and buttons**: correction on/off with how many motors it is
+  attached to (*on · 2/2 motors*; *on · motors off* until the motors are
+  enabled), profile state (mismatch, forced, not calibrated), and the
+  **Enable/Disable**, **Live**, **Verify** and **Calibrate** buttons. The
+  measurement buttons are only active when all axes are homed and nothing
+  is printing; they ask for confirmation first, and the state is checked
+  again at *Start*. Enable/Disable acts at once (not while printing).
+* **Next step**: a card on the Overview with what to do now and why a
+  button is disabled: home the printer, calibrate, verify; the button of
+  the next step is the highlighted one. The Calibrate dialog can run the
+  verification right after it (*Verify afterwards*, one script: the
+  verification starts only if the calibration succeeded).
+* **Errors**: a failed command stays on the Overview (with *dismiss*)
+  instead of a browser alert. A calibration or verification cannot be
+  cancelled; the run card has an **Emergency stop** button (two clicks;
+  Klipper then needs `FIRMWARE_RESTART`).
 * **Live progress**: while `PHASE_CORRECTION_CALIBRATE` or
   `PHASE_CORRECTION_VERIFY` runs, from the panel or from the console, you see
   the point, speed, direction, ON/OFF state, remaining time and the console
@@ -35,11 +46,16 @@ below).
   where it comes from (*default*, *printer.cfg*, *panel*) and can be reset;
   changes stay a draft until *Save*. See
   [configuration](configuration.md#settings-from-the-web-panel).
-* **Overview**: per motor, the newest verified result (or the calibration's
-  estimate if there is no verification yet), plus an off/on graph.
+* **Overview**: per motor, the newest verified result with its date and
+  95 % interval (*no clear change* when the interval includes zero), or
+  the calibration's estimate when there is no verification newer than the
+  profile (an older verification is marked as such), plus an off/on graph.
+  Only a verified reduction is shown in green.
 * **Speed choice**: the Calibrate and Verify dialogs have a *Speeds*
   section (presets, motor speed range, toolhead limit, points to leave
-  out, estimated time); see [choosing the speeds](calibration.md#choosing-the-speeds).
+  out, estimated time) that always starts from the printer's defaults
+  (Settings / printer.cfg); a change there applies to that run only. See
+  [choosing the speeds](calibration.md#choosing-the-speeds).
 
   ![speed choice](img/panel-speeds.png)
 
@@ -47,16 +63,23 @@ below).
   range (the shaded area between off and on), always next to the per-speed
   range and the weakest speed; see
   [calibration.md](calibration.md#phase_correction_verify).
-* **Calibration reports**: vibration before and after as heat maps
-  (harmonic × direction × speed), lines per harmonic, the applied correction
-  profile, and a table.
+* **Calibration reports**: first one graph of all motor harmonics before
+  and after (the in-run estimate, skipped points counted as unchanged);
+  under *Per-harmonic detail* the heat maps (harmonic × direction × speed),
+  lines per harmonic, the applied correction profile and a table (with the
+  last probe of skipped points).
 * **Verification reports**: off vs on, change per speed with 95 % confidence
   whiskers, the vibration **spectrum** at any measured speed with the motor
   harmonics marked, and an on/off map in dB over speed and frequency. With
   `ARMS=` of more than two arms the panel shows the first two as "off/on";
-  use the JSON or `tools/diag_eval.py` for the others.
+  use the JSON or `tools/diag_eval.py` for the others. A link opens the
+  GitHub test report form prefilled from the report (nothing is sent until
+  you submit it there).
+* **Axes check**: a report whose axes check points to a wrong `axes_map`
+  shows a warning above the numbers
+  ([troubleshooting](troubleshooting.md)).
 
-Hover any mark for exact values. Reports of another format (pre-release
+Hover (or tap) any mark for exact values. Reports of another format (pre-release
 plugin versions) are not shown; run the command again.
 
 ![verification report](img/panel-verify.png)

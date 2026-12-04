@@ -30,6 +30,8 @@
   --seq-lo: #222a33; --seq-mid: #1b64be; --seq-hi: #b6d5f8;
   --div-neg: #338ced; --div-mid: #383838; --div-pos: #eb6263;
   --accent: #2196f3;
+  --btn: #1976d2;
+  --edit: #fbb315;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -47,6 +49,8 @@
   --seq-lo: #f3f8fe; --seq-mid: #519ced; --seq-hi: #0e3d7e;
   --div-neg: #1757ac; --div-mid: #efefef; --div-pos: #c42b2c;
   --accent: #1976d2;
+  --btn: #1565c0;
+  --edit: #8a5a00;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
@@ -79,7 +83,12 @@ button, select { font: inherit; color: inherit; }
   border-radius: 6px; padding: 5px 12px; cursor: pointer; font-weight: 600;
   font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
 .btn:hover:not(:disabled) { border-color: var(--accent); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary { background: var(--btn); border-color: var(--btn); color: #fff; }
+.btn.crit { background: var(--crit); border-color: var(--crit); color: #fff; }
+details.adv > summary { cursor: pointer; padding: 6px 2px 10px; color: var(--ink-2); }
+.foot { margin-top: 18px; text-align: center; }
+.card.next { border-left: 3px solid var(--accent); }
+.warn-ink { color: var(--edit); font-weight: 600; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .tabs { display: flex; gap: 2px; margin: 12px 0 10px; border-bottom: 1px solid var(--border); }
@@ -91,7 +100,7 @@ button, select { font: inherit; color: inherit; }
   border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
 .card h3 { margin: 0 0 2px; font-size: 13px; font-weight: 650; }
 .card .sub { color: var(--ink-2); font-size: 12px; margin-bottom: 8px; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 12px; margin-bottom: 12px; }
 .grid2 > .card { margin-bottom: 0; }
 .stack > * + * { margin-top: 12px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
@@ -159,7 +168,13 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-
 /* settings tab */
 .set input[type=number], .set input[type=text] { width: 76px; background: var(--surface-2); color: var(--ink);
   border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font: inherit; }
-.set input:focus, .set select:focus { outline: none; border-color: var(--accent); }
+.set input:focus, .set select:focus { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .chip { min-height: 32px; display: inline-flex; align-items: center; padding: 0 10px; }
+  .spd button, .rst { min-width: 32px; min-height: 32px; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .set input.bad { border-color: var(--crit); }
 .set input.nar { width: 60px; }
 .fld { display: grid; grid-template-columns: minmax(130px, 190px) 1fr auto; gap: 4px 12px; align-items: center;
@@ -172,7 +187,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-
   border-radius: 999px; border: 1px solid var(--border); color: var(--ink-2); white-space: nowrap; }
 .src.panel { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
 .src.cfg { color: var(--ink); }
-.src.edit { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.src.edit { color: var(--edit); border-color: color-mix(in srgb, var(--edit) 55%, transparent); }
 .rst { background: none; border: 0; color: var(--ink-2); cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; }
 .rst:hover { color: var(--accent); }
 .spd { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--border); background: var(--surface-2);
@@ -191,18 +206,19 @@ pre.cfg { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; backg
 @media (max-width: 560px) { .fld { grid-template-columns: 1fr auto; } .fld .ctl { grid-column: 1 / 3; grid-row: 2; } .fld .hint { grid-column: 1 / 3; } }
 @media (max-width: 520px) {
   body { padding: 10px 12px 20px; }
+  table.data { display: block; overflow-x: auto; white-space: nowrap; }
   .tile .v { font-size: 22px; }
 }
 </style>
 </head>
 <body>
 <div class="top">
-  <a class="back" href="/" title="Back to Mainsail"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11h12z"/></svg>Mainsail</a>
+  <a class="back" href="/" title="Back to the printer (Mainsail / Fluidd)"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11h12z"/></svg>Printer</a>
   <div class="title">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12c2.5-6 5-6 7.5 0s5 6 7.5 0 3.5-4 5-3"/><circle cx="12" cy="12" r="10.5" stroke-width="1.2" opacity=".35"/></svg>
     Phase correction
   </div>
-  <span id="status" class="pill"><span class="dot"></span><span>connecting…</span></span>
+  <span id="status" class="pill" role="status" aria-live="polite"><span class="dot"></span><span>connecting…</span></span>
   <div class="btns">
     <button class="btn" id="b-toggle" disabled>Enable</button>
     <button class="btn" id="b-live" disabled>Live</button>
@@ -217,8 +233,9 @@ pre.cfg { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; backg
   <button class="tab" data-tab="settings">Settings</button>
 </div>
 <div id="view"></div>
+<div class="foot small muted">phase_correction <span id="ver"></span> · <a href="https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/web_panel.md" target="_blank" rel="noopener">Docs</a> · <a href="https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/troubleshooting.md" target="_blank" rel="noopener">Troubleshooting</a></div>
 <div id="tip"></div>
-<dialog id="dlg">
+<dialog id="dlg" aria-labelledby="dlg-title">
   <h3 id="dlg-title"></h3>
   <div id="dlg-body" class="small"></div>
   <div class="btns" style="justify-content:flex-end;margin-top:12px">
@@ -284,7 +301,7 @@ function connect() {
   ws.onclose = () => {
     S.connected = false; S.klippyReady = false;
     for (const p of S.pending.values()) p.reject(new Error("disconnected"));
-    S.pending.clear(); render(); setTimeout(connect, 2000);
+    S.pending.clear(); setTimeout(connect, 2000); render();
   };
 }
 function rpc(method, params) {
@@ -336,7 +353,8 @@ async function refreshFiles() {
     for (const t of ["calibration", "verify"])
       if (!S.sel[t] || !S.files.some(f => f.filename === S.sel[t]))
         S.sel[t] = (S.files.find(f => f.filename.startsWith(t + "-")) || {}).filename || null;
-  } catch (e) { S.files = []; }
+    S.filesError = null;
+  } catch (e) { S.files = []; S.filesError = String(e.message || e); }
 }
 function maybeRefreshFiles(p) {
   const dir = resultsDir();
@@ -397,6 +415,7 @@ function renderLive() {
   if (open !== null && el.querySelector("details")) el.querySelector("details").open = open;
   const c = document.getElementById("console");
   if (c) c.scrollTop = c.scrollHeight;
+  bindEstop();
   drawAll();
 }
 function liveHtml() {
@@ -412,6 +431,11 @@ const pct = x => x == null || !isFinite(x) ? "–" : (x >= 0 ? "+" : "−") + Ma
 const rms = a => a.length ? Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length) : NaN;
 const uniq = a => [...new Set(a)];
 const fmtTime = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+// "...-YYYYMMDD-HHMMSS" in a report name, or "YYYY-MM-DD HH:MM:SS" -> ms
+function tstamp(x) {
+  const m = /(\d{4})-?(\d\d)-?(\d\d)[- ](\d\d):?(\d\d):?(\d\d)/.exec(x || "");
+  return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
+}
 function reportDate(name) {
   const m = /-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(name || "");
   return m ? `${m[3]}. ${m[2]}. ${m[1]} ${m[4]}:${m[5]}` : name;
@@ -480,6 +504,20 @@ function drawAll() {
     el.innerHTML = (spec.type === "heat" ? drawHeat : spec.type === "bars" ? drawBars : drawLines)(spec, w, spec.height || 220, id);
   }
 }
+// chips are clickable spans: make them reachable and usable by keyboard
+new MutationObserver(() => document.querySelectorAll(".chip[data-stepper], .chip[data-spec], .chip[data-preset], .chip[data-v]").forEach(c => {
+  if (c.tabIndex !== 0) { c.tabIndex = 0; c.setAttribute("role", "button"); }
+  c.setAttribute("aria-pressed", c.classList.contains("active") ? "true" : "false");
+})).observe(document.body, { childList: true, subtree: true });
+document.addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.classList && e.target.classList.contains("chip")) { e.preventDefault(); e.target.click(); }
+});
+// folded charts are drawn when opened; remembered folds
+document.addEventListener("toggle", e => {
+  const k = e.target && e.target.dataset && e.target.dataset.remember;
+  if (k) try { localStorage.setItem(k, e.target.open ? "1" : "0"); } catch (err) {}
+  drawAll();
+}, true);
 let resizeT;
 new ResizeObserver(() => { clearTimeout(resizeT); resizeT = setTimeout(drawAll, 60); }).observe(document.body);
 
@@ -635,7 +673,7 @@ function showTip(html, e) {
   tip.style.left = Math.max(4, x) + "px"; tip.style.top = Math.max(4, y) + "px";
 }
 function hideTip() { tip.style.display = "none"; document.querySelectorAll(".xh").forEach(l => l.style.display = "none"); }
-document.addEventListener("mousemove", e => {
+function onPointer(e) {
   const t = e.target;
   if (t.dataset && t.dataset.tip) return showTip(t.dataset.tip, e);
   if (t.dataset && t.dataset.hover) {
@@ -660,7 +698,10 @@ document.addEventListener("mousemove", e => {
     return showTip(`<b>${esc(spec.xTipFmt ? spec.xTipFmt(best) : fmt(best, 0) + " " + (spec.xUnit || ""))}</b><table>${rows}</table>`, e);
   }
   hideTip();
-});
+}
+document.addEventListener("pointermove", e => { if (e.pointerType === "mouse") onPointer(e); });
+// touch: a tap shows the value, a tap elsewhere hides it
+document.addEventListener("pointerdown", e => { if (e.pointerType !== "mouse") onPointer(e); });
 document.addEventListener("mouseleave", hideTip);
 
 // ---------------------------------------------------------------- render
@@ -672,34 +713,60 @@ function statusPill() {
   else if (S.error) { txt = "not configured"; cls = "warn"; }
   else if (p.broken) { txt = "error"; cls = "crit"; }
   else if (p.progress) { txt = { verification: "verifying", live: "live view" }[p.progress.mode] || "measuring"; cls = "run"; }
-  else if (p.enabled) { txt = "active"; cls = "good"; }
+  else if (p.enabled) {
+    const act = Object.values(p.active || {}), on = act.filter(Boolean).length;
+    if (p.forced) { txt = `on · forced`; cls = "warn"; }
+    else if (on && on === act.length) { txt = act.length > 1 ? `on · ${on}/${act.length} motors` : "on"; cls = "good"; }
+    else if (Object.keys(p.profile_problems || {}).length || on) { txt = `on · ${on} of ${act.length} motors`; cls = "warn"; }
+    else txt = "on · motors off";
+  }
   else if (p.profile_ok === false) { txt = "profile mismatch"; cls = "warn"; }
   else if (!p.saved) { txt = "not calibrated"; cls = "warn"; }
   else txt = "off";
   el.className = "pill " + cls;
+  document.getElementById("ver").textContent = p.version || "";
   el.lastElementChild.textContent = txt;
+  el.title = txt === "on · motors off" ? "Correction is on; it attaches to a motor once the motor is enabled (e.g. at homing)" : "";
 }
-function buttons() {
+function runState() {
   const p = pc(), st = (S.status.print_stats || {}).state;
   const busy = !!p.progress, printing = st === "printing" || st === "paused";
   const ha = (S.status.toolhead || {}).homed_axes || "";
   const homed = ["x", "y", "z"].every(a => ha.includes(a));
   const ok = S.connected && S.klippyReady && !S.error && !p.broken;
+  const why = !ok ? "Printer not ready" : busy ? "A measurement is running" : printing ? "Printer is printing" : !homed ? "Home all axes (G28) first" : "";
+  // every motor has a readable verification newer than its calibration and
+  // the saved profile (worked out by fillOverview from the reports)
+  const verified = !!S.verified;
+  return { p, busy, printing, homed, ok, why, verified };
+}
+// minutes of a run with the printer's current settings
+function estMin(type) {
+  const info = spInfo(type), lim = spLimit({ max: info.max }, info);
+  const n = info.un.reduce((a, u) => a + info.def.filter(v => v * u <= lim + 1e-9).length, 0);
+  return Math.max(1, Math.round(n * info.sec / 60));
+}
+function buttons() {
+  const { p, busy, printing, homed, ok, verified } = runState();
   const bt = document.getElementById("b-toggle"), bv = document.getElementById("b-verify"), bc = document.getElementById("b-cal");
   const bl = document.getElementById("b-live");
   bl.disabled = !ok || busy || printing || !homed;
   bt.textContent = p.enabled ? "Disable" : "Enable";
-  bt.disabled = !ok || busy || (!p.enabled && !p.saved);
+  bt.disabled = !ok || busy || printing || (!p.enabled && !p.saved);
+  bt.title = printing ? "Not while printing (it would pause the print)" : !p.enabled && !p.saved ? "Calibrate first" : p.enabled ? "Switch the correction off until the next restart" : "Switch the correction on";
   bv.disabled = !ok || busy || printing || !homed || !p.saved;
   bc.disabled = !ok || busy || printing || !homed;
   const why = !homed ? "Home all axes (G28) first" : printing ? "Printer is printing" : busy ? "Measurement running" : "";
   bv.title = why || (!p.saved ? "Calibrate first" : "Measure vibration with phase correction on vs off");
   bc.title = why || "Calibrate phase correction";
+  // the primary button is the next step
+  bc.classList.toggle("primary", !p.saved || !!Object.keys(p.profile_problems || {}).length);
+  bv.classList.toggle("primary", !!p.saved && !verified && !Object.keys(p.profile_problems || {}).length);
   bl.title = why || "Live view: one motor at one speed, correction off/on in turns";
 }
 function render() {
   statusPill(); buttons();
-  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === S.tab));
+  document.querySelectorAll(".tab").forEach(t => { t.classList.toggle("active", t.dataset.tab === S.tab); t.setAttribute("role", "tab"); t.setAttribute("aria-selected", t.dataset.tab === S.tab ? "true" : "false"); });
   const v = document.getElementById("view");
   CHARTS.clear();
   let html = "";
@@ -710,19 +777,37 @@ function render() {
   v.innerHTML = html;
   bindView();
   drawAll();
-  if (S.tab === "settings") bindSettings();
+  if (S.tab === "settings") { if (document.getElementById("set-save")) bindSettings(); }
   else if (S.tab !== "overview") fillReport(S.tab);
   else fillOverview();
 }
 
 // overview: live progress + current profile + latest results
+function nextStep() {
+  const r = runState(), p = r.p;
+  if (!r.ok || r.busy) return "";
+  const mism = Object.keys(p.profile_problems || {}).length;
+  let msg, act = "";
+  if (r.printing) msg = "Measurements are available after the print ends.";
+  else if (!p.saved || mism) {
+    msg = `<b>${mism ? "Recalibrate" : "Next: calibrate"}</b> · about ${estMin("calibration")} min for ${(p.steppers || []).length} motor${(p.steppers || []).length > 1 ? "s" : ""}. The toolhead runs fast strokes across the whole bed.`;
+    act = "b-cal";
+  } else if (!r.verified) {
+    msg = `<b>Next: verify the correction</b> · about ${estMin("verify")} min. Measures the vibration with the correction on and off; until then the numbers below are the calibration's estimate.`;
+    act = "b-verify";
+  } else return "";
+  if (!r.printing && !r.homed) msg += ` <span class="warn-ink">Home all axes (G28) in the printer dashboard first.</span> <a href="/">Back to printer</a>`;
+  return `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div>${msg}</div>${act && r.homed && !r.printing ? `<button class="btn primary" data-click="${act}">${act === "b-cal" ? "Calibrate…" : "Verify…"}</button>` : ""}</div></div>`;
+}
 function viewOverview() {
   const p = pc();
   let h = "";
   if (p.broken) h += `<div class="errbox"><b>Plugin disabled:</b> ${esc(p.broken)}</div>`;
+  if (S.cmdError) h += `<div class="errbox"><b>${esc(S.cmdError.cmd)} failed:</b> ${esc(S.cmdError.msg)} <a href="#" id="err-x" style="float:right">dismiss</a></div>`;
   const probs = Object.entries(p.profile_problems || {});
   if (p.profile_error) h += `<div class="warnbox"><b>Profile not loaded:</b> ${esc(p.profile_error)}</div>`;
   if (probs.length) h += `<div class="warnbox"><b>Profile does not match the current driver setup</b> – ${p.forced ? "correction forced on (FORCE=1)" : "correction stays off"}.<br>${probs.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}<br>Run a new calibration, or restore the settings.</div>`;
+  h += `<div id="ov-next">${nextStep()}</div>`;
   h += `<div id="live">${liveHtml()}</div>`;
   h += `<div id="ov-latest"><div class="empty">Loading results…</div></div>`;
   h += `<div class="card"><h3>Profile</h3><div class="kv" style="margin-top:6px">
@@ -753,9 +838,10 @@ function viewLive(p, done) {
     h += `<div class="row" style="justify-content:space-between"><div><h3>${title} running · ${esc(stepper)}</h3>
       <div class="sub" style="margin:0">Point ${pr.index} of ${pr.total} · ${fmt(pr.speed, 0)} mm/s ${pr.dir > 0 ? "→ forward" : "← reverse"}${mode === "verification" ? ` · arm <b>${esc(pr.arm || (pr.on ? "on" : "off"))}</b> · repeat ${pr.repeat}/${pr.repeats}` : ""}</div></div>
       <div style="text-align:right"><div class="big">${pr.eta != null ? fmtTime(pr.eta) : "…"}</div><div class="muted small">remaining · ${fmtTime(pr.elapsed || 0)} elapsed</div></div></div>
-      <div class="progress"><div style="width:${(100 * frac).toFixed(1)}%"></div></div>`;
+      <div class="progress"><div style="width:${(100 * frac).toFixed(1)}%"></div></div>
+      ${mode === "live" ? "" : `<div class="row" style="justify-content:flex-end;margin-top:8px;gap:8px"><span class="muted small" id="estop-note">${S.estopArm ? "Click again: Klipper shuts down and needs FIRMWARE_RESTART" : "cannot be cancelled otherwise"}</span><button class="btn crit" id="b-estop">${S.estopArm ? "Confirm emergency stop" : "Emergency stop"}</button></div>`}`;
   } else {
-    h += `<h3>Last ${title} run · ${esc(stepper)}</h3><div class="sub">${items.length} measurements, finished</div>`;
+    h += `<h3>Last ${title} run · ${esc(stepper)}</h3><div class="sub">${items.length} measurements${S.cmdError ? " · <b>ended with an error</b> (above)" : " · ended"}; the report is in the ${mode === "verification" ? "Verification" : mode === "lut" ? "console" : "Calibration"} tab when it was written</div>`;
   }
   const C = SERIES();
   if (mode === "lut") {
@@ -830,12 +916,21 @@ document.addEventListener("click", async e => {
   if (!e.target || e.target.id !== "b-live-stop") return;
   S.liveStopping = true; renderLive();
   try { await rpc("printer.phase_correction.live_stop", {}); }
-  catch (err) { S.liveStopping = false; alert(err.message); renderLive(); }
+  catch (err) { S.liveStopping = false; S.cmdError = { cmd: "Stop", msg: err.message }; render(); }
 });
 async function fillOverview() {
   const el = document.getElementById("ov-latest");
   if (!el) return;
-  if (!S.files.length) { el.innerHTML = `<div class="card empty">No calibration yet. Home the printer, clear the bed and press <b>Calibrate</b>.</div>`; return; }
+  if (!S.files.length) {
+    if (S.verified) { S.verified = false; buttons(); const nx = document.getElementById("ov-next"); if (nx) nx.innerHTML = nextStep(); }
+    const p = pc(), dir = resultsDir();
+    el.innerHTML = !dir ? `<div class="card empty">Reports are written outside the config directory (results_dir), so the panel cannot read them.</div>`
+      : S.filesError ? `<div class="errbox">Could not list the reports in ${esc(dir)}: ${esc(S.filesError)} <a href="#" id="ov-retry">Retry</a></div>`
+      : p.saved ? `<div class="card empty">A profile is loaded (saved ${esc(p.saved)}), but there are no reports in ${esc(dir)}.</div>` : "";
+    const r = document.getElementById("ov-retry");
+    if (r) r.onclick = e => { e.preventDefault(); refreshFiles().then(render); };
+    return;
+  }
   try {
     const want = pc().steppers || [];
     // newest report per stepper (a run may cover only some steppers)
@@ -860,13 +955,32 @@ async function fillOverview() {
     for (const n of names) {
       const s = vers[n] && verSummary(vers[n].data)[n], k = cals[n] && calKpi(cals[n].data.steppers[n]);
       const kh = s && verKpi(s.disp_harm), kb = s && verKpi(s.disp_band);
-      if (kh) h += tile(`${n} · motor vibration removed (verified ${kh.lo}–${kh.hi} mm/s)`, pct(kh.change), `per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? ` · all vibration ${pct(kb.change)}` : ""}`, kh.change < 0);
-      else if (k) h += tile(`${n} · expected from calibration`, pct(k.change), `weakest ${k.worst.speed} mm/s ${pct(k.worst.change)} · not verified yet`, k.change < 0);
+      // a verification older than the motor's calibration (or than the
+      // saved profile) measured other tables: show it, but not as the result
+      const vt = vers[n] && tstamp(vers[n].file), ct = cals[n] && tstamp(cals[n].file), pt = tstamp(pc().saved);
+      const stale = vt && ((ct && vt < ct) || (pt && vt < pt - 60000));
+      const ci = kh && kh.ci && kh.ci[0] != null ? kh.ci : null;
+      const clear = ci ? ci[1] < 0 : kh && kh.change < 0;
+      const ciTxt = ci ? ` · 95 % ${pctRange(ci[0], ci[1])}` : "";
+      if (kh && !stale) h += tile(`${n} · verified ${kh.lo}–${kh.hi} mm/s · ${reportDate(vers[n].file)}`, clear ? pct(kh.change) : ci && ci[0] > 0 ? `higher ${pct(kh.change)}` : `no clear change`,
+        `motor vibration${ciTxt} · per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? ` · all vibration ${pct(kb.change)}` : ""}`, clear);
+      else if (k) h += tile(`${n} · calibration estimate ${k.lo}–${k.hi} mm/s · ${reportDate(cals[n].file)}`, pct(k.change),
+        `weakest ${k.worst.speed} mm/s ${pct(k.worst.change)} · ${stale ? `last verification (${reportDate(vers[n].file)}) is older than the profile: verify again` : "not verified yet: press Verify"}`, false);
+      else if (kh) h += tile(`${n} · older verification · ${reportDate(vers[n].file)}`, pct(kh.change), `measured before the current profile was saved: verify again${ciTxt}`, false);
     }
     h += `</div>`;
+    const okAll = want.length > 0 && want.every(n => {
+      const vt = vers[n] && tstamp(vers[n].file), ct = cals[n] && tstamp(cals[n].file), pt = tstamp(pc().saved);
+      return vt && !((ct && vt < ct) || (pt && vt < pt - 60000));
+    });
+    if (okAll !== !!S.verified) {
+      S.verified = okAll; buttons();
+      const nx = document.getElementById("ov-next");
+      if (nx) { nx.innerHTML = nextStep(); bindView(); }
+    }
     if (Object.keys(vers).length) {
       h += `<div class="grid2">`;
-      for (const n of Object.keys(vers).sort()) { const an = armNames(vers[n].data); h += `<div class="card"><h3>${esc(n)}: motor harmonics, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">verification ${esc(reportDate(vers[n].file))} · shaded = vibration removed · <a href="#" data-goto="verify" data-file="${esc(vers[n].file)}" data-st="${esc(n)}">details</a></div>${onOffChart(verSummary(vers[n].data)[n], "disp_harm", 200, an)}</div>`; }
+      for (const n of Object.keys(vers).sort()) { const an = armNames(vers[n].data); h += `<div class="card"><h3>${esc(n)}: motor harmonics, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">verification ${esc(reportDate(vers[n].file))}${(cals[n] && tstamp(vers[n].file) < tstamp(cals[n].file)) || (tstamp(pc().saved) && tstamp(vers[n].file) < tstamp(pc().saved) - 60000) ? " · <b>older than the profile</b>" : ""} · shaded = vibration removed · <a href="#" data-goto="verify" data-file="${esc(vers[n].file)}" data-st="${esc(n)}">details</a></div>${onOffChart(verSummary(vers[n].data)[n], "disp_harm", 200, an)}</div>`; }
       h += `</div>`;
     }
     el.innerHTML = h;
@@ -970,6 +1084,15 @@ async function fillReport(type) {
   body.innerHTML = type === "verify" ? viewVerify(data, n) : viewCalibration(data, n);
   bindView(); drawAll();
 }
+// the report's axes check (format 3 reports from 0.10 on): a wrong axes_map
+function axesWarn(data, n) {
+  const r = ((data && data.axes_check) || {})[n];
+  if (!r || !r.warn || !r.warn.length) return "";
+  const w = [];
+  if (r.warn.includes("across")) w.push(`${fmt(r.across_ratio, 1)}× stronger across the motor's direction than along it`);
+  if (r.warn.includes("z")) w.push(`${fmt(r.z_ratio, 1)}× stronger in Z than along it`);
+  return `<div class="warnbox"><b>Axes check:</b> the motor harmonics were ${esc(w.join(" and "))} (${r.points} strokes without correction). The accelerometer's <code>axes_map</code> may be wrong, so this measurement may have looked in the wrong direction. Check it (troubleshooting: axes check) and measure again.</div>`;
+}
 function metaLine(data) {
   const m = data.meta;
   if (!m) return "";
@@ -993,14 +1116,20 @@ function viewCalibration(data, n) {
   let h = `<div class="tiles" style="margin-bottom:12px">`;
   if (k) {
     h += tile("Expected reduction", pct(k.change), `average over ${k.lo}–${k.hi} mm/s: ${fmt(k.off_um)} → ${fmt(k.on_um)} µm · in-run estimate, Verify measures it`, k.change < 0);
-    h += tile("Points corrected", `${k.ok}/${k.n}`, k.skipped ? `${k.skipped} skipped (weak or inconsistent response), counted as unchanged${k.skippedBig ? ` · ${k.skippedBig} of them ≥0.5 µm` : ""}` : "all points");
+    h += tile("Points corrected", `${k.ok}/${k.n}`, k.skipped ? `harmonic × direction × speed · ${k.skipped} skipped (weak or inconsistent response), counted as unchanged${k.skippedBig ? ` · ${k.skippedBig} of them ≥0.5 µm` : ""}` : "harmonic × direction × speed, all corrected");
   }
   const worst = rep.reduce((a, r) => r.disp_um > (a ? a.disp_um : -1) ? r : a, null);
-  if (worst) h += tile("Strongest before", `H${worst.h} ${fmt(worst.disp_um, 1)} µm`, `${worst.speed} mm/s, ${worst.dir > 0 ? "+" : "−"} direction · after ${fmt(worst.resid_um, 2)} µm`);
+  if (worst) h += tile("Strongest before", `H${worst.h} ${fmt(worst.disp_um, 1)} µm`, `${worst.speed} mm/s, ${worst.dir > 0 ? "+" : "−"} direction · ${worst.ok ? `after ${fmt(worst.resid_um, 2)} µm` : "skipped (not corrected)"}`);
   if (k) h += tile("Weakest speed", `${k.worst.speed} mm/s`, `${fmt(k.worst.off_um)} → ${fmt(k.worst.on_um)} µm (${pct(k.worst.change)}) · ${speeds.length} speeds${st.accel_chip ? ", " + st.accel_chip : ""}`);
   h += `</div>`;
+  h += axesWarn(data, n);
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
+  // first the one curve everybody reads (same look as the verification)
+  h += `<div class="card"><h3>All motor harmonics, before vs after</h3><div class="sub">in-run estimate, skipped points counted as unchanged · shaded = vibration removed · <b>Verify</b> measures it</div>${onOffChart({ c: { cells: calCurve(rep) } }, "c", 220, ["before", "after"])}</div>`;
+  let open = false;
+  try { open = localStorage.getItem("ps-cal-detail") === "1"; } catch (e) {}
+  h += `<details class="adv" data-remember="ps-cal-detail" ${open ? "open" : ""}><summary>Per-harmonic detail: heatmaps, harmonics, correction profile, table</summary>`;
   // heatmaps
   const rows = hs.flatMap(x => [`H${x} +`, `H${x} −`]);
   const find = (ri, ci) => rep.find(r => r.h === hs[ri >> 1] && r.dir === (ri % 2 ? -1 : 1) && r.speed === speeds[ci]);
@@ -1019,9 +1148,10 @@ function viewCalibration(data, n) {
   // per harmonic lines
   const series = [];
   hs.forEach((hh, i) => {
-    const pts = sp => speeds.map(v => { const sel = rep.filter(r => r.h === hh && r.speed === v); return [v, sel.length ? rms(sel.map(r => r[sp])) : null]; });
+    const after = r => r.ok ? r.resid_um : r.disp_um;   // skipped = unchanged (as the summary)
+    const pts = sp => speeds.map(v => { const sel = rep.filter(r => r.h === hh && r.speed === v); return [v, sel.length ? rms(sel.map(r => sp === "after" ? after(r) : r[sp])) : null]; });
     series.push({ name: `H${hh} before`, color: C[i], points: pts("disp_um"), dash: true, hollow: true, width: 1.5, opacity: .75 });
-    series.push({ name: `H${hh} after`, color: C[i], points: pts("resid_um") });
+    series.push({ name: `H${hh} after`, color: C[i], points: pts("after") });
   });
   const corr = [];
   const tables = st.tables || {};
@@ -1034,24 +1164,36 @@ function viewCalibration(data, n) {
   h += `<div class="grid2">
     <div class="card"><h3>Per harmonic</h3><div class="sub">RMS of both directions</div>${legend(hs.map((x, i) => ({ label: "H" + x, color: C[i] })).concat([{ label: "before", color: "var(--ink-2)", dash: true }]))}${chart({ series, xlog: true, xTicks: speeds, xFmt: v => String(v), xLabel: "motor speed [mm/s]", yLabel: "vibration [µm]", unit: "µm", xUnit: "mm/s", height: 240 })}</div>
     <div class="card"><h3>Correction profile</h3><div class="sub">amplitude of the applied position correction</div>${legend(hs.map((x, i) => ({ label: "H" + x, color: C[i] })).concat([{ label: "− direction", color: "var(--ink-2)", dash: true }]))}${chart({ series: corr, xLabel: "motor speed [mm/s]", yLabel: "correction [µm]", unit: "µm", xUnit: "mm/s", height: 240, snap: false, tipDigits: 3 })}</div></div>`;
-  h += `<details><summary>Table</summary>${calTable(rep)}</details>`;
+  h += `<details><summary>Table</summary>${calTable(rep)}</details></details>`;
   return h;
 }
 function calTable(rep) {
   const rows = rep.slice().sort((a, b) => a.speed - b.speed || b.dir - a.dir || a.h - b.h);
-  return `<table class="data"><tr><th>speed</th><th>dir</th><th>harm.</th><th>before µm</th><th>after µm</th><th>corrected</th></tr>${rows.map(r => `<tr><td>${r.speed}</td><td>${r.dir > 0 ? "+" : "−"}</td><td>H${r.h}</td><td>${fmt(r.disp_um)}</td><td>${fmt(r.resid_um)}</td><td>${r.ok ? "yes" : "–"}</td></tr>`).join("")}</table>`;
+  return `<table class="data"><tr><th>speed</th><th>dir</th><th>harm.</th><th>before µm</th><th>after µm</th><th>corrected</th><th>last probe µm</th></tr>${rows.map(r => `<tr><td>${r.speed}</td><td>${r.dir > 0 ? "+" : "−"}</td><td>H${r.h}</td><td>${fmt(r.disp_um)}</td><td>${fmt(r.ok ? r.resid_um : r.disp_um)}</td><td>${r.ok ? "yes" : `skipped${r.why ? ": " + esc(r.why) : ""}`}</td><td>${r.ok ? "" : fmt(r.resid_um)}</td></tr>`).join("")}</table>`;
+}
+const REPO = "https://github.com/tetsu97/klipper-phase-correction";
+// a GitHub issue form prefilled from a verification report (fields of
+// .github/ISSUE_TEMPLATE/test-report.yml)
+function issueUrl(data, n) {
+  const m = data.meta || {}, s = verSummary(data)[n], kh = verKpi(s.disp_harm), kb = verKpi(s.disp_band);
+  const q = new URLSearchParams({ template: "test-report.yml", title: `[test] ${n}: ${kh ? pct(kh.change) : "?"}` });
+  q.set("firmware", `${m.firmware || ""} ${m.software || ""}`.trim() + `\nphase_correction ${m.plugin || pc().version || "?"}`);
+  q.set("hardware", metaLine(data));
+  q.set("console", kh ? `${n}: motor harmonics ${pct(kh.change)}${kh.ci && kh.ci[0] != null ? ` (95 % ${pctRange(kh.ci[0], kh.ci[1])})` : ""}, ${kh.lo}-${kh.hi} mm/s, per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? `; all vibration ${pct(kb.change)}` : ""}` : "");
+  return `${REPO}/issues/new?${q}`;
 }
 function viewVerify(data, n) {
   const s = verSummary(data)[n], an = armNames(data);
   let h = `<div class="tiles" style="margin-bottom:12px">`;
   const kh = verKpi(s.disp_harm), kb = verKpi(s.disp_band);
+  h = axesWarn(data, n) + h;
   if (kh) {
     const ci = kh.ci && kh.ci[0] != null ? ` · 95 % CI ${pct(kh.ci[0])} … ${pct(kh.ci[1])}` : "";
     h += tile("Motor vibration removed", pct(kh.change), `average over ${kh.lo}–${kh.hi} mm/s: ${fmt(kh.off_um)} → ${fmt(kh.on_um)} µm${ci}`, kh.change < 0);
   }
   if (kb) h += tile("All vibration", pct(kb.change), "≥20 Hz up to the accelerometer band, includes frame resonances", kb.change < 0);
   if (kh) h += tile("Per speed", `${pctRange(kh.worst.change, kh.best.change)}`, `weakest ${kh.worst.speed} mm/s (${fmt(kh.worst.off_um)} → ${fmt(kh.worst.on_um)} µm)${kh.typical != null ? ` · typical ${pct(kh.typical)}` : ""}`, kh.worst.change < 0);
-  h += tile("Pairs", `${data.repeats}×`, "randomized on/off per point");
+  h += tile("Repeats", `${data.repeats}×`, "requested on/off pairs per speed, in random order; valid pairs per speed: see Table");
   h += `</div>`;
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
@@ -1105,11 +1247,24 @@ function viewVerify(data, n) {
     h += `<div class="card muted small">No spectrum for this motor (no valid measurement).</div>`;
   }
   h += `<details><summary>Table</summary><table class="data"><tr><th>speed</th><th>off µm</th><th>on µm</th><th>change</th><th>95 % CI</th><th>all vib. change</th></tr>${s.disp_harm.cells.map((c, i) => { const b = s.disp_band.cells[i]; return `<tr><td>${c.speed}</td><td>${fmt(c.off_um)}</td><td>${fmt(c.on_um)}</td><td>${pct(c.change)}</td><td>${pct(c.ci[0])} … ${pct(c.ci[1])}</td><td>${b ? pct(b.change) : "–"}</td></tr>`; }).join("")}</table></details>`;
+  h += `<div class="sub" style="margin-top:10px">Help the project: <a href="${esc(issueUrl(data, n))}" target="_blank" rel="noopener">send this result as a test report</a> (opens a GitHub form prefilled from this report; nothing is sent until you submit it there; attach the JSON / PNG).</div>`;
   return h;
 }
 
 // ---------------------------------------------------------------- events
+function bindEstop() {
+  const b = document.getElementById("b-estop");
+  if (!b) return;
+  b.onclick = () => {
+    if (!S.estopArm) { S.estopArm = true; renderLive(); clearTimeout(S.estopT); S.estopT = setTimeout(() => { S.estopArm = false; renderLive(); }, 5000); return; }
+    S.estopArm = false; rpc("printer.emergency_stop").catch(() => {});
+  };
+}
 function bindView() {
+  bindEstop();
+  document.querySelectorAll("[data-click]").forEach(b => b.onclick = () => document.getElementById(b.dataset.click).click());
+  const ex = document.getElementById("err-x");
+  if (ex) ex.onclick = e => { e.preventDefault(); S.cmdError = null; render(); };
   const sel = document.getElementById("rep-sel");
   if (sel) sel.onchange = () => { S.sel[S.tab] = sel.value; render(); };
   document.querySelectorAll("[data-stepper]").forEach(c => c.onclick = () => { S.stepper[S.tab] = c.dataset.stepper; fillReport(S.tab); });
@@ -1124,12 +1279,18 @@ function bindView() {
 function setTab(t) { S.tab = t; try { localStorage.setItem("ps-tab", t); } catch (e) {} render(); }
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => setTab(t.dataset.tab));
 async function gcode(script) {
+  S.cmdError = null;
   try { await rpc("printer.gcode.script", { script }); }
-  catch (e) { if (!/disconnected/.test(e.message)) alert(e.message); }
+  catch (e) {
+    if (/disconnected/.test(e.message)) return;
+    S.cmdError = { cmd: script.split(" ")[0], msg: e.message };
+    if (S.tab === "overview") render(); else setTab("overview");
+  }
 }
-function confirmRun(title, body, onOpen) {
+function confirmRun(title, body, onOpen, yes = "Start") {
   return new Promise(res => {
     const d = document.getElementById("dlg");
+    document.getElementById("dlg-yes").textContent = yes;
     document.getElementById("dlg-title").textContent = title;
     document.getElementById("dlg-body").innerHTML = body;
     document.getElementById("dlg-yes").disabled = false;
@@ -1140,6 +1301,13 @@ function confirmRun(title, body, onOpen) {
     d.showModal();
   });
 }
+// the printer may have changed while the dialog was open
+function stillOk() {
+  const r = runState();
+  if (r.why) { S.cmdError = { cmd: "Not started", msg: r.why }; setTab("overview"); return false; }
+  return true;
+}
+const NO_CANCEL = "<li><b>Cannot be paused or cancelled</b>: only an emergency stop ends it (button in the run card; Klipper then needs FIRMWARE_RESTART)</li>";
 // ---------------------------------------------------------------- settings tab
 // Measurement settings: printer.cfg values with the panel's overrides
 // (phase_correction/settings.json, written by the plugin). Edits stay a
@@ -1165,9 +1333,15 @@ const SET_FIELDS = {
 const SET_SPEEDS = { calibration_speeds: "calibration", verify_speeds: "verify" };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function setServer() { return pc().settings || null; }
+// the draft follows the printer for every key the user has not edited
+// (S.setBase = the printer's value when the edit started)
+const clone = v => JSON.parse(JSON.stringify(v));
 function setDraft() {
   const st = setServer();
-  if (!S.setDraft && st) S.setDraft = JSON.parse(JSON.stringify(st.values));
+  if (!st) return S.setDraft;
+  if (!S.setDraft) { S.setDraft = clone(st.values); S.setBase = clone(st.values); }
+  for (const k of Object.keys(st.values))
+    if (same(S.setDraft[k], S.setBase[k])) { S.setDraft[k] = clone(st.values[k]); S.setBase[k] = clone(st.values[k]); }
   return S.setDraft;
 }
 function setDirty() {
@@ -1176,11 +1350,13 @@ function setDirty() {
 }
 function srcBadge(key) {
   const st = setServer(), d = setDraft();
-  if (!same(st.values[key], d[key])) return `<span class="src edit" title="not saved yet">edited</span>`;
+  if (!same(st.values[key], d[key])) return !same(st.values[key], S.setBase[key])
+    ? `<span class="src edit" title="changed meanwhile on the printer to ${esc(fmtVal(st.values[key]))}; Save keeps your value, Discard takes the printer's">edited · changed elsewhere</span>`
+    : `<span class="src edit" title="not saved yet">edited</span>`;
   const s = st.sources[key];
   return s === "panel" ? `<span class="src panel" title="set here (settings.json), overrides printer.cfg">panel</span>`
     : s === "printer.cfg" ? `<span class="src cfg" title="from printer.cfg">printer.cfg</span>`
-    : `<span class="src" title="built-in default">default</span>`;
+    : "";   // the default needs no label
 }
 function rstBtn(key) {
   const st = setServer(), d = setDraft();
@@ -1191,12 +1367,12 @@ function rstBtn(key) {
 function fmtVal(v) { return v == null ? "auto" : Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "on" : "off") : String(v); }
 function fld(key, ctl, more = "") {
   const f = SET_FIELDS[key];
-  return `<div class="fld"><div class="lbl">${esc(f.label)}</div><div class="ctl">${ctl}</div><div class="row" style="gap:4px">${srcBadge(key)}${rstBtn(key)}</div>
+  return `<div class="fld" role="group" aria-label="${esc(f.label)}"><div class="lbl">${esc(f.label)}</div><div class="ctl">${ctl}</div><div class="row" style="gap:4px">${srcBadge(key)}${rstBtn(key)}</div>
     <div class="hint">${esc(f.hint)}${f.auto ? ` Automatic: ${esc(f.auto)}.` : ""}${esc(more)}</div></div>`;
 }
 function numIn(key, v, extra = "") {
   const f = SET_FIELDS[key];
-  return `<input type="number" data-k="${key}" value="${v == null ? "" : esc(v)}" step="${f.step || 1}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${extra}>${f.unit ? `<span class="muted">${esc(f.unit)}</span>` : ""}`;
+  return `<input type="number" aria-label="${esc(f.label)}" data-k="${key}" value="${v == null ? "" : esc(v)}" step="${f.step || 1}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${extra}>${f.unit ? `<span class="muted">${esc(f.unit)}</span>` : ""}`;
 }
 function autoBox(key, isAuto) {
   return `<label class="toggle"><input type="checkbox" data-auto="${key}" ${isAuto ? "checked" : ""}> automatic</label>`;
@@ -1206,14 +1382,14 @@ function autoBox(key, isAuto) {
 function speedEditor(key) {
   const type = SET_SPEEDS[key], d = setDraft(), info = spInfo(type);
   const isAuto = d[key] == null;
-  const list = isAuto ? info.def : d[key];
+  const list = isAuto ? info.hwDef : d[key];
   const lim = Math.min(d.calibration_max_speed, info.vmax || Infinity);
   const runs = info.un.map(u => list.filter(v => v * u <= lim + 1e-9).length);
   const min = Math.round(runs.reduce((a, b) => a + b, 0) * info.sec / 60);
   const chips = list.map(v => {
     const skip = info.un.some(u => v * u > lim + 1e-9);
     const tip = `motor ${v} mm/s ≈ toolhead ${info.un.map(u => fmt(v * u, 0)).join(" / ")} mm/s${skip ? " · above the toolhead limit: skipped" : ""}`;
-    return `<span class="spd ${skip ? "skip" : ""} ${isAuto ? "auto" : ""}" title="${tip}">${v}${isAuto ? "" : `<button data-del="${key}" data-v="${v}" title="remove">×</button>`}</span>`;
+    return `<span class="spd ${skip ? "skip" : ""} ${isAuto ? "auto" : ""}" title="${tip}">${v}${isAuto ? "" : `<button data-del="${key}" data-v="${v}" title="remove" aria-label="remove ${v} mm/s">×</button>`}</span>`;
   }).join("");
   const lo = list[0] || 20, hi = list[list.length - 1] || 280;
   const g = (S.gen || {})[key] || { lo, hi, n: list.length || 12 };
@@ -1258,9 +1434,14 @@ function viewSettings() {
   if (busy) h += `<div class="warnbox">A measurement is running; settings can be saved after it.</div>`;
   h += `<div class="sub">Defaults for <b>Calibrate</b>, <b>Verify</b> and <b>Live</b>. Saved on the printer (<span class="muted" title="${esc(st.file)}">${esc(st.file.split("/").slice(-2).join("/"))}</span>) and used from the next measurement on, no restart. They override printer.cfg; a command parameter (e.g. <code>SPEEDS=</code>) overrides them.</div>`;
   h += `<div class="grid2">${speedEditor("calibration_speeds")}${speedEditor("verify_speeds")}</div>`;
+  h += `<div class="card">${fld("calibration_max_speed", numIn("calibration_max_speed", d.calibration_max_speed), info.vmax ? ` Now max_velocity = ${fmt(info.vmax, 0)} mm/s.` : "")}</div>`;
   const c = d.calibration_center;
+  // the rest is rarely changed: folded, open when something in it differs from the default
+  const ADV = ["calibration_accel", "calibration_travel_speed", "calibration_margin", "calibration_center", "calibration_z_height", "calibration_model", "accel_chip", "keep_raw", "live_speed", "live_strokes"];
+  const advSet = ADV.filter(k => st.sources[k] !== "default" || !same(st.values[k], d[k]));
+  const advOpen = S.setAdvOpen != null ? S.setAdvOpen : advSet.length > 0;
+  h += `<details class="adv" id="set-adv" ${advOpen ? "open" : ""}><summary>Advanced: motion, accelerometer, data, live view${advSet.length ? ` <span class="muted">(${advSet.length} changed)</span>` : ""}</summary>`;
   h += `<div class="grid2"><div class="card"><h3>Motion</h3>
-    ${fld("calibration_max_speed", numIn("calibration_max_speed", d.calibration_max_speed), info.vmax ? ` Now max_velocity = ${fmt(info.vmax, 0)} mm/s.` : "")}
     ${fld("calibration_accel", numIn("calibration_accel", d.calibration_accel))}
     ${fld("calibration_travel_speed", numIn("calibration_travel_speed", d.calibration_travel_speed))}
     ${fld("calibration_margin", numIn("calibration_margin", d.calibration_margin))}
@@ -1274,14 +1455,14 @@ function viewSettings() {
     <h3 style="margin-top:12px">Live view</h3>
     ${fld("live_speed", numIn("live_speed", d.live_speed))}
     ${fld("live_strokes", numIn("live_strokes", d.live_strokes))}
-  </div></div>`;
+  </div></div></details>`;
   const panel = Object.keys(st.values).filter(k => st.sources[k] === "panel");
-  if (panel.length) h += `<details class="card" style="padding:8px 14px"><summary>Make them permanent in printer.cfg (${panel.length} setting${panel.length > 1 ? "s" : ""} from the panel)</summary>
-    <div class="small muted" style="margin-top:6px">Optional: copy these lines into the <code>[phase_correction]</code> section and press <i>Reset all</i> here. Until then the panel values apply.</div>
+  if (panel.length) h += `<details class="card" style="padding:8px 14px"><summary>Copy to printer.cfg (optional, ${panel.length} setting${panel.length > 1 ? "s" : ""} from the panel)</summary>
+    <div class="small muted" style="margin-top:6px">The panel settings already persist. To keep them in printer.cfg instead, copy these lines into the <code>[phase_correction]</code> section and press <i>Reset all</i> here.</div>
     <pre class="cfg">${esc(panel.sort().map(k => cfgLine(k, st.values[k])).join("\n"))}</pre></details>`;
   const dirty = setDirty();
   h += `<div class="savebar ${dirty.length ? "dirty" : ""}"><span class="${dirty.length ? "" : "muted"}" style="margin-right:auto">${dirty.length ? `${dirty.length} unsaved change${dirty.length > 1 ? "s" : ""}: ${esc(dirty.map(k => (SET_FIELDS[k] || {}).label || (k === "calibration_speeds" ? "calibration speeds" : "verification speeds")).join(", "))}` : panel.length ? `${panel.length} setting${panel.length > 1 ? "s" : ""} from the panel, the rest from printer.cfg / defaults` : "All settings from printer.cfg / defaults"}</span>
-    <span id="set-msg" class="small"></span>
+    <span id="set-msg" class="small" role="status">${S.setMsg || ""}</span>
     <button class="btn" id="set-resetall" ${!panel.length || busy ? "disabled" : ""} title="remove all panel settings (back to printer.cfg / defaults)">Reset all</button>
     <button class="btn" id="set-discard" ${dirty.length ? "" : "disabled"}>Discard</button>
     <button class="btn primary" id="set-save" ${dirty.length && !busy ? "" : "disabled"}>Save</button></div>`;
@@ -1291,14 +1472,20 @@ function cfgLine(k, v) {
   return v == null ? `#${k}:` : `${k}: ${Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "True" : "False") : v}`;
 }
 function renderSettings() {
-  const y = window.scrollY;
+  const y = window.scrollY, a = document.activeElement;
+  // keep the focus on the same control across the redraw
+  const keyOf = el => el && el.dataset && ["k", "i", "add", "gen", "g", "auto", "genbtn"].map(x => el.dataset[x] || "").join("|");
+  const fk = a && a.closest && a.closest("#view") ? keyOf(a) : null;
   document.getElementById("view").innerHTML = viewSettings();
   bindSettings();
+  if (fk && fk !== "||||||") { const el = [...document.querySelectorAll("#view input, #view select, #view button")].find(e => keyOf(e) === fk); if (el) el.focus(); }
   window.scrollTo(0, y);
 }
 function bindSettings() {
   const v = document.getElementById("view"), d = setDraft();
   if (!d) return;
+  const adv = document.getElementById("set-adv");
+  if (adv) adv.ontoggle = () => { S.setAdvOpen = adv.open; };
   const st = setServer(), info = spInfo("calibration");
   const num = x => { const n = parseFloat(x); return isFinite(n) ? n : null; };
   v.querySelectorAll("[data-k]").forEach(el => el.onchange = () => {
@@ -1312,7 +1499,7 @@ function bindSettings() {
   v.querySelectorAll("[data-auto]").forEach(el => el.onchange = () => {
     const k = el.dataset.auto;
     if (el.checked) d[k] = null;
-    else if (SET_SPEEDS[k]) d[k] = spInfo(SET_SPEEDS[k]).def.slice();
+    else if (SET_SPEEDS[k]) d[k] = spInfo(SET_SPEEDS[k]).hwDef.slice();
     else if (k === "calibration_center") {
       const t = S.status.toolhead || {}, lo = t.axis_minimum, hi = t.axis_maximum;
       d[k] = lo && hi ? [Math.round((lo[0] + hi[0]) / 2), Math.round((lo[1] + hi[1]) / 2)] : [150, 150];
@@ -1339,11 +1526,11 @@ function bindSettings() {
     const r = x => x < 10 ? Math.round(10 * x) / 10 : Math.round(x);
     d[k] = [...new Set(n < 2 || lo === hi ? [r(lo)] : Array.from({ length: n }, (_, i) => r(lo * (hi / lo) ** (i / (n - 1)))))];
     renderSettings(); });
-  const msg = t => { const m = document.getElementById("set-msg"); if (m) m.innerHTML = t; };
+  const msg = t => { S.setMsg = t; const m = document.getElementById("set-msg"); if (m) m.innerHTML = t; clearTimeout(S.setMsgT); S.setMsgT = setTimeout(() => { S.setMsg = ""; const m2 = document.getElementById("set-msg"); if (m2) m2.innerHTML = ""; }, 6000); };
   const send = async params => {
     try {
       const r = await rpc("printer.phase_correction.settings", params);
-      S.setDraft = null;
+      S.setDraft = null; S.setBase = null;
       if (r && r.settings) S.status.phase_correction = Object.assign({}, pc(), { settings: r.settings });
       renderSettings();
       msg(`<span style="color:var(--good-ink)">saved${r && r.changed && r.changed.length ? "" : " (no change)"}</span>`);
@@ -1353,11 +1540,10 @@ function bindSettings() {
     const set = {}; for (const k of setDirty()) set[k] = d[k];
     send({ set });
   };
-  document.getElementById("set-discard").onclick = () => { S.setDraft = null; renderSettings(); };
+  document.getElementById("set-discard").onclick = () => { S.setDraft = null; S.setBase = null; S.setMsg = ""; renderSettings(); };
   document.getElementById("set-resetall").onclick = async () => {
-    if (await confirmRun("Reset all panel settings?", "All settings go back to printer.cfg or the built-in defaults.", el => { document.getElementById("dlg-yes").textContent = "Reset"; }))
+    if (await confirmRun("Reset all panel settings?", "All settings go back to printer.cfg or the built-in defaults.", null, "Reset"))
       send({ reset: true });
-    document.getElementById("dlg-yes").textContent = "Start";
   };
 }
 // ---------------------------------------------------------------- measuring speeds
@@ -1370,19 +1556,20 @@ function spInfo(type) {
   const s = pc().speeds || {}, d = s.defaults || {}, names = Object.keys(d);
   const first = d[names[0]] || {};
   const def = (s[type] || first[type] || []).slice().sort((a, b) => a - b);
+  const hwDef = (first[type] || def).slice().sort((a, b) => a - b);   // "automatic" for this motor
   // toolhead speed per motor speed of each motor running alone (from the
   // plugin's kinematics solution); none without numpy: CoreXY guess, else 1
   const guess = s.kinematics === "corexy" ? Math.SQRT1_2 : 1;
   const un = names.length ? names.map(n => d[n].un || guess) : [guess];
   const sec = (s.sec_per_speed || {})[type] || (type === "verify" ? 34 : 37);
-  return { def, configured: !!s[type], max: s.max_speed || 250, maxPoints: s.max_points || 15,
+  return { def, hwDef, configured: !!s[type], max: s.max_speed || 250, maxPoints: s.max_points || 15,
     vmax: (S.status.toolhead || {}).max_velocity || null, un, sec };
 }
+// every dialog starts from the printer's defaults (Settings / printer.cfg);
+// changes in the dialog apply to that run only and are not remembered
 function spLoad(type, info) {
-  let st = null;
-  try { st = JSON.parse(localStorage.getItem("ps-speeds-" + type)); } catch (e) {}
   const lo0 = info.def[0] || 20, hi0 = info.def[info.def.length - 1] || 280;
-  return Object.assign({ preset: "standard", lo: lo0, hi: hi0, max: info.max, off: [] }, st || {});
+  return { preset: "standard", lo: lo0, hi: hi0, max: info.max, off: [] };
 }
 const spLimit = (st, info) => Math.min(st.max, info.vmax || Infinity);
 function spList(st, info) {
@@ -1404,7 +1591,9 @@ function spList(st, info) {
 }
 function spForm(type) {
   const info = spInfo(type), st = spLoad(type, info);
-  const valid = () => st.max > 10 && spList(st, info).some(v => !st.off.includes(v));
+  // at least one point within the toolhead limit for every motor
+  const valid = () => { const use = spList(st, info).filter(v => !st.off.includes(v)), lim = spLimit(st, info);
+    return st.max > 10 && use.length > 0 && info.un.every(u => use.some(v => v * u <= lim + 1e-9)); };
   const draw = el => {
     const all = spList(st, info), use = all.filter(v => !st.off.includes(v));
     const lim = spLimit(st, info);
@@ -1415,6 +1604,7 @@ function spForm(type) {
     const notes = [];
     if (!(st.max > 10)) notes.push("the toolhead limit must be above 10 mm/s");
     if (!use.length) notes.push("no speed selected");
+    else if (runs.some(n => !n)) notes.push("no point within the toolhead limit for a motor: raise the limit or add slower points");
     if (Math.max(...skipped)) notes.push(`${Math.max(...skipped)} point(s) above the toolhead limit ${fmt(lim, 0)} mm/s are skipped${info.un.length > 1 && new Set(skipped).size > 1 ? " on some motors" : ""}`);
     if (use.some(v => v < 20)) notes.push("below 20 mm/s many points are skipped (weak signal)");
     if (type === "calibration" && use.length) notes.push(`above ~${fmt(1.25 * Math.max(...use.filter(v => v * Math.min(...info.un) <= lim + 1e-9), 0), 0)} mm/s motor speed the correction fades out`);
@@ -1434,7 +1624,7 @@ function spForm(type) {
     <div class="sp-row"><span class="muted">Toolhead limit</span><input type="number" id="sp-max" min="11" max="2000" step="5" value="${esc(st.max)}"> mm/s${info.vmax ? ` <span class="muted">(max_velocity ${fmt(info.vmax, 0)})</span>` : ""}</div>
     <div class="chips" id="sp-chips"></div>
     <div class="muted" id="sp-sum" style="margin-top:6px"></div>
-    <div class="sp-row"><a href="#" id="sp-reset">reset to the defaults</a> <a href="?tab=settings" title="change the defaults">(Settings)</a><span class="muted">click a speed to leave it out · motor speed${unTxt !== "1.00" ? `, toolhead = motor × ${esc(unTxt)}` : ""}</span></div>
+    <div class="sp-row"><a href="#" id="sp-reset">reset</a><span class="muted">for this run only; defaults: <a href="?tab=settings">Settings</a> · click a speed to leave it out · motor speed${unTxt !== "1.00" ? `, toolhead = motor × ${esc(unTxt)}` : ""}</span></div>
   </details>`;
   const bind = el => {
     el.querySelectorAll("[data-preset]").forEach(c => c.onclick = () => { st.preset = c.dataset.preset; st.off = []; draw(el); });
@@ -1448,7 +1638,6 @@ function spForm(type) {
   };
   // the command arguments for the current choice ("" = printer.cfg / defaults)
   const args = () => {
-    try { localStorage.setItem("ps-speeds-" + type, JSON.stringify(st)); } catch (e) {}
     const use = spList(st, info).filter(v => !st.off.includes(v));
     const same = use.length === info.def.length && use.every((v, i) => v === info.def[i]);
     let a = "";
@@ -1467,17 +1656,20 @@ document.getElementById("b-cal").onclick = async () => {
     "from the axis limits); nothing loose on the toolhead</li>" +
     "<li>All axes homed (G28), heaters may stay off</li>" +
     "<li>Z moves to the calibration height first</li>" +
-    "<li>The new profile is saved and enabled when it finishes</li></ul>";
-  if (await confirmRun("Start calibration?", text + f.html, f.bind) && f.valid()) {
-    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_CALIBRATE" + f.args());
+    "<li>The new profile is saved and enabled when it finishes</li>" + NO_CANCEL + "</ul>";
+  const r0 = runState();
+  const ver = `<label class="toggle" style="margin:8px 0 4px"><input type="checkbox" id="cal-ver" ${r0.verified ? "" : "checked"}> Verify afterwards (+ about ${estMin("verify")} min, with the verification defaults)</label>`;
+  let after = false;
+  if (await confirmRun("Start calibration?", text + ver + f.html, el => { f.bind(el); el.querySelector("#cal-ver").onchange = e => { after = e.target.checked; }; after = el.querySelector("#cal-ver").checked; }, "Start calibration") && f.valid() && stillOk()) {
+    // one script: Klipper runs the verification only when the calibration succeeded
+    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_CALIBRATE" + f.args() + (after ? "\nPHASE_CORRECTION_VERIFY" : ""));
   }
 };
 document.getElementById("b-live").onclick = async () => {
   const p = pc(), steppers = p.steppers || [];
-  let st = {};
-  try { st = JSON.parse(localStorage.getItem("ps-live")) || {}; } catch (e) {}
-  st = Object.assign({ stepper: steppers[0], speed: 40, strokes: 24 }, st);
-  if (!steppers.includes(st.stepper)) st.stepper = steppers[0];
+  const dv = (p.settings || {}).values || {}, defSpeed = dv.live_speed || 40, defStrokes = dv.live_strokes || 24;
+  let st = { stepper: steppers[0], speed: defSpeed, strokes: defStrokes };
+  try { const m = localStorage.getItem("ps-live-stepper"); if (steppers.includes(m)) st.stepper = m; } catch (e) {}
   const calibrated = n => !(p.profile_problems || {})[n] && !!p.saved;
   const text = "One motor runs strokes back and forth through the bed centre at one speed; the correction " +
     "switches off and on every two strokes and the chart shows the motor harmonics of both states as they come in." +
@@ -1494,19 +1686,19 @@ document.getElementById("b-live").onclick = async () => {
     body.querySelector("#lv-note").textContent = !calibrated(r.stepper) ? "No usable calibration for this motor: only the uncorrected vibration is shown (MODE=off)." : "";
     document.getElementById("dlg-yes").disabled = !okv;
   };
-  const go = await confirmRun("Start live view?", text, el => { body = el; el.querySelectorAll("input,select").forEach(i => i.oninput = check); check(); });
-  if (!go || !body) return;
+  const go = await confirmRun("Start live view?", text, el => { body = el; el.querySelectorAll("input,select").forEach(i => i.oninput = check); check(); }, "Start live view");
+  if (!go || !body || !stillOk()) return;
   const r = read(body);
-  try { localStorage.setItem("ps-live", JSON.stringify(r)); } catch (e) {}
+  try { localStorage.setItem("ps-live-stepper", r.stepper); } catch (e) {}
   S.log = []; S.liveStopping = false; setTab("overview");
-  gcode(`PHASE_CORRECTION_LIVE STEPPER=${r.stepper} SPEED=${r.speed} STROKES=${r.strokes}${calibrated(r.stepper) ? "" : " MODE=off"}`);
+  gcode(`PHASE_CORRECTION_LIVE STEPPER=${r.stepper}${r.speed !== defSpeed ? ` SPEED=${r.speed}` : ""}${r.strokes !== defStrokes ? ` STROKES=${r.strokes}` : ""}${calibrated(r.stepper) ? "" : " MODE=off"}`);
 };
 document.getElementById("b-verify").onclick = async () => {
   const f = spForm("verify");
   const text = "Measures vibration with phase correction on and off in random order, with the same " +
     "strokes as the calibration. Time and speeds: see <i>Speeds</i> below.<ul>" +
-    "<li>Whole bed clear</li><li>The correction state is restored afterwards</li></ul>";
-  if (await confirmRun("Start verification?", text + f.html, f.bind) && f.valid()) {
+    "<li>Whole bed clear</li><li>The correction state is restored afterwards</li>" + NO_CANCEL + "</ul>";
+  if (await confirmRun("Start verification?", text + f.html, f.bind, "Start verification") && f.valid() && stillOk()) {
     S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_VERIFY" + f.args());
   }
 };

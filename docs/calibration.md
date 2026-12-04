@@ -69,7 +69,8 @@ The defaults cover 20–280 mm/s **motor** speed in 12 points. Change them if
 your printer cannot or should not go that fast, or to save time:
 
 * **Limit the speed**: `MAX_SPEED=<toolhead mm/s>` for one run, or
-  `calibration_max_speed:` in `[phase_correction]` permanently. Points above
+  `calibration_max_speed:` in `[phase_correction]` (or the panel's
+  Settings) permanently. Points above
   the limit (or above `max_velocity`) are skipped and the console says so.
   On CoreXY one motor runs alone and moves the toolhead diagonally, so the
   toolhead goes at motor speed × 0.71: a 150 mm/s limit still measures up
@@ -80,10 +81,11 @@ your printer cannot or should not go that fast, or to save time:
   section with presets (quick 6 / standard / fine 15 points), the motor
   speed range, the toolhead limit and single points to leave out, plus an
   estimate of the duration. The points are spread up to the speed the
-  toolhead limit allows, so none is wasted. Only a changed choice is sent (`SPEEDS=`,
-  `MAX_SPEED=`); the panel remembers it in the browser, `printer.cfg` stays
-  the permanent setting. The Mainsail dashboard panel offers the presets and
-  the toolhead limit.
+  toolhead limit allows, so none is wasted. The dialog starts from the
+  printer's defaults every time; only a changed choice is sent (`SPEEDS=`,
+  `MAX_SPEED=`) and applies to that run. Defaults are changed in the
+  panel's *Settings* tab (or in `printer.cfg`). The Mainsail dashboard panel
+  offers the presets and the toolhead limit.
 
 What the choice means:
 
