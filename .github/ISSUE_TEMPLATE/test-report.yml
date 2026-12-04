@@ -1,0 +1,62 @@
+name: Test report
+description: Results from your printer (also "it did not help" or "it did not start")
+title: "[test] <printer>, <driver>, <kinematics>"
+labels: ["test report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing. Every printer helps, results that show no
+        improvement too. The JSON reports contain only measurements and
+        driver settings (no paths, no network data); look at them before
+        attaching if you want to be sure.
+  - type: input
+    id: printer
+    attributes:
+      label: Printer
+      description: Model or build, kinematics, bed size
+      placeholder: "Voron 2.4 350, CoreXY"
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware and plugin version
+      description: "Kalico/Klipper version (Mainsail: Machine > Update manager) and the plugin version from PHASE_CORRECTION_STATUS"
+      placeholder: "Klipper v0.14.0-12, phase_correction 0.9.0"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Drivers, motors, accelerometer
+      placeholder: "TMC5160 SPI 48 V, LDO-42STH48-2504AC, ADXL345 on the toolhead"
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Driver and phase_correction sections
+      description: "The [tmcXXXX stepper_x/y] sections, [autotune_tmc ...] if you use it, and [phase_correction] from printer.cfg"
+      render: ini
+    validations:
+      required: true
+  - type: textarea
+    id: console
+    attributes:
+      label: Console output
+      description: The summary lines of PHASE_CORRECTION_CALIBRATE and PHASE_CORRECTION_VERIFY (or the error)
+      render: text
+  - type: textarea
+    id: files
+    attributes:
+      label: Reports
+      description: |
+        Drag the newest calibration-*.json, verify-*.json and their .png files
+        from printer_data/config/phase_correction/ here (zip them if GitHub
+        refuses .json). If Klipper stopped with an error, attach klippy.log.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: "Print comparison, noise, a second VERIFY on another day without recalibrating, problems with the panels, ..."

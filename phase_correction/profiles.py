@@ -1,0 +1,228 @@
+# Phase correction calibration profile: parsing, validation, serialisation
+#
+# Pure data handling, no klippy objects.  A profile is only published to
+# the live plugin after the whole file has been parsed and validated.
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import json
+import math
+import os
+import time
+
+PROFILE_VERSION = 2     # the profile format since the first public release
+MAX_TOTAL_MAG = 0.195   # rad: 25 um at a 0.8 mm electrical period
+MONOTONIC_LIMIT = 0.9   # sum h*mag < 1 keeps the shifted angle monotonic
+NSPD = 16               # speed points per table (C side: PS_NSPD)
+DIRS = ((1, "pos"), (0, "neg"))
+
+
+class ProfileError(Exception):
+    pass
+
+
+def empty_tables(harmonics):
+    return {d: {h: [] for h in harmonics} for d in (0, 1)}
+
+
+def _finite(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) \
+        and math.isfinite(x)
+
+
+def validate_points(pts, where=""):
+    """Return a list of (speed, mag, phase) tuples or raise ProfileError.
+    Speeds must ascend, magnitudes be >= 0, everything finite."""
+    if not isinstance(pts, (list, tuple)):
+        raise ProfileError("%s: table is not a list" % where)
+    if len(pts) > NSPD:
+        raise ProfileError("%s: %d speed points (max %d)"
+                           % (where, len(pts), NSPD))
+    out = []
+    prev = None
+    for p in pts:
+        if not isinstance(p, (list, tuple)) or len(p) != 3:
+            raise ProfileError("%s: point %r is not [speed, mag, phase]"
+                               % (where, p))
+        if not all(_finite(x) for x in p):
+            raise ProfileError("%s: non-numeric or non-finite point %r"
+                               % (where, p))
+        v, mag, pha = (float(x) for x in p)
+        if v < 0.0 or mag < 0.0:
+            raise ProfileError("%s: negative speed or magnitude in %r"
+                               % (where, p))
+        if prev is not None and v <= prev:
+            raise ProfileError("%s: speeds must ascend (%g after %g)"
+                               % (where, v, prev))
+        if abs(pha) > 1000.0:
+            raise ProfileError("%s: phase %g out of range" % (where, pha))
+        prev = v
+        out.append((v, mag, pha))
+    return out
+
+
+def check_limits(tables, harmonics, where=""):
+    """Aggregate bounds of one stepper's tables {d: {h: [...]}}."""
+    for d in (0, 1):
+        def peak(h):
+            return max((p[1] for p in tables[d][h]), default=0.0)
+        total = sum(peak(h) for h in harmonics)
+        mono = sum(h * peak(h) for h in harmonics)
+        if total > MAX_TOTAL_MAG or mono > MONOTONIC_LIMIT:
+            raise ProfileError(
+                "%s: correction too large (sum mag %.3f rad > %.3f or sum "
+                "h*mag %.3f > %.2f)" % (where, total, MAX_TOTAL_MAG, mono,
+                                       MONOTONIC_LIMIT))
+
+
+def has_tables(tables):
+    return any(t for d in tables.values() for t in d.values())
+
+
+def parse(data, names, harmonics):
+    """Validate a decoded profile.  Returns (steppers, warnings) where
+    steppers = {name: {"tables", "fingerprint", "calibrated"}}."""
+    if not isinstance(data, dict):
+        raise ProfileError("profile is not a JSON object")
+    if data.get("type") is not None:
+        # calibration/verify reports also have "steppers"
+        raise ProfileError("not a phase correction profile (a %s report)"
+                           % data["type"])
+    warnings = []
+    if "steppers" not in data:
+        raise ProfileError("not a phase correction profile")
+    version = data.get("version")
+    if version != PROFILE_VERSION:
+        if isinstance(version, int) and version > PROFILE_VERSION:
+            raise ProfileError("profile version %r is newer than this plugin "
+                               "(%d) - update the plugin"
+                               % (version, PROFILE_VERSION))
+        raise ProfileError("profile version %r is not supported (made by a "
+                           "pre-release plugin) - run "
+                           "PHASE_CORRECTION_CALIBRATE again" % (version,))
+    src = data["steppers"]
+    if not isinstance(src, dict):
+        raise ProfileError("'steppers' is not an object")
+    if not any(n in src for n in names):
+        raise ProfileError("no entry for %s in the file"
+                           % ", ".join(names))
+    out = {}
+    for n in names:
+        entry = src.get(n) or {}
+        if not isinstance(entry, dict):
+            raise ProfileError("%s: entry is not an object" % n)
+        raw = entry.get("tables")
+        if raw is None:
+            raw = {}
+        if not isinstance(raw, dict):
+            raise ProfileError("%s: 'tables' is not an object" % n)
+        unknown = set(raw) - set(dn for _, dn in DIRS)
+        if unknown:
+            raise ProfileError("%s: unknown table keys %s (expected pos, neg)"
+                               % (n, ", ".join(sorted(map(str, unknown)))))
+        tables = empty_tables(harmonics)
+        for d, dn in DIRS:
+            per_dir = raw.get(dn)
+            if per_dir is None:
+                per_dir = {}
+            if not isinstance(per_dir, dict):
+                raise ProfileError("%s %s: not an object" % (n, dn))
+            for key, pts in per_dir.items():
+                try:
+                    h = int(key)
+                except (TypeError, ValueError):
+                    raise ProfileError("%s %s: bad harmonic %r"
+                                       % (n, dn, key))
+                where = "%s %s H%s" % (n, dn, key)
+                pts = validate_points(pts, where)
+                if h not in harmonics:
+                    if pts:
+                        warnings.append("%s ignored (harmonic not "
+                                        "configured)" % where)
+                    continue
+                tables[d][h] = pts
+        check_limits(tables, harmonics, n)
+        fp = entry.get("fingerprint")
+        if fp is not None and (not isinstance(fp, dict) or not all(
+                v is None or isinstance(v, (str, int, float, bool))
+                for v in fp.values())):
+            raise ProfileError("%s: fingerprint is not an object of values"
+                               % n)
+        out[n] = {"tables": tables,
+                  "fingerprint": fp or None,   # {} counts as missing
+                  "calibrated": entry.get("calibrated")
+                  or data.get("saved"),
+                  "adopted": entry.get("adopted"),
+                  "model": entry.get("model"),
+                  "source": entry.get("source"),
+                  "present": n in src}
+    for n in src:
+        if n not in names:
+            warnings.append("%s in profile but not in [phase_correction] "
+                            "steppers - ignored" % n)
+    return out, warnings
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        raise ProfileError("cannot read %s: %s" % (path, e))
+
+
+def build(names, harmonics, tables, provenance, extra=None):
+    steppers = {}
+    for n in names:
+        prov = provenance.get(n) or {}
+        steppers[n] = {
+            "fingerprint": prov.get("fingerprint"),
+            "calibrated": prov.get("calibrated"),
+            "adopted": prov.get("adopted"),
+            "tables": {dn: {str(h): [list(p) for p in tables[n][d][h]]
+                            for h in harmonics} for d, dn in DIRS}}
+        for k in ("model", "source"):   # how the tables were derived
+            if prov.get(k):
+                steppers[n][k] = prov[k]
+    data = {"version": PROFILE_VERSION, "plugin": "phase_correction",
+            "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "harmonics": list(harmonics), "steppers": steppers}
+    if extra:
+        data.update(extra)
+    return data
+
+
+def write_atomic(path, data):
+    tmp = path + ".tmp"
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=1, allow_nan=False)
+        os.replace(tmp, path)
+    except (OSError, ValueError) as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise ProfileError("cannot write %s: %s" % (path, e))
+
+
+def fingerprint_diff(saved, now):
+    """Differences that invalidate a calibration ([] = compatible).
+    Keys the calibrating plugin version did not record are skipped (later
+    versions may record more)."""
+    diffs = []
+    for key in sorted(saved):
+        a, b = saved.get(key), now.get(key)
+        if key == "run_current" and _finite(a) and _finite(b):
+            # the current is stored rounded to the register's resolution
+            if abs(a - b) <= 0.02 * max(abs(a), 1e-6):
+                continue
+        elif a == b:
+            continue
+        diffs.append("%s %s->%s" % (key, a, b))
+    # no wave table recorded (a driver without one, or set by hand) means
+    # the stock table: a custom table now invalidates the calibration
+    if "wavetable" not in saved and now.get("wavetable") not in (
+            None, "default"):
+        diffs.append("wavetable default->%s" % now["wavetable"])
+    return diffs

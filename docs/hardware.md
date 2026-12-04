@@ -1,0 +1,225 @@
+# Supported hardware
+
+Status words used below:
+
+* **tested**: measured on a real printer, data in the project;
+* **expected to work, untested**: the interface is there, nobody has run it
+  yet. Reports welcome;
+* **not possible**: cannot work with this method.
+
+## Stepper drivers
+
+The plugin needs the motor's **electrical angle**. It takes it from
+Klipper's TMC phase tracking plus a direct read of the driver's microstep
+counter (MSCNT). Trinamic drivers with register read access qualify, over
+SPI or UART:
+
+| Driver | Interface | MSCNT | Microstep table (`CALIBRATE_LUT`) | Status |
+|---|---|---|---|---|
+| TMC5160 | SPI | yes | yes | **tested** (Voron Trident, 16/32/64 µsteps, spreadCycle) |
+| TMC2160 | SPI (configured as `[tmc5160]`) | yes | yes | expected to work, untested |
+| TMC5262 | SPI | yes | yes | expected to work, untested |
+| TMC2240 | SPI or UART | yes | yes | expected to work, untested |
+| TMC2130 | SPI | yes | yes | expected to work, untested |
+| TMC2209 / TMC2226 | UART | yes | no (fixed table) | expected to work, untested |
+| TMC2208 / TMC2225 | UART (must be wired) | yes | no | expected to work, untested |
+| TMC2660 | SPI | MSTEP | no | expected to work, untested |
+| standalone/STEP-DIR only (A4988, DRV8825, TMC in standalone mode, external drivers) | – | no | – | **not possible** |
+
+`PHASE_CORRECTION_STATUS` lists per motor what the driver offers
+(`lut_static` for the microstep table).
+
+Recommendations:
+
+* **spreadCycle on X/Y.** Leave `stealthchop_threshold` unset (spreadCycle
+  is the default). stealthChop and spreadCycle produce different motor
+  errors; if the driver switches mode inside the printing speed range, one
+  calibration cannot fit both. An explicit `stealthchop_threshold: 0` is
+  not "off" on Kalico/Klipper: it enables stealthChop with the threshold at
+  its maximum, i.e. stealthChop at standstill only (harmless while moving;
+  `[autotune_tmc]` with `tuning_goal: performance` clears it anyway). The
+  fingerprint includes `en_pwm_mode`, `en_spreadcycle` and `tpwmthrs`.
+* **Keep current and chopper settings fixed after calibration.** That
+  includes `run_current`, what `[autotune_tmc]` applies and `driver_*`
+  fields. The fingerprint detects changes (run current with 2 % tolerance)
+  and blocks auto-enable for that motor.
+* **Microsteps:** with `interpolate: true` the setting made no difference on
+  the test printer (TMC5160, recalibrated per setting, 3 Dec 2026): 16, 32
+  and 64 microsteps gave the same vibration without correction and the same
+  result with it (motor harmonics RSS 20–280 mm/s with correction X 1.89 /
+  1.78 / 1.99 µm, Y 1.55 / 1.83 / 1.51 µm, within the
+  calibration-to-calibration scatter; H8 was corrected equally well at 16),
+  and the same host→MCU step data with correction on (8–9.5 kB per 1 s test
+  move). Other drivers and motors are untested; without interpolation 64 or
+  more is the safe choice (untested).
+* `interpolate: true` is fine. It is part of the fingerprint. The
+  driver's step interpolator (MicroPlyer) spreads the 256 internal
+  microsteps over the *previous* step interval, so a correction reaches
+  the motor about one input step late; the calibration measures this
+  delay with everything else.
+* **klipper_tmc_autotune:** works (the test printer uses it, `tuning_goal:
+  performance`).
+  * At every start it sets the chopper fields (`toff`, `hstrt`, `hend`,
+    `tbl`, `tpfd`) and the CoolStep and stealthChop fields, overriding
+    `driver_*` lines for them in the `[tmc...]` section. It computes them
+    from its motor database, `voltage` and the run current, so an autotune
+    update can change them; the fingerprint notices and the motor stays
+    uncorrected until you recalibrate.
+  * It turns on **CoolStep** on every motor, also with `tuning_goal:
+    performance` (by design): between about 0.75 rotations per second and
+    its high-speed threshold (30 to 360 mm/s motor speed on the test
+    printer), allowed down to a quarter of the run current. The motor error
+    depends on the current. On the test printer CoolStep never lowered it
+    (`CS_ACTUAL` 31 in every sample of a full verification, 20–280 mm/s:
+    `SG_RESULT` stayed below 75, the driver lowers the current only above
+    224), but that depends on motor, load and temperature. Recommended for
+    corrected motors: `semin: 0` in `[autotune_tmc stepper_x]` and
+    `[autotune_tmc stepper_y]`, restart, calibrate again (`semin` is part of
+    the fingerprint). `driver_SEMIN: 0` has no effect with autotune, and
+    `AUTOTUNE_TMC ... SEMIN=0` is ignored.
+  * Calibration and verification record `CS_ACTUAL` during every measured
+    cruise and print a note if it dropped below `IRUN`.
+  * Autotune does not touch the microstep table, so `CALIBRATE_LUT` tables
+    and autotune coexist.
+* **Microstep table (MSLUT):** drivers with `lut_static` can additionally
+  carry a static H4 correction in the driver
+  (`PHASE_CORRECTION_CALIBRATE_LUT`). A custom table is part of the
+  fingerprint (`wavetable`); recalibrate after changing it.
+
+## Kinematics
+
+The calibration moves **one motor at a time**: the toolhead travels along
+the direction where only that motor turns. The direction is solved from the
+kinematics, so *linear* kinematics with motors moving in the XY plane
+qualify.
+
+| Kinematics | Status |
+|---|---|
+| CoreXY | **tested** (Trident). Motors move along the 45° diagonals. |
+| limited_corexy | expected to work, untested |
+| cartesian, limited_cartesian | expected to work, untested. Bed-slinger Y moves the bed; see accelerometers below. |
+| hybrid_corexy (Markforged) | X motor: one single-motor smoke test on an IDEX printer (Klipper v0.14.0-8, report not in the repository); otherwise untested |
+| IDEX / dual carriage | only the active carriage is corrected. Calibrate each carriage while it is active with `PHASE_CORRECTION_CALIBRATE STEPPER=<name>`. **Set `calibration_center` and `calibration_margin`**: Klipper reports the X limits of both carriages together, so the default centre may not suit the active one, and the plugin does not know where the parked carriage is. |
+| hybrid CoreXY IDEX, Y | the Y motors and the second carriage's motors always turn together during Y moves, so they cannot be calibrated one by one (the plugin refuses or measures the sum). Not supported yet. |
+| AWD (stepper_x1, stepper_y1…) | paired motors move together during calibration, and the accelerometer sees their combined response. Each motor needs its own entry in `steppers`. Untested. |
+| CoreXZ, hybrid_corexz | **not possible**: the motors move Z, so the calibration cannot isolate them in XY |
+| delta, deltesian, rotary_delta, polar, winch | **not possible** (non-linear) |
+
+Z motors and extruders are not corrected. They rarely move fast enough for
+the error to matter.
+
+## Accelerometers
+
+Any Klipper accelerometer with an internal client should work. The usable
+band is 3/8 of the measured sample rate. Harmonics above it are not
+measured, and their table tapers to zero. With an ADXL345 and a 0.8 mm
+electrical period, H8 is measurable up to 100 mm/s and H4 up to 220 mm/s,
+so those cells stay empty in the reports.
+
+| Chip | Sample rate | Usable band | Status |
+|---|---|---|---|
+| ADXL345 | 3200 Hz | 1200 Hz | **tested** |
+| MPU-9250 / MPU-6050 / ICM-20948 | ~4000 Hz | ~1500 Hz | expected to work, untested |
+| LIS2DW | 1600 Hz | 600 Hz | expected to work, untested; fewer high-speed harmonics |
+| LIS3DH | 1344 Hz | ~500 Hz | expected to work, untested; fewer high-speed harmonics |
+| Beacon (accelerometer revision) | per chip | 3/8 of rate | expected to work, untested |
+
+How the chip is chosen (the console prints the result):
+
+1. the `ACCEL_CHIP=` parameter;
+2. otherwise `accel_chip` in `[phase_correction]`, e.g.
+   `accel_chip: adxl345 toolhead` for a named chip;
+3. otherwise `[resonance_tester]`: `accel_chip`, or `accel_chip_x/_y` for
+   a motor that moves only along that axis, or `accel_chips` (Kalico);
+4. otherwise the first of `adxl345`, `lis2dw`, `lis3dh`, `mpu9250`,
+   `icm20948`, `beacon` configured **without** a name.
+
+On CoreXY a motor moves both axes, so separate `accel_chip_x`/`accel_chip_y`
+match neither; use one chip for both (`accel_chip`) or set `accel_chip:` in
+`[phase_correction]`.
+
+On a bed-slinger the Y motor moves the bed, so set `accel_chip_y` in
+`[resonance_tester]` to a bed-mounted chip, the same as for input shaper
+calibration.
+
+The accelerometer must be rigidly mounted on the toolhead, or on the bed for
+bed-slinger Y. The axis mapping (`axes_map`) must be correct; check it with
+`ACCELEROMETER_QUERY` or Shake&Tune's `AXES_MAP_CALIBRATION`.
+
+## Printer size
+
+Each measurement is a constant-speed move of one motor around the bed centre:
+
+* acceleration and deceleration ramps of together `v²/accel`;
+* 1 s of cruise, at least 30 electrical periods, at most 300 mm of motor
+  travel.
+
+The length is fitted to the bed automatically:
+
+1. The cruise is shortened, down to 15 electrical periods and 80 ms.
+2. If even that does not fit, the speed is skipped with a message.
+
+Remedies for skipped speeds:
+
+* raise `ACCEL=` (default 4000 motor mm/s², capped by `max_accel`);
+* set `CENTER_X`/`CENTER_Y` to the middle of the free area;
+* lower `calibration_margin`;
+* or accept it: unmeasured top speeds are simply not corrected.
+
+Rough minimum free travel along each motor direction (plus
+`calibration_margin`, 10 mm, on each side), computed from the rules above:
+
+| Top motor speed | Minimum motor travel (accel 4000) | CoreXY diagonal on the bed |
+|---|---|---|
+| 100 mm/s | ~15 mm | ~11 mm |
+| 200 mm/s | ~26 mm | ~18 mm |
+| 280 mm/s | ~42 mm | ~30 mm |
+
+So a Voron 0 sized bed should fit (computed, untested). Bigger beds give
+longer cruises and less noise.
+
+The default speeds are defined as **electrical frequencies**, 25–350 Hz. They
+are converted with the motor's electrical period P, which is 4 full steps
+(`P = 4 × rotation_distance / full_steps_per_rotation`):
+
+* 0.8 mm for a 1.8° motor with a 40 mm rotation distance;
+* 0.4 mm for a 0.9° motor.
+
+0.9° motors and other pulleys therefore get sensible speeds automatically.
+`calibration_max_speed` (**toolhead** speed, default 250 mm/s) and the
+printer's `max_velocity` cap them. On CoreXY 280 mm/s of motor speed is
+198 mm/s of toolhead speed; on a cartesian printer toolhead and motor speed
+are equal, so the default top point (280 mm/s) is skipped unless you raise
+`calibration_max_speed`.
+
+## Firmware
+
+"Firmware" here means the Klipper/Kalico host software; nothing is flashed.
+
+| Firmware | Status |
+|---|---|
+| Kalico v2026.11.00 | **tested** on a printer and offline |
+| Klipper v0.14.0+ | **tested** offline (batch mode, v0.14.0-7, and nightly against `master`); single-motor smoke test on a printer (v0.14.0-8) |
+| older Kalico / Klipper (no `motion_queuing`) | Klipper stops at start with "phase_correction: unsupported firmware"; remove the section |
+
+* The plugin uses the step generator internals shared by both (`syncemitter`,
+  `motion_queuing` flush callbacks, `struct stepper_kinematics`). It is
+  compiled against the installed headers, adapts to the small struct
+  difference between Kalico and Klipper, and checks the struct layout when
+  it attaches. A layout mismatch at runtime disables the correction (the
+  printer runs stock, `broken` in the status says why).
+* On host software with a different step generator Klipper stops at
+  start-up with an error from `phase_correction`; remove the section to get
+  the printer back. The plugin never generates steps on a step generator it
+  does not recognise.
+* **MCU load:** the corrected steppers use a 2 µs step compression
+  tolerance instead of 25 µs. The host then sends about 10× more step data
+  for them (8–9.5 kB instead of 0.6–1 kB per 1 s test move on the test
+  printer, independent of the microstep setting). Tested up to about
+  90 kHz step rate per motor (280 mm/s at 64 microsteps) on an STM32H723
+  connected as USB-CAN bridge, without problems. Slow MCUs (STM32F103,
+  RP2040 at high microsteps) should watch `klippy.log` for `Timer too close`
+  and raise `compression_error`.
+* **Host CPU:** step generation for the corrected steppers costs more host
+  CPU than stock (finer compression); on the test printer's CM4 it stayed
+  far from the limit.

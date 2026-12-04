@@ -1,0 +1,160 @@
+#!/bin/bash
+# Cross-firmware check (Klipper batch mode, no hardware).  Each test G-code
+# runs four times on two firmware trees:
+#   on     the plugin with the correction enabled (debug tables)
+#   zero   the same with all table magnitudes 0: attached, flushed and
+#          compressed like "on", only without a shift
+#   off    the same G-code with ENABLE replaced by DISABLE
+#   stock  without the [phase_correction] section, the plugin commands
+#          replaced by M400
+# Checks per tree and stepper: off == stock bit-identical (step clocks and
+# directions); on has the same step count and net travel as zero and an
+# on-zero delta of the same size on both trees (stock test: no delta).
+# (Klipper mainline's step generation depends slightly on where it is
+# flushed - a few extra step pairs, net travel the same - so "on" is
+# compared with "zero", which flushes at the same points.)
+#
+#   A=~/kalico-pc-test B=~/klipper-mainline tests/run_platform.sh [tests...]
+#   tests: stock skp is dis (default), fm (FORCE_MOVE)
+#
+# Both trees need the plugin linked (klippy/plugins or klippy/extras).
+# Kalico and Klipper differ slightly in their own step timing, so the
+# on-zero deltas agree closely (within 10 %), not bit-exactly.
+set -u
+A=${A:-$HOME/kalico-pc-test}
+B=${B:-$HOME/klipper-mainline}
+PY=${PY:-$HOME/klippy-env/bin/python}
+T=$(cd "$(dirname "$0")" && pwd)
+W=${W:-/tmp/pc-platform}
+D=$T/h723.dict
+mkdir -p $W
+cat ${BATCH_CFG:-$T/batch.cfg} > $W/stock.cfg
+cp $W/stock.cfg $W/plug.cfg
+cat >> $W/plug.cfg <<CFG
+[phase_correction]
+steppers: stepper_x, stepper_y
+harmonics: 1,2,4,8
+blend_band: 10
+fade_start: 0
+fade_end: 0
+debug: True
+auto_enable: False
+profile: $W/plug_profile.json
+results_dir: $W
+CFG
+complete() { # a complete file ends with the motor-off commands sent at exit
+  # (enable pins / driver toff), a truncated one in the middle of queue_step
+  ( cd $A && $PY -m klippy.parsedump $D $1 2>/dev/null ) | tail -1 | \
+      grep -qE "queue_digital_out|spi_send|tmcuart_send"
+}
+run() { # klippy_dir gcode out [cfg]
+  # Klipper's batch mode can exit before a large serial output file is fully
+  # written (a race in batch mode only); detect that and retry.
+  local cfg=${4:-$W/plug.cfg}
+  for try in 1 2 3; do
+    ( cd $1 && $PY klippy/klippy.py $cfg -i $2 -o $W/$3.serial -d $D -l $W/$3.log >/dev/null 2>&1 )
+    local rc=$?; [ $rc -ne 0 ] && { echo "FAIL $3 rc=$rc"; tail -20 $W/$3.log; FAILED=1; return; }
+    complete $W/$3.serial && return
+    echo "note: $3 output truncated by batch mode, retry $try"
+  done
+  echo "FAIL $3: output truncated 3x"
+  FAILED=1
+}
+FAILED=0
+tests=${*:-stock skp is dis}
+for t in $tests; do
+  cp $T/t_$t.gcode $W/${t}_on.gcode
+  LC_ALL=C perl -pe 's/MAGS=([\d.,]+)/"MAGS=" . join(",", map { 0 } split(",", $1))/e' \
+      $T/t_$t.gcode > $W/${t}_zero.gcode
+  sed 's/^PHASE_CORRECTION_ENABLE.*/PHASE_CORRECTION_DISABLE/' $T/t_$t.gcode > $W/${t}_off.gcode
+  sed 's/^PHASE_CORRECTION_.*/M400/' $T/t_$t.gcode > $W/${t}_stock.gcode
+  for s in on zero off; do
+    run $A $W/${t}_$s.gcode ${t}_a_$s
+    run $B $W/${t}_$s.gcode ${t}_b_$s
+  done
+  run $A $W/${t}_stock.gcode ${t}_a_stock $W/stock.cfg
+  run $B $W/${t}_stock.gcode ${t}_b_stock $W/stock.cfg
+done
+# decode with whichever tree ships parsedump as a module (Kalico)
+TESTS_DIR=$T $PY - "$A" "$D" "$W" $tests <<'PYEOF'
+import math, os, subprocess, sys
+kdir, dct, wdir = sys.argv[1:4]
+tests = sys.argv[4:]
+sys.path.insert(0, os.environ.get("TESTS_DIR", "."))
+import steps
+def load(n):
+    out = subprocess.run([sys.executable, "-m", "klippy.parsedump", dct,
+                          "%s/%s.serial" % (wdir, n)], capture_output=True,
+                         text=True, cwd=kdir).stdout
+    return steps.steps(out)       # {pin: [(clock, dir)]}
+us = 1e6 / steps.clock_freq(dct)
+bad = 0
+for t in tests:
+    runs = [x + "_" + y for x in "ab" for y in ("on", "zero", "off", "stock")]
+    full = {n: load("%s_%s" % (t, n)) for n in runs}
+    # correction off must be the stock step stream, clocks and directions
+    for tree in "ab":
+        off, stock = full[tree + "_off"], full[tree + "_stock"]
+        for pin in sorted(set(off) | set(stock)):
+            if off.get(pin) != stock.get(pin):
+                a, b = off.get(pin, []), stock.get(pin, [])
+                i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y),
+                         min(len(a), len(b)))
+                print("FAIL %s %s %s: correction off differs from stock "
+                      "(steps %d vs %d, first difference at step %d)"
+                      % (t, tree.upper(), pin, len(a), len(b), i))
+                bad += 1
+    for n in ("a", "b"):
+        for pin in full[n + "_on"]:
+            net = [sum(1 if d else -1 for _, d in full[n + s].get(pin, []))
+                   for s in ("_on", "_zero")]
+            if net[0] != net[1]:
+                print("FAIL %s %s %s: net travel changed by the correction "
+                      "(%d vs %d steps)" % (t, n.upper(), pin, net[0], net[1]))
+                bad += 1
+    r = {n: {k: [c for c, _ in v] for k, v in full[n].items()}
+         for n in ("a_on", "a_zero", "b_on", "b_zero")}
+    pins = set(r["a_on"])
+    if not pins or any(set(v) != pins for v in r.values()):
+        print("FAIL %s: decoded step pins differ or are empty: %s" % (
+            t, {n: sorted(v) for n, v in r.items()}))
+        bad += 1
+        continue
+    for pin in sorted(r["a_on"]):
+        aon, aoff, bon, boff = (r[n].get(pin, []) for n in
+                                ("a_on", "a_zero", "b_on", "b_zero"))
+        if len(aon) != len(aoff) or len(bon) != len(boff):
+            print("FAIL %s %s: step count changed by the correction "
+                  "(A %d/%d, B %d/%d)" % (t, pin, len(aon), len(aoff),
+                                          len(bon), len(boff)))
+            bad += 1
+            continue
+        da = [(x - y) * us for x, y in zip(aon, aoff)]
+        db = [(x - y) * us for x, y in zip(bon, boff)]
+        rms = lambda d: math.sqrt(sum(x * x for x in d) / max(1, len(d)))
+        ra, rb = rms(da), rms(db)
+        print("%-5s %s delta rms A %.3f us, B %.3f us; max A %.1f, B %.1f us"
+              % (t, pin, ra, rb, max(map(abs, da), default=0),
+                 max(map(abs, db), default=0)))
+        if t == "stock":
+            if ra or rb or full["a_on"][pin] != full["a_stock"][pin] \
+                    or full["b_on"][pin] != full["b_stock"][pin]:
+                print("FAIL %s %s: no correction commands, but the step "
+                      "times changed" % (t, pin))
+                bad += 1
+        elif min(ra, rb) < 1.0:
+            # the correction did not reach the step stream on one tree
+            # (plugin refused to attach, layout check, API change)
+            print("FAIL %s %s: correction has no effect on %s"
+                  % (t, pin, "A" if ra < 1.0 else "B"))
+            bad += 1
+        elif not 0.9 <= ra / rb <= 1.1:
+            print("FAIL %s %s: correction differs between the trees "
+                  "(rms %.1f vs %.1f us)" % (t, pin, ra, rb))
+            bad += 1
+print("RESULT", "FAIL" if bad else "OK")
+sys.exit(1 if bad else 0)
+PYEOF
+[ $? -ne 0 ] && FAILED=1
+[ $FAILED -ne 0 ] && echo "RESULT FAIL (see above)"
+exit $FAILED

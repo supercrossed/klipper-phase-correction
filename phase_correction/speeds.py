@@ -1,0 +1,25 @@
+# Default measuring speeds (no numpy: also used by the status object that
+# the web panels read to prefill their speed choice).
+#
+# The defaults are electrical frequencies; times the motor's electrical
+# period (0.8 mm for a 1.8 deg motor with rotation_distance 40) they give
+# motor speeds in mm/s.
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+
+CAL_FE = (25, 37.5, 50, 65, 80, 100, 125, 150, 187.5, 225, 275, 350)
+VER_FE = (25, 37.5, 50, 80, 125, 175, 250, 350)
+MAX_SPEEDS = 15        # one table slot is kept for the taper point
+
+
+def default_speeds(period_mm, fe):
+    """Motor speeds (mm/s) of the default electrical frequencies."""
+    return [round(f * period_mm, 1) for f in fe]
+
+
+# Measured durations (black2, 300 mm bed) for the time estimates of the
+# commands and the panels: one calibration speed (both directions, probes
+# and refine runs included), one verification or MSLUT cruise.
+CAL_SEC_PER_SPEED = 37.0
+VER_SEC_PER_RUN = 2.8
+LUT_SEC_PER_RUN = 4.0

@@ -1,0 +1,312 @@
+// Step-timing phase correction for Kalico/Klipper as a stepper_kinematics
+// wrapper.  The wrapper is installed only in the C syncemitter; the inner
+// stepper_kinematics (kinematics or input shaper) stays the one Python sees.
+//
+// position(t) = inner(t) + gain(|v|) * sum_h mag_h,dir(|v|)
+//                                     * sin(h*angle + pha_h,dir(|v|))
+// angle = angle0 + k*(inner(t) - origin)     (electrical angle, rad)
+//
+// Attached means corrected: switching the correction off detaches the
+// wrapper, so the stock step generation runs untouched.
+//
+// This file may be distributed under the terms of the GNU GPLv3 license.
+
+#include <math.h>    // floor, sin, fabs
+#include <stddef.h>  // offsetof
+#include <stdlib.h>  // calloc, free
+#include "compiler.h" // __visible
+#include "itersolve.h" // struct stepper_kinematics
+#include "trapq.h"   // struct move
+
+#define PS_MAXH 8            // harmonic slots  (Python: stepper.MAXH)
+#define PS_NSPD 16           // speed points per table (Python: profiles.NSPD)
+#define PS_2PI 6.283185307179586
+// sine table, linear interpolation: error < (2pi/4096)^2/8 = 3e-7 of the
+// amplitude, far below a microstep; cheaper than sin() several times per
+// step, per harmonic and direction
+#define PS_LUT_BITS 12
+#define PS_LUT_SIZE (1 << PS_LUT_BITS)
+
+struct ps_table {
+    int n;
+    double v[PS_NSPD], mag[PS_NSPD], pha[PS_NSPD];  // mm/s, mm, rad
+};
+
+struct phase_sk {
+    struct stepper_kinematics sk;
+    struct stepper_kinematics *inner;
+    int nh, h[PS_MAXH];
+    double origin, angle0, k;
+    double vmin, vfull, vfade0, vfade1, vband;
+    struct ps_table t[2][PS_MAXH];  // [dir 0=neg,1=pos][harmonic slot]
+};
+
+static float ps_sin_lut[PS_LUT_SIZE + 1];
+static int ps_lut_ready;
+
+static void
+ps_lut_init(void)
+{
+    if (ps_lut_ready)
+        return;
+    int i;
+    for (i = 0; i <= PS_LUT_SIZE; i++)
+        ps_sin_lut[i] = sin(PS_2PI * i / PS_LUT_SIZE);
+    ps_lut_ready = 1;
+}
+
+static inline double
+ps_sin(double x)
+{
+    if (!isfinite(x))
+        return 0.;
+    double u = x * (PS_LUT_SIZE / PS_2PI);
+    double f = floor(u);
+    int i = (int)(f - PS_LUT_SIZE * floor(f / PS_LUT_SIZE));
+    double fr = u - f;
+    return ps_sin_lut[i] + fr * (ps_sin_lut[i + 1] - ps_sin_lut[i]);
+}
+
+static inline double
+ps_smoothstep(double u)
+{
+    if (u <= 0.)
+        return 0.;
+    if (u >= 1.)
+        return 1.;
+    return u * u * (3. - 2. * u);
+}
+
+// Polar interpolation of a speed table (hold end values)
+static inline void
+ps_lookup(const struct ps_table *t, double av, double *mag, double *pha)
+{
+    int n = t->n;
+    if (n <= 0) {
+        *mag = 0.;
+        *pha = 0.;
+        return;
+    }
+    if (n == 1 || av <= t->v[0]) {
+        *mag = t->mag[0];
+        *pha = t->pha[0];
+        return;
+    }
+    if (av >= t->v[n - 1]) {
+        *mag = t->mag[n - 1];
+        *pha = t->pha[n - 1];
+        return;
+    }
+    int j = 1;
+    while (j < n - 1 && av > t->v[j])
+        j++;
+    double u = (av - t->v[j - 1]) / (t->v[j] - t->v[j - 1]);
+    *mag = t->mag[j - 1] + u * (t->mag[j] - t->mag[j - 1]);
+    *pha = t->pha[j - 1] + u * (t->pha[j] - t->pha[j - 1]);
+}
+
+// Shift for a given motor position and signed velocity
+static double
+ps_shift(struct phase_sk *ps, double pos, double v)
+{
+    double av = fabs(v);
+    // zero at standstill and below vmin, whatever the configuration
+    if (!(av > ps->vmin) || !isfinite(av))
+        return 0.;
+    double gain = 1.;
+    if (ps->vfull > ps->vmin)
+        gain = ps_smoothstep((av - ps->vmin) / (ps->vfull - ps->vmin));
+    if (ps->vfade1 > ps->vfade0)
+        gain *= 1. - ps_smoothstep((av - ps->vfade0)
+                                   / (ps->vfade1 - ps->vfade0));
+    if (gain <= 0.)
+        return 0.;
+    double w = v > 0. ? 1. : 0.;
+    if (ps->vband > 0.)
+        w = ps_smoothstep((v + ps->vband) / (2. * ps->vband));
+    double angle = ps->angle0 + ps->k * (pos - ps->origin);
+    double shift = 0.;
+    int i, d;
+    for (i = 0; i < ps->nh; i++) {
+        double ha = ps->h[i] * angle;
+        for (d = 0; d < 2; d++) {
+            double wd = d ? w : 1. - w;
+            if (wd <= 0.)
+                continue;
+            double mag, pha;
+            ps_lookup(&ps->t[d][i], av, &mag, &pha);
+            if (mag != 0.)
+                shift += wd * mag * ps_sin(ha + pha);
+        }
+    }
+    return gain * shift;
+}
+
+static double
+ps_calc_position(struct stepper_kinematics *sk, struct move *m
+                 , double move_time)
+{
+    struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
+    struct stepper_kinematics *in = ps->inner;
+    double pos = in->calc_position_cb(in, m, move_time);
+    // Motor velocity by a 20us finite difference inside the same move: short
+    // against the correction's own period (>= 1 ms at the highest speeds),
+    // long against the solver's time resolution.  Near the move start the
+    // second sample lies after the time; a move too short for that returns
+    // the uncorrected position (no speed known).
+    double dt = .00002;
+    double ts = move_time >= dt ? move_time - dt : move_time + dt;
+    if (ts > m->move_t)
+        ts = m->move_t;
+    if (fabs(move_time - ts) < 1.e-9)
+        return pos;
+    double v = (pos - in->calc_position_cb(in, m, ts)) / (move_time - ts);
+    return pos + ps_shift(ps, pos, v);
+}
+
+// Forward commanded position to the inner kinematics (like kin_shaper.c)
+static void
+ps_post(struct stepper_kinematics *sk)
+{
+    struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
+    struct stepper_kinematics *in = ps->inner;
+    if (!in)
+        return;
+    in->commanded_pos = sk->commanded_pos;
+    if (in->post_cb) {
+        in->post_cb(in);
+        sk->commanded_pos = in->commanded_pos;
+    }
+}
+
+struct stepper_kinematics * __visible
+phase_sk_alloc(void)
+{
+    ps_lut_init();
+    struct phase_sk *ps = calloc(1, sizeof(*ps));
+    if (!ps)
+        return NULL;
+    ps->sk.calc_position_cb = ps_calc_position;
+    ps->sk.post_cb = ps_post;
+    return &ps->sk;
+}
+
+void __visible
+phase_sk_free(struct stepper_kinematics *sk)
+{
+    if (sk)
+        free(container_of(sk, struct phase_sk, sk));
+}
+
+// Table limits this helper was compiled with (checked against Python)
+void __visible
+phase_sk_limits(int *maxh, int *nspd)
+{
+    *maxh = PS_MAXH;
+    *nspd = PS_NSPD;
+}
+
+// Mirror the inner fields that Python may have changed since the last
+// step generation (set_position, set_trapq, input shaper windows).
+// Returns 1 if the step generation scan windows changed.
+int __visible
+phase_sk_presync(struct stepper_kinematics *sk)
+{
+    struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
+    struct stepper_kinematics *in = ps->inner;
+    if (!in)
+        return 0;
+    int changed = (sk->gen_steps_pre_active != in->gen_steps_pre_active
+                   || sk->gen_steps_post_active != in->gen_steps_post_active);
+    sk->step_dist = in->step_dist;
+    sk->commanded_pos = in->commanded_pos;
+#ifdef PS_SK_HAS_SC
+    sk->sc = in->sc;                 // Kalico only
+#endif
+    sk->tq = in->tq;
+    sk->active_flags = in->active_flags;
+    sk->gen_steps_pre_active = in->gen_steps_pre_active;
+    sk->gen_steps_post_active = in->gen_steps_post_active;
+    // The wrapper owns step generation progress; keep the inner in step so
+    // that Python (itersolve_check_active) and a later detach see it.
+    in->last_flush_time = sk->last_flush_time;
+    in->last_move_time = sk->last_move_time;
+    return changed;
+}
+
+// Start wrapping 'inner' (load its full generation state)
+void __visible
+phase_sk_attach(struct stepper_kinematics *sk
+                , struct stepper_kinematics *inner)
+{
+    struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
+    ps->inner = inner;
+    sk->last_flush_time = inner->last_flush_time;
+    sk->last_move_time = inner->last_move_time;
+    phase_sk_presync(sk);
+}
+
+// Stop wrapping: hand the generation state back to the inner kinematics
+void __visible
+phase_sk_detach(struct stepper_kinematics *sk)
+{
+    struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
+    struct stepper_kinematics *in = ps->inner;
+    if (!in)
+        return;
+    in->last_flush_time = sk->last_flush_time;
+    in->last_move_time = sk->last_move_time;
+    in->commanded_pos = sk->commanded_pos;
+    ps->inner = NULL;
+}
+
+void __visible
+phase_sk_set_params(struct stepper_kinematics *sk, double origin
+                    , double angle0, double k, double vmin, double vfull
+                    , double vfade0, double vfade1, double vband)
+{
+    struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
+    ps->origin = origin;
+    ps->angle0 = angle0;
+    ps->k = k;
+    ps->vmin = vmin;
+    ps->vfull = vfull;
+    ps->vfade0 = vfade0;
+    ps->vfade1 = vfade1;
+    ps->vband = vband;
+}
+
+// Returns 0, or -1 (nothing changed) if out of the compiled limits
+int __visible
+phase_sk_set_harmonics(struct stepper_kinematics *sk, int nh, int *h)
+{
+    struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
+    if (nh < 0 || nh > PS_MAXH)
+        return -1;
+    int i;
+    for (i = 0; i < nh; i++)
+        ps->h[i] = h[i];
+    ps->nh = nh;
+    return 0;
+}
+
+// Returns 0, or -1 (nothing changed) if out of the compiled limits
+int __visible
+phase_sk_set_table(struct stepper_kinematics *sk, int dir, int slot, int n
+                   , double *v, double *mag_mm, double *pha)
+{
+    struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
+    if (dir < 0 || dir > 1 || slot < 0 || slot >= PS_MAXH
+        || n < 0 || n > PS_NSPD)
+        return -1;
+    struct ps_table *t = &ps->t[dir][slot];
+    t->n = 0;
+    int i;
+    for (i = 0; i < n; i++) {
+        t->v[i] = v[i];
+        t->mag[i] = mag_mm[i];
+        t->pha[i] = pha[i];
+    }
+    t->n = n;
+    return 0;
+}

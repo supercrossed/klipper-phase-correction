@@ -1,0 +1,336 @@
+# Phase correction: per-stepper state, electrical angle reference and the
+# native wrapper lifecycle (attach / detach / table push)
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import logging
+import math
+
+from . import core, mslut
+from .actuators import has_field
+
+MAXH = 8                 # harmonic slots (C side: PS_MAXH)
+STOCK_MAX_ERROR = 0.000025
+FP_FIELDS = ("mres", "intpol", "toff", "hstrt", "hend", "tbl", "tpfd", "chm",
+             "vhighchm", "vhighfs", "en_pwm_mode", "en_spreadcycle",
+             "tpwmthrs", "shaft", "semin")
+# vhighfs/vhighchm switch to full steps / constant off time above THIGH;
+# THIGH itself only counts when one of them is on (otherwise it just ends
+# the CoolStep window, and autotune recomputes it)
+# semin > 0 = CoolStep on (klipper_tmc_autotune enables it on X/Y above
+# ~0.75 rotation distance per second): the driver may lower the coil
+# current with the load, and the motor error depends on the current
+# Microstep wave table (MSLUT) fields: a custom table changes the current
+# vector on every MSCNT, so all tables calibrated on another wave are void.
+# TMC2240 offset_sin90 trims coil quadrature the same way.
+WAVE_FIELDS = mslut.LUT_FIELDS + ("offset_sin90",)
+# Klipper/Kalico defaults (klippy/extras/tmc.py TMCWaveTableHelper)
+WAVE_DEFAULT = dict(mslut.DEFAULT, offset_sin90=0)
+# Drivers with MSCNT/MSTEP readback (Kalico/Klipper TMC phase tracking)
+TMC_DRIVERS = ("tmc5160", "tmc5262", "tmc2240", "tmc2130", "tmc2209",
+               "tmc2208", "tmc2660")
+# Speed-dependent defaults expressed as electrical frequency (Hz), converted
+# with the motor's electrical period (4 full steps of travel).
+F_MIN, F_FULL, F_BAND = 2.5, 12.5, 12.5
+
+
+def wave_label(wave):
+    """'default' for the stock sine table, else a short stable hash."""
+    if all(WAVE_DEFAULT.get(k) == v for k, v in wave.items()):
+        return "default"
+    h = 0
+    for k in sorted(wave):
+        for ch in "%s=%d;" % (k, wave[k]):
+            h = (h * 131 + ord(ch)) & 0xFFFFFFFF
+    return "custom-%08x" % h
+
+
+class CorrectedStepper:
+    """Per-stepper wrapper state."""
+
+    def __init__(self, pc, name, stepper, tmc):
+        self.pc = pc
+        self.name = name
+        self.stepper = stepper
+        self.tmc = tmc
+        self.ffi, self.flib, self.plib = ffi, flib, plib = core.get_ffi()
+        raw = plib.phase_sk_alloc()
+        if raw == ffi.NULL:
+            raise pc.printer.config_error("phase_correction: out of memory")
+        self.wrapper = ffi.gc(raw, plib.phase_sk_free)
+        self.se = stepper._syncemitter
+        self.inner_ref = None
+        self.attached = False
+        self.debug_ref = None   # (mcu_pos, mscnt) for batch tests
+        self.fine = 0.0         # MSCNT counts the driver sits off-grid
+        self.ref_ok = True      # False after a gross MSCNT mismatch
+        self.pushed = None
+        self.pushed_k = None
+
+    # electrical angle reference -------------------------------------------
+    def dir_sign(self):
+        return 1 if self.stepper.get_dir_inverted()[0] else -1
+
+    def phases(self):
+        return self.tmc.get_phase_offset()[1]
+
+    def reference(self):
+        """(ref_mcu, angle0) or None; angle = angle0 + sign*2pi*(p-ref)/P.
+        None while unknown or after the driver disagreed with it."""
+        if not self.ref_ok and self.debug_ref is None:
+            return None
+        return self.raw_reference()
+
+    def raw_reference(self):
+        if self.debug_ref is not None:
+            mcu, mscnt = self.debug_ref
+            return mcu, 2.0 * math.pi * mscnt / 1024.0
+        moff, phases = self.tmc.get_phase_offset()
+        if moff is None:
+            return None
+        return 0, 2.0 * math.pi * (self.dir_sign() * moff / phases
+                                   + self.fine / 1024.0)
+
+    def read_mscnt(self):
+        fields = self.tmc.fields
+        name = "mscnt" if has_field(self.tmc, "mscnt") else "mstep"  # 2660
+        reg = self.tmc.mcu_tmc.get_register(fields.lookup_register(name))
+        return fields.get_field(name, reg)
+
+    def period(self):
+        """Electrical period in mm of this motor's travel."""
+        return self.phases() * self.stepper.get_step_dist()
+
+    def speed_params(self):
+        """(vmin, vfull, fade0, fade1, band) in motor mm/s."""
+        pc = self.pc
+        per = self.period()
+        vmin = pc.speed_min if pc.speed_min is not None else F_MIN * per
+        vfull = pc.speed_full if pc.speed_full is not None else F_FULL * per
+        band = pc.blend_band if pc.blend_band is not None else F_BAND * per
+        if pc.fade_start is not None and pc.fade_end is not None:
+            f0, f1 = pc.fade_start, pc.fade_end
+        else:
+            vtop = max((p[0] for d in (0, 1) for h in pc.harmonics
+                        for p in pc.store.tables[self.name][d][h]),
+                       default=0.0)
+            f0, f1 = 1.05 * vtop, 1.25 * vtop
+        return vmin, vfull, f0, f1, band
+
+    def mscnt_error(self):
+        """(mscnt, predicted, error) in counts; call at standstill."""
+        mscnt = self.read_mscnt()
+        pred = self.angle_at_mcu(self.stepper.get_mcu_position())
+        pred = (pred / (2.0 * math.pi) * 1024.0) % 1024.0
+        return mscnt, pred, (mscnt - pred + 512.0) % 1024.0 - 512.0
+
+    # Runs from the stepper:sync_mcu_position event (after homing / set
+    # position).  Handlers run in registration order = config order: with
+    # [phase_correction] above the [tmc...] sections the driver's offset may
+    # still be the previous one; that offset is normally unchanged, and the
+    # error is reported by STATUS MSCNT=1.
+    def measure_fine(self):
+        """The firmware tracks the phase in whole microsteps; the driver may sit
+        between them (MSCNT not a multiple of 1024/phases).  Measure that
+        constant sub-step offset at standstill."""
+        if self.debug_ref is not None or self.raw_reference() is None:
+            return
+        try:
+            mscnt, pred, err = self.mscnt_error()
+        except Exception:
+            # keep the previous state; the firmware's own phase tracking
+            # (whole microsteps) is still valid
+            logging.exception("phase_correction: %s MSCNT read failed",
+                              self.name)
+            return
+        fine = self.fine + err
+        q = 1024.0 / self.phases()
+        if abs(fine) > q / 2.0 + 0.5:
+            # the driver is not where the firmware thinks: never correct
+            # with a wrong angle, stay inactive until the next good match
+            if self.ref_ok:
+                logging.warning(
+                    "phase_correction: %s MSCNT %d differs from the tracked "
+                    "phase by %.1f counts - correction off for this motor",
+                    self.name, mscnt, fine)
+            self.ref_ok = False
+            self.fine = 0.0
+            return
+        if not self.ref_ok:
+            logging.info("phase_correction: %s MSCNT matches again", self.name)
+        self.ref_ok = True
+        if fine != self.fine:
+            logging.info("phase_correction: %s sub-step offset %.1f counts",
+                         self.name, fine)
+        self.fine = fine
+
+    def k_abs(self):
+        return 2.0 * math.pi / (self.phases() * self.stepper.get_step_dist())
+
+    def angle_at_mcu(self, mcu_pos):
+        ref = self.raw_reference()
+        if ref is None:
+            return None
+        return ref[1] + (self.dir_sign() * 2.0 * math.pi
+                         * (mcu_pos - ref[0]) / self.phases())
+
+    # compression tolerance -------------------------------------------------
+    def set_max_error(self, seconds):
+        mcu = self.stepper.get_mcu()
+        step_tag = mcu.lookup_command(
+            "queue_step oid=%c interval=%u count=%hu add=%hi"
+        ).get_command_tag()
+        dir_tag = mcu.lookup_command(
+            "set_next_step_dir oid=%c dir=%c").get_command_tag()
+        sc = self.flib.syncemitter_get_stepcompress(self.se)
+        self.flib.stepcompress_fill(sc, self.stepper.get_oid(),
+                               mcu.seconds_to_clock(seconds), step_tag,
+                               dir_tag)
+
+    # tables ----------------------------------------------------------------
+    def push_tables(self):
+        """Copy the tables to the helper (magnitudes rad -> mm)."""
+        ffi, plib = self.ffi, self.plib
+        k = self.k_abs()
+        hs = self.pc.harmonics
+        ok = plib.phase_sk_set_harmonics(self.wrapper, len(hs),
+                                         ffi.new("int[]", hs)) == 0
+        tables = self.pc.store.tables[self.name]
+        for d in (0, 1):
+            for slot, h in enumerate(hs):
+                t = tables[d][h]
+                v = ffi.new("double[]", [p[0] for p in t] or [0.0])
+                m = ffi.new("double[]", [p[1] / k for p in t] or [0.0])
+                p_ = ffi.new("double[]", [p[2] for p in t] or [0.0])
+                ok &= plib.phase_sk_set_table(self.wrapper, d, slot, len(t),
+                                              v, m, p_) == 0
+        if not ok:   # Python and C limits disagree (checked at connect)
+            raise self.pc.printer.command_error(
+                "phase_correction: table exceeds the C helper's limits")
+        self.pushed_k = k
+
+    # reconcile (runs before every step generation, must not pause) ---------
+    def wanted(self, cur):
+        if not self.pc.is_active(self.name):
+            return False
+        if self.reference() is None:
+            return False
+        tq = self.flib.itersolve_get_trapq(cur)
+        return tq == self.pc.toolhead.get_trapq()
+
+    def reconcile(self):
+        """Bring the syncemitter in line with the wanted state, before every
+        step generation (flush callback):
+          attached, but evicted by klippy (set_stepper_kinematics)  -> drop
+          attached, but no longer wanted                -> hand back, detach
+          detached and wanted (enabled, reference known, on the toolhead's
+          trapq)                                         -> attach
+        then mirror the inner kinematics' fields and push changed tables /
+        parameters.  Returns True if the step generation scan windows
+        changed (the caller rescans them)."""
+        rescan = False
+        cur = self.flib.syncemitter_get_stepper_kinematics(self.se)
+        if self.attached:
+            if cur != self.wrapper:
+                # evicted by stepper.set_stepper_kinematics()
+                self.plib.phase_sk_detach(self.wrapper)
+                self._detached()
+                rescan = True
+            elif not self.wanted(self.inner_ref):
+                self.plib.phase_sk_detach(self.wrapper)
+                self.flib.syncemitter_set_stepper_kinematics(self.se,
+                                                        self.inner_ref)
+                self._detached()
+                return True
+        if not self.attached:
+            if cur == self.ffi.NULL or not self.wanted(cur):
+                return rescan
+            inner = self.stepper.get_stepper_kinematics()
+            if inner != cur:
+                return rescan
+            self.inner_ref = inner          # keeps the inner sk alive
+            self.plib.phase_sk_attach(self.wrapper, cur)
+            if not self.layout_ok(cur):
+                self.plib.phase_sk_detach(self.wrapper)
+                self.inner_ref = None
+                self.pc.fatal("stepper_kinematics layout mismatch - the "
+                              "plugin does not match this firmware")
+                return rescan
+            self.flib.syncemitter_set_stepper_kinematics(self.se, self.wrapper)
+            self.attached = True
+            self.pushed = None
+            self.set_max_error(self.pc.compression_error)
+            rescan = True
+        if self.plib.phase_sk_presync(self.wrapper):
+            rescan = True
+        k = self.k_abs()
+        if k != self.pushed_k:
+            self.push_tables()
+        ref_mcu, angle0 = self.reference()
+        # C: angle = angle0 + k_signed * (position - origin); the table
+        # magnitudes were converted with |k| (push_tables), the sign of k
+        # is only the direction the electrical angle runs with position
+        params = (self.stepper.mcu_to_commanded_position(ref_mcu), angle0,
+                  self.dir_sign() * k) + self.speed_params()
+        if params != self.pushed:
+            self.plib.phase_sk_set_params(self.wrapper, *params)
+            self.pushed = params
+        return rescan
+
+    def layout_ok(self, inner):
+        """Check the wrapper's view of struct stepper_kinematics against the
+        firmware's own accessors (guards against ABI drift)."""
+        w, flib = self.wrapper, self.flib
+        return (flib.itersolve_get_trapq(w) == flib.itersolve_get_trapq(inner)
+                and flib.itersolve_get_commanded_pos(w)
+                == flib.itersolve_get_commanded_pos(inner)
+                and flib.itersolve_get_gen_steps_pre_active(w)
+                == flib.itersolve_get_gen_steps_pre_active(inner)
+                and flib.itersolve_get_gen_steps_post_active(w)
+                == flib.itersolve_get_gen_steps_post_active(inner))
+
+    def presync_only(self):
+        if self.attached:
+            self.plib.phase_sk_presync(self.wrapper)
+
+    def _detached(self):
+        self.attached = False
+        self.inner_ref = None
+        self.pushed = None
+        self.set_max_error(STOCK_MAX_ERROR)
+
+    # fingerprint of everything the calibration depends on ------------------
+    def fingerprint(self):
+        fp = {"step_dist": round(self.stepper.get_step_dist(), 9),
+              "dir_inverted": bool(self.stepper.get_dir_inverted()[0]),
+              "phases": self.phases(),
+              "driver": self.driver_name()}
+        fields = getattr(self.tmc, "fields", None)
+        if fields is not None:
+            for f in FP_FIELDS:
+                if has_field(self.tmc, f):
+                    fp[f] = fields.get_field(f)
+            if (fp.get("vhighfs") or fp.get("vhighchm")) and has_field(
+                    self.tmc, "thigh"):
+                fp["thigh"] = fields.get_field("thigh")
+            # without an enable pin klippy disables the driver with toff=0
+            # and keeps the configured value in its command helper
+            helper = getattr(self.tmc.get_phase_offset, "__self__", None)
+            if fp.get("toff") == 0 and getattr(helper, "toff", None):
+                fp["toff"] = helper.toff
+            wave = {}
+            for f in WAVE_FIELDS:
+                if has_field(self.tmc, f):
+                    wave[f] = int(fields.get_field(f))
+            if wave:
+                fp["wavetable"] = wave_label(wave)
+        try:
+            fp["run_current"] = round(
+                float(self.tmc.get_status(None)["run_current"]), 3)
+        except (KeyError, TypeError, ValueError):
+            pass                 # driver module without run_current status
+        return fp
+
+    def driver_name(self):
+        # module name (tmc5160, tmc2209, ...); tmc.name is the stepper name
+        # on mainline Klipper
+        return type(self.tmc).__module__.split(".")[-1]

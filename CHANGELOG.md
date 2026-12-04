@@ -1,0 +1,171 @@
+# Changelog
+
+## 0.9.0 (2026-12-04)
+
+First public release (test release). Earlier versions were private; their
+git history is not published.
+
+* **Formats frozen for the public release:** profile version 2 and report
+  format (`schema`) 3. Profiles from 0.8.0 stay valid. Reports from
+  pre-release versions are not shown by the panels, the PNG renderer,
+  `REFIT` or `tools/diag_eval.py`; run `PHASE_CORRECTION_VERIFY` (or
+  `CALIBRATE`) again. Profiles of version 1 and the state file of the
+  firmware-fork prototype are refused (recalibrate).
+* Verify reports store each result once: `by_arm` (every arm against the
+  reference) and `spectra.<stepper>.arms` (every arm); `summary`,
+  `spectra.off/on` and the per-row `on` flag are gone.
+* The Mainsail build is a release asset, no longer in the repository;
+  `install-mainsail-panel.sh` downloads it and checks its checksum
+  (`ZIP=` for a local file).
+* Install docs: private-repository and klipper-phase-stepping migration
+  sections removed. GitHub issue template for test reports.
+
+* `PHASE_CORRECTION_DISABLE` with nothing to switch (already off) no
+  longer flushes the step generation; a disabled plugin now leaves the
+  step stream exactly as without it, also on mainline Klipper.
+* Offline platform test compares against a real stock run (no plugin
+  section) bit for bit, and the correction against a zero-magnitude run.
+* Mainsail build source: one patch instead of six.
+* Mainsail panel: eight harmonic colours (was four) and speed presets
+  capped at the plugin's maximum number of points.
+* Verification confidence intervals use three-decimal t quantiles (they
+  move by at most 0.04 percentage points); `tools/diag_eval.py` uses the
+  same interval as the plugin (it fell back to t = 2.0 above 10 repeats).
+* Internal: one table store changes all tables and their provenance
+  (validated first, pushed to the C helper once per change); calibration
+  and verification run in prepare / measure / finish steps; shared probe
+  fit and paired interval; `PSStepper` is `CorrectedStepper`. Step
+  streams, profiles, reports and status keys are unchanged.
+* `tools/static_fit.py` (was `tests/test_models.py REPORT.json`).
+* Calibration and verification read the driver's `CS_ACTUAL` during each
+  measured cruise (verification rows: `cs_actual` = lowest, median) and
+  print a note if CoolStep lowered the current below `IRUN`.
+* Fingerprint: `vhighfs`, and `thigh` when full-step or constant-off-time
+  switching above it is on. Existing profiles stay valid.
+* Docs: `[autotune_tmc]` users should set `semin: 0` on corrected motors
+  (`driver_SEMIN` is overwritten by autotune); `stealthchop_threshold: 0`
+  is stealthChop at standstill, leave it unset for spreadCycle.
+
+## 0.8.0 (2026-12-04)
+
+Fixes and clean-up after a full code review. Profiles stay valid.
+
+* **Measurement:** the displacement spectra (and so "all vibration ≥20 Hz")
+  were computed from the cruise samples with the gaps squeezed out, which
+  smeared the spectrum; now the whole cruise span. The band RMS is
+  corrected for the Hann window's noise bandwidth: absolute "all
+  vibration" values are √1.5 lower than before, on/off ratios are
+  unchanged by that. Reports from 0.7.x keep their numbers; the README
+  results are measured with 0.8.0.
+* Verification pairs each arm with the reference only where both have a
+  valid run (same repeat, speed and direction); speeds without any valid
+  pair have no change (n/a) instead of a 0 % bar.
+* Profiles: reports are refused as profiles (a calibration report was
+  accepted by `LOAD`), unknown table keys and non-scalar fingerprint values
+  are errors. `REFIT` checks its input and refuses to keep harmonics
+  calibrated on another driver setup.
+* A failed microstep-table write is rewritten completely by the restore.
+  After a failed calibration, verification or MSLUT run every clean-up step
+  runs (tables, MSLUT, correction state) even if one of them fails.
+* Fingerprint: `toff` is read from the driver's configured value when
+  Klipper keeps the driver disabled through `toff=0` (no enable pin).
+* `CALIBRATE_LUT`: the "best" offset uses the offset really written,
+  speeds the plan cannot measure are left out of the progress.
+* Panels: Start only with a valid speed choice (an empty choice measured
+  the default speeds); the toolhead speed per motor comes from the plugin
+  per motor (hybrid CoreXY); confirmation texts no longer promise ±75 mm;
+  graphs name the compared arms; MSLUT runs are shown; status updates
+  replace whole fields (a fixed profile mismatch stayed shown); profile
+  errors and FORCE are shown; report numbers are coerced before display.
+* Status: `version`, `speeds.sec_per_speed`, `speeds.defaults[motor].un`,
+  `progress.arm`.
+* `PHASE_CORRECTION_DIRECT_TEST` is a debug command now (`debug: True`);
+  it checks that the coil mapping is unambiguous before direct mode.
+* PNG rendering errors (also a missing matplotlib) go to `report.log` in
+  the results directory; PNGs are only rendered for calibration and
+  verification reports. Old compiled helpers are deleted after the new one
+  loads.
+* C helper: compiled-in limits are checked against Python at start, table
+  setters report out-of-range input, unused entry points removed.
+* `install.sh --check` exits 1 when it finds a problem; `install.sh -u`
+  removes only a complete marked entry from `moonraker.conf`.
+
+* `install.sh --check` explains why Moonraker does not offer updates
+  (missing entry, origin mismatch, private repo over HTTPS, local changes)
+  and lets it look once; troubleshooting entry "Updates". The update entry
+  now states `channel: dev` and a description (`info_tags`), like other
+  Klipper plugins.
+* Speed choice in the panels: the Calibrate/Verify dialogs offer presets
+  (quick 6 / standard / fine 15 points), the motor speed range, the toolhead
+  speed limit and points to leave out, with an estimated duration; sent as
+  `SPEEDS=` / `MAX_SPEED=`. The Mainsail panel offers presets and the limit.
+  New status field `speeds` with the configured and default speeds.
+  Documented in calibration.md "Choosing the speeds".
+* `install.sh` registers the plugin with Moonraker's update manager (marked
+  entry, backup, Moonraker restarted over its API; `--no-moonraker` skips
+  it), `--panel` also installs the web panel, `-u` removes the entry it
+  added. Install is one command.
+
+## 0.7.2 (2026-12-03)
+
+* New headline numbers. "Motor vibration removed" compares the vibration
+  averaged over the speed range (log speed axis, the shaded area between
+  off and on), with a confidence interval, instead of the geometric mean of
+  per-speed changes; the per-speed range and the weakest speed are always
+  shown next to it. VERIFY reports gain `total`, `worst` and `best` per
+  metric; older reports are shown the same way (computed from the cells).
+* Calibration summary: "expected reduction" counts skipped points as
+  unchanged and is marked as an in-run estimate. The old number (RSS over
+  accepted points only) looked better than the verified result.
+* Web panel, Mainsail panel and PNG: no "best speed"; graphs label the
+  weakest speed, the spectrum opens at the speed with the largest
+  vibration, the PNG off/on graph uses a log speed axis like the panel.
+* VERIFY measures 30 mm/s by default too (8 speeds, about 4–5 min per
+  motor).
+
+## 0.7.1 (2026-12-03)
+
+* `PHASE_CORRECTION_LOAD` refuses files that are not a profile (reports,
+  other JSON) and files without any configured motor; motors missing from
+  `FILE=` keep their tables; a relative `FILE=` is looked up in the results
+  directory.
+* Old firmware gets "unsupported firmware" instead of a Python error.
+* `DIRECT_TEST`: direct mode is switched off on errors during entry too.
+* VERIFY reports the real broadband limits (`band_hz`) and the harmonics
+  above the accelerometer band (`out_of_band`); labels say "≥20 Hz".
+* Web panel and Mainsail dashboard panel: measurement buttons need all
+  axes homed; current durations in the confirmation dialogs.
+* Mainsail build: its source is now in `web/mainsail/source/` (patches
+  against Mainsail v2.19.0, GPLv3).
+* Web panel: `?verify=` / `?calibration=` open a report; the console
+  filter knows the new name.
+* Documentation reviewed against code and data: current results, safety and
+  persistence notes, status reference, update/migration/uninstall.
+
+## 0.7.0 (2026-12-03)
+
+* `PHASE_CORRECTION_CALIBRATE_LUT`: static H4 offset for the driver's
+  microstep table (TMC5160/2160/5262/2130/2240); prints `driver_*` lines.
+* `VERIFY ARMS=lut:h4=E[+h8=F]`: try a microstep table at run time.
+* Calibration refine is iterative (up to 3 measured steps).
+* Fingerprint includes the microstep table and CoolStep `semin`.
+* VERIFY records host→MCU bytes per run (`tx_bytes`).
+* `PHASE_CORRECTION_DIRECT_TEST` (experimental, TMC5160).
+* Tools: `mslut.py`, `diag_eval.py`, generic `vfa_test.py`.
+* Measured: microsteps 16/32/64 with interpolation make no difference.
+* Profiles from 0.6.0 stay valid unless the driver setup changes.
+
+## 0.6.0 (2026-12-03)
+
+* **Renamed** from klipper-phase-stepping: section `[phase_correction]`,
+  commands `PHASE_CORRECTION_*`, results directory `phase_correction/`
+  (see [installation](docs/installation.md#upgrading-from-klipper-phase-stepping-v03x-and-older)).
+* Calibration v2: measured refine, models (`table`/`static`) and `REFIT`,
+  verification with 2–5 arms, nightly check against Klipper and Kalico,
+  provisional Mainsail build with a dashboard panel.
+
+## 0.3.x and older (2026-11-30 to 2026-12-03)
+
+* First releases as klipper-phase-stepping: plugin for stock Kalico (0.1),
+  mainline Klipper support (0.2), web panel, profile validation, re-measured
+  points (0.3).

@@ -1,0 +1,401 @@
+# Phase correction calibration (runs inside klippy)
+#
+# Calibration = influence-coefficient identification per motor / speed /
+# direction (all harmonics at once), like rotor balancing:
+#   run 0: correction b (base, 0 at first)          -> a0
+#   run k: probe b + p_k, p_k = m*exp(+-j*2pi*k/3)  -> a_k
+#   least squares  a = d_b + G*p                    -> c1 = b - d_b/G
+#   run r1 at c1; while the residual still matters: c_k+1 = c_k - r_k/G,
+#   measured, kept only if the point as a whole measured better (at most
+#   REFINE_MAX steps).  Every correction a point keeps was measured; the
+#   model (models.py) then builds the tables from the points.
+# Neighbouring harmonics use opposite probe sequences (with 1,2,4,8: H1+H4
+# one way, H2+H8 the other), so a linear cross-coupling between neighbours
+# averages out of the fit.  A rejected point is measured once more with the
+# accepted harmonics of that point held at their corrections and only the
+# rejected ones probed, which linearises a point dominated by one large
+# harmonic.
+# Each run is a constant-speed cruise of ONE motor (the toolhead moves along
+# that motor's direction; the other motors stand still, except motors
+# coupled to it such as AWD pairs), recorded with the accelerometer; the
+# response is a lock-in at h * electrical frequency.
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import math
+import time
+
+import numpy as np
+
+from . import metrics
+from . import models
+from .actuators import has_field
+from .measure import (
+    FIT_RMS_MAX,
+    SNR_PROBE,
+    Runner,
+    displacement_um,
+    fit_line,
+    parse_speeds)
+from .speeds import CAL_FE, CAL_SEC_PER_SPEED
+
+PROBE_MAG = 0.010      # rad probe amplitude
+SNR_DIST = 3.0
+CAP = {1: .06, 2: .06, 3: .03, 4: .03, 5: .02, 6: .02, 8: .015}
+RETRY_WHY = ("inconsistent probes", "no improvement")
+RETRY_MIN_UM = 0.5     # re-measure a rejected point once if it matters
+# a refine step runs while the residual is above both thresholds; they are
+# low because the mid speeds otherwise stop at c1, 2-4x above what a refine
+# reaches (measured on the test printer); a step costs one run
+REFINE_MIN_UM = 0.05   # um residual displacement
+REFINE_MIN_FRAC = 0.03  # share of the uncorrected displacement d
+REFINE_MAX = 3         # refine steps at most (each measured, kept if better)
+
+
+def probe_sign(harmonics, h):
+    """+1 / -1 probe rotation, alternating over the sorted harmonics."""
+    return 1 if sorted(harmonics).index(h) % 2 == 0 else -1
+
+
+class Calibration(Runner):
+    def __init__(self, pc, gcmd):
+        Runner.__init__(self, pc, gcmd)
+        self.given_speeds = parse_speeds(gcmd, "SPEEDS", self.cfg["speeds"])
+        hs = gcmd.get("HARMONICS", None)
+        try:
+            self.hs = sorted(set(int(x) for x in hs.split(",")
+                                 if x.strip())) if hs else list(pc.harmonics)
+        except ValueError:
+            raise gcmd.error("HARMONICS: comma separated integers")
+        if not self.hs or any(h not in pc.harmonics for h in self.hs):
+            raise gcmd.error("HARMONICS must be a subset of %s"
+                             % pc.harmonics)
+        self.model = gcmd.get("MODEL", self.cfg.get("model", "table")).lower()
+        if self.model not in models.MODELS:
+            raise gcmd.error("MODEL must be one of %s"
+                             % ", ".join(models.MODELS))
+
+    def run_at(self, m, v, sgn, delta, cs, active):
+        """One cruise with the correction cs applied; lock-in of active."""
+        self.pc.idle()
+        self.pc.store.set_constant(m.name, cs)
+        cap = self.cruise(m, v, sgn, delta)
+        z, nz, idx = self.lockin(m, cap, v, active)
+        return z, nz
+
+    def point(self, m, v, sgn, delta, base=None, d0=None, targets=None):
+        """Identify harmonics at one speed/direction.
+        base: corrections {h: complex} held during the runs; harmonics in
+        targets (default: all measurable) are probed around their base value
+        (0 if none), all others stay at their base value.  d0: uncorrected
+        response from an earlier attempt, reported as "before" and used for
+        the gates (the baseline of this call already has other harmonics
+        corrected)."""
+        base = dict(base or {})
+        active = [h for h in self.hs if m.measurable(h, v)]
+        fit = [h for h in active if targets is None or h in targets]
+        held = {h: base[h] for h in active if h not in fit and h in base}
+        probes = {h: [0j] + [PROBE_MAG * np.exp(
+            probe_sign(self.hs, h) * 2j * math.pi * k / 3) for k in range(3)]
+            for h in fit}
+        zs = {h: [] for h in fit}
+        noise = []
+        for k in range(4):
+            cs = dict(held)
+            cs.update({h: base.get(h, 0j) + probes[h][k] for h in fit})
+            z, nz = self.run_at(m, v, sgn, delta, cs, fit)
+            noise.append(nz)
+            for h in fit:
+                zs[h].append(z[h])
+        nz = float(np.median(noise))
+        res, c1 = {}, dict(held)
+        for h in fit:
+            db, G, rr = fit_line(probes[h], zs[h])
+            b = base.get(h, 0j)
+            d = d0[h] if (d0 and h in d0) else db
+            c = b - db / G if abs(G) > 0 else 0j
+            why = None
+            if abs(G) * PROBE_MAG <= SNR_PROBE * nz:
+                why = "weak probe response"
+            elif abs(d) <= SNR_DIST * nz:
+                why = "below noise"
+            elif rr > FIT_RMS_MAX * abs(G) * PROBE_MAG:
+                why = "inconsistent probes"
+            elif abs(c) > CAP.get(h, .02):
+                why = "correction too large"
+            res[h] = {"d": d, "G": G, "fit_rms": rr, "noise": nz, "c": c,
+                      "ok": why is None, "why": why, "refined": False,
+                      "base": b}
+            c1[h] = c if why is None else 0j
+        # r1: measure the fitted correction
+        z1, _ = self.run_at(m, v, sgn, delta, c1, fit)
+
+        def rss(z):
+            return sum(displacement_um(z[h], h, v, m.period) ** 2
+                       for h in fit if res[h]["ok"])
+        # refine: c_k+1 = c_k - r_k/G while a residual still matters; each
+        # step is measured and kept only if the point as a whole measured
+        # better, so the stored combination is always one that was measured
+        # (points near a frame resonance need more than one step)
+        best_c, best_z = c1, z1
+        for _ in range(REFINE_MAX):
+            nxt, refine = dict(best_c), []
+            for h in fit:
+                r = res[h]
+                if not r["ok"]:
+                    continue
+                lim = max(REFINE_MIN_UM, REFINE_MIN_FRAC * displacement_um(
+                    r["d"], h, v, m.period))
+                if displacement_um(best_z[h], h, v, m.period) > lim:
+                    cand = best_c[h] - best_z[h] / r["G"]
+                    if abs(cand) <= CAP.get(h, .02):
+                        nxt[h] = cand
+                        refine.append(h)
+            if not refine:
+                break
+            z, _ = self.run_at(m, v, sgn, delta, nxt, fit)
+            if rss(z) >= rss(best_z):
+                break
+            best_c, best_z = nxt, z
+        for h in fit:
+            res[h]["resid"] = best_z[h]
+            if res[h]["ok"] and best_c[h] != c1[h]:
+                res[h].update(c=best_c[h], refined=True)
+        for h in fit:
+            r = res[h]
+            if r["ok"] and abs(r["resid"]) >= abs(r["d"]):
+                # the measured result with the correction is not better
+                # than no correction: do not keep this point
+                r["ok"], r["why"] = False, "no improvement"
+        self.pc.idle()
+        self.pc.store.set_constant(m.name, {})
+        return res
+
+    def calibrate_motor(self, m, plan):
+        self.pc.idle()
+        self.pc.store.clear(m.name)
+        measured = {(h, d): [] for h in self.hs for d in (0, 1)}
+        report = []
+        total = 2 * len(plan)
+        i = 0
+        for v, delta in plan:
+            for sgn in (1, -1):
+                i += 1
+                d = 1 if sgn > 0 else 0
+                self.progress(m.name, v, sgn, speeds=[p[0] for p in plan])
+                res = self.point(m, v, sgn, delta)
+                retry = [h for h, r in res.items()
+                         if not r["ok"] and r["why"] in RETRY_WHY
+                         and displacement_um(r["d"], h, v, m.period)
+                         >= RETRY_MIN_UM]
+                if retry:
+                    # measure once more, around the corrected state of the
+                    # harmonics that passed (a large harmonic corrected
+                    # first makes the others behave more linearly)
+                    base = {h: r["c"] for h, r in res.items() if r["ok"]}
+                    self.info("%s %.0f mm/s %s: re-measuring %s%s" % (
+                        m.name, v, "+" if sgn > 0 else "-",
+                        ", ".join("H%d" % h for h in retry),
+                        " around %s" % ", ".join(
+                            "H%d" % h for h in sorted(base)) if base
+                        else ""))
+                    res2 = self.point(m, v, sgn, delta, base=base,
+                                      d0={h: r["d"] for h, r in res.items()},
+                                      targets=retry)
+                    for h in retry:
+                        r2 = res2.get(h)
+                        if r2 is not None and r2["ok"]:
+                            r2["retried"] = True
+                            res[h] = r2
+                        else:
+                            res[h]["why"] += " twice"
+                parts = []
+                live = {}
+                for h in self.hs:
+                    r = res.get(h)
+                    if r is None:
+                        continue
+                    before = displacement_um(r["d"], h, v, m.period)
+                    after = displacement_um(r["resid"], h, v, m.period)
+                    tag = ""
+                    if r["ok"]:
+                        tag = "".join(t for t, on in (
+                            ("(retry)", r.get("retried")),
+                            ("(ref)", r.get("refined"))) if on)
+                    else:
+                        tag = "(skip: %s)" % r["why"]
+                    parts.append("H%d %.2f->%.2f%s" % (h, before, after, tag))
+                    report.append({
+                        "stepper": m.name, "speed": v, "dir": sgn, "h": h,
+                        "d": [r["d"].real, r["d"].imag],
+                        "G": [r["G"].real, r["G"].imag],
+                        "c": [r["c"].real, r["c"].imag],
+                        "base": [r["base"].real, r["base"].imag],
+                        "resid": [r["resid"].real, r["resid"].imag],
+                        "noise": r["noise"], "ok": r["ok"],
+                        "why": r["why"], "fit_rms": r["fit_rms"],
+                        "retried": bool(r.get("retried")),
+                        "refined": bool(r.get("refined")),
+                        "disp_um": before, "resid_um": after})
+                    live[str(h)] = [round(before, 3), round(after, 3),
+                                    bool(r["ok"])]
+                    if r["ok"]:
+                        weight = models.point_weight(r["G"], r["noise"])
+                        measured[(h, d)].append((v, r["c"], weight))
+                self.progress_step({"m": "cal", "s": m.name, "v": v,
+                                    "d": sgn, "h": live})
+                self.info("%s [%d/%d] %.0f mm/s %s: %s um" % (
+                    m.name, i, total, v, "+" if sgn > 0 else "-",
+                    ", ".join(parts)))
+        vtop = max(v for v, _ in plan)
+        tables, notes = models.build(self.model, measured,
+                                     [v for v, _ in plan], vtop)
+        return tables, report, notes
+
+    def run(self):
+        self.check_ready()
+        plans = self.prepare()
+        results, kept = self.measure_motors(plans)
+        self.finish(plans, results, kept)
+
+    def prepare(self):
+        """Checks, plan and announcement: {stepper: [(speed, delta)]}."""
+        pc = self.pc
+        if len(self.hs) < len(pc.harmonics):
+            pc.check_profile()
+            bad = [n for n in self.names if n in pc.profile_problems]
+            if bad:
+                raise self.gcmd.error(
+                    "%s: the saved calibration does not match the driver "
+                    "setup; recalibrate all harmonics (omit HARMONICS=)"
+                    % ", ".join(bad))
+        plans = {n: self.speeds_for(self.motors[n], self.given_speeds,
+                                    CAL_FE) for n in self.names}
+        est = sum(len(p) * CAL_SEC_PER_SPEED for p in plans.values())
+        self.info("phase correction calibration: %s, harmonics %s, model %s, "
+                  "centre %.1f,%.1f Z%.1f, about %.0f min" % (
+                      ", ".join("%s %s mm/s" % (n, ",".join(
+                          "%g" % v for v, _ in plans[n]))
+                          for n in self.names), self.hs, self.model,
+                      self.center[0], self.center[1], self.z, est / 60.0))
+        for n in self.names:
+            tmc = pc.steppers[n].tmc
+            semin = tmc.fields.get_field("semin") \
+                if has_field(tmc, "semin") else 0
+            if semin:
+                self.info("note: CoolStep is on for %s (semin=%d): the "
+                          "current, and with it the motor error, changes "
+                          "with load; see docs/troubleshooting.md" % (n,
+                                                                     semin))
+        return plans
+
+    def measure_motors(self, plans):
+        """Calibrate motor after motor; a motor's new tables replace its
+        old ones as soon as it is done.  On an error every motor gets its
+        previous tables back.  -> ({stepper: results}, [steppers kept])"""
+        pc = self.pc
+        saved = pc.store.snapshot()
+        results = {}
+        self.progress_start("calibration",
+                            sum(2 * len(p) for p in plans.values()))
+        kept = []
+        ok = False
+        try:
+            self.begin()
+            for name in self.names:
+                pc.idle()
+                pc.calibrating = name
+                tables, report, notes = self.calibrate_motor(
+                    self.motors[name], plans[name])
+                results[name] = {"tables": tables, "report": report,
+                                 "notes": notes}
+                pc.idle()
+                pc.calibrating = None
+                if not any(tables.values()):
+                    # nothing usable measured: keep the previous calibration
+                    kept.append(name)
+                    pc.store.restore({name: saved[name]})
+                    continue
+                # harmonics not calibrated now keep their tables
+                old = saved[name][0]
+                pc.store.replace(name, {d: {h: (
+                    tables.get((h, d), []) if h in self.hs else old[d][h])
+                    for h in pc.harmonics} for d in (0, 1)}, {
+                    "fingerprint": pc.steppers[name].fingerprint(),
+                    "calibrated": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "model": self.model, "source": self.session})
+            ok = True
+        finally:
+            pc.calibrating = None
+
+            def restore():
+                if ok:
+                    return
+                try:
+                    pc.store.restore(saved)
+                except Exception:
+                    pc.fatal("could not restore the tables after the "
+                             "calibration - restart Klipper")
+                    raise
+            self.cleanup([pc.idle, restore, pc.idle, self.end], ok)
+        return results, kept
+
+    def finish(self, plans, results, kept):
+        """Enable and save the profile, write the report, summarise."""
+        pc = self.pc
+        pc.forced = False
+        pc.check_profile()
+        pc.enabled = pc.store.has()
+        pc.idle()
+        path = pc.save_profile({"calibration": self.session})
+        try:
+            rep = self.write_json("calibration", {
+                "session": self.session, "harmonics": self.hs,
+                "model": self.model,
+                "center": list(self.center), "accel": self.accel,
+                "steppers": {n: {
+                    "speeds": [v for v, _ in plans[n]],
+                    "period_mm": self.motors[n].period,
+                    "accel_chip": self.motors[n].chip_name,
+                    "accel": self.motors[n].accel,
+                    "fingerprint": pc.steppers[n].fingerprint(),
+                    "report": r["report"], "tables": {
+                        "%d-%s" % (h, "pos" if d else "neg"): t
+                        for (h, d), t in r["tables"].items()},
+                    "notes": {"%d-%s" % (h, "pos" if d else "neg"): t
+                              for (h, d), t in r["notes"].items()}}
+                    for n, r in results.items()}})
+        except self.printer.command_error as e:
+            rep = "NOT WRITTEN (%s)" % e
+        lines = ["phase correction calibration %s; profile %s, report %s "
+                 "(+ .png)" % ("saved, correction enabled" if pc.enabled
+                               else "saved", path, rep)]
+        for n, r in results.items():
+            ok_pts = [x for x in r["report"] if x["ok"]]
+            if n in kept:
+                lines.append("%s: no usable point - previous calibration "
+                             "kept" % n)
+            elif ok_pts:
+                k = metrics.calibration_summary(r["report"])
+                lines.append("%s: %d/%d points corrected (%d refined)\n"
+                             "  in-run estimate %+.0f%% (%g-%g mm/s, %.2f -> "
+                             "%.2f um, skipped points unchanged), weakest "
+                             "%g mm/s %+.0f%%" % (
+                                 n, k["ok"], k["n"], k["refined"],
+                                 100.0 * k["change"], k["lo"], k["hi"],
+                                 k["off_um"], k["on_um"],
+                                 k["worst"]["speed"],
+                                 100.0 * k["worst"]["change"]))
+            if self.model != "table":
+                lines += ["  %s %s: %s" % (n, "H%d%s" % (
+                    h, "+" if d else "-"), t)
+                    for (h, d), t in sorted(r["notes"].items())
+                    if t.startswith("static")]
+        if pc.profile_problems:
+            lines.append("correction stays off for %s (profile mismatch)"
+                         % pc.problem_text())
+        note = self.current_note()
+        if note:
+            lines.append(note)
+        lines.append("PHASE_CORRECTION_VERIFY measures the real effect "
+                     "(on vs off).")
+        self.info("\n".join(lines))

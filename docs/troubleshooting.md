@@ -1,0 +1,173 @@
+# Troubleshooting
+
+## At startup
+
+**"phase_correction: profile does not match the current driver setup,
+correction off for stepper_x: ..."**
+Something the fingerprint records changed since the calibration: driver
+type, microsteps, interpolation, run current (more than 2 %), chopper,
+stealthChop or CoolStep settings, the microstep table, step distance or
+direction. The message lists the differences. Only the listed motors stay
+uncorrected; the others work. Either:
+
+* restore the old settings;
+* recalibrate the changed motor: `PHASE_CORRECTION_CALIBRATE STEPPER=<name>`;
+* if you know the change is harmless, `PHASE_CORRECTION_ENABLE FORCE=1` to
+  use the calibration anyway (until the next restart), and
+  `PHASE_CORRECTION_SAVE ADOPT=1` to record the current setup in the
+  profile. `ADOPT=1` applies to **every** motor with tables; read all
+  listed differences first.
+
+After a manual `PHASE_CORRECTION_DISABLE`, a plain `ENABLE` is refused
+while any motor mismatches ("profile does not match the driver setup
+(...)"); restart Klipper to get the startup behaviour back.
+
+**"phase_correction: profile not loaded (...) - correction off"**
+The profile file is damaged, from a newer plugin version, not a profile, or
+contains values outside the safe limits. Klipper starts normally with the
+correction off. Fix or delete the file, or recalibrate.
+
+**Klipper does not start: a configuration error from `phase_correction`**
+The section itself cannot work, so Klipper stops until it is fixed or
+removed (comment out `[phase_correction]` to get the printer back):
+
+* "unsupported firmware": Klipper/Kalico too old or with another step
+  generator, see [hardware.md](hardware.md#firmware);
+* "needs a Trinamic driver with register access": see
+  [hardware.md](hardware.md). Standalone and STEP/DIR-only drivers cannot
+  be supported because the electrical angle is unknown;
+* "unknown stepper": a name in `steppers:` is not a motion stepper;
+* "speed_full ... must be above speed_min".
+
+**`phase_correction: C build failed` in `klippy.log`**
+The helper could not be compiled. Usual causes: `gcc` missing
+(`sudo apt install gcc`), the plugin directory not writable by the Klipper
+user, or the firmware's chelper headers changed incompatibly (then update
+the plugin). Re-running `install.sh` does not fix it by itself.
+
+**"phase_correction DISABLED: stepper_kinematics layout mismatch"**
+The firmware's internal struct changed. The printer runs stock (`broken` in
+the status). Update the plugin, or remove the section until it supports
+that firmware version.
+
+## Angle reference
+
+**`PHASE_CORRECTION_STATUS` shows "reference unknown"**
+The firmware has not yet read the driver phase. This happens before the first
+motor enable after a restart. Home the printer and it becomes "ok".
+
+**`PHASE_CORRECTION_STATUS` shows "reference MSCNT mismatch"**
+The driver's microstep counter disagrees with the phase the firmware
+tracks, so that motor is not corrected. It recovers on its own when the
+next check (homing, ENABLE) matches again. `FIRMWARE_RESTART` re-reads
+everything.
+
+**`PHASE_CORRECTION_STATUS MSCNT=1` shows a non-zero error**
+The angle reference is wrong. Report it with `klippy.log`. Possible causes:
+the driver was reset while running (power glitch), or a driver with an
+unusual direction setup. `FIRMWARE_RESTART` re-reads everything.
+
+## Measurements
+
+**"home all axes first (G28)"**
+The measurements need X, Y and Z homed.
+
+**"stepper_x: no electrical angle reference (motor not enabled?)"**
+Home first; the reference is read when the motor is enabled.
+
+**"phase correction: not while printing"**
+A print is running or paused. Finish or cancel it first.
+
+**"no accelerometer found - set accel_chip ..." / "accelerometer '...' not found"**
+Set `accel_chip:` in `[phase_correction]` (e.g. `adxl345 toolhead` for a
+named chip) or pass `ACCEL_CHIP=`. On CoreXY, separate
+`accel_chip_x`/`accel_chip_y` in `[resonance_tester]` do not apply, see
+[hardware.md](hardware.md#accelerometers).
+
+**"calibration centre X=... is outside ..."**
+`calibration_center` or `CENTER_X`/`CENTER_Y` lies outside the axis limits
+minus `calibration_margin`.
+
+**"stepper_x: skipping 280 mm/s - ..."**
+That speed does not fit: either the toolhead speed is above `MAX_SPEED` /
+`max_velocity`, or there is not enough travel on this bed. For travel:
+raise `ACCEL=`, set `CENTER_X`/`CENTER_Y` to the middle of the free area,
+lower `calibration_margin`, or accept it. Unmeasured top speeds are not
+corrected.
+
+**"cruise too short (N samples)"**
+The accelerometer delivered too few samples for one move. Check that the
+chip streams (`ACCELEROMETER_QUERY`) and that the bed is big enough for the
+speed.
+
+**"stepper_y has no calibration to verify (use STEPPER=)"**
+VERIFY needs a loaded calibration for every verified motor. Verify the
+calibrated motor only with `STEPPER=`.
+
+**Many "(skip)" points**
+Some are normal: on the test printer 55–63 of 84 points per motor are
+accepted, the skipped ones are mostly tiny harmonics. Much fewer accepted
+points mean low signal: check that the accelerometer is rigidly mounted and
+that the right chip is used (the console prints it). On LIS2DW/LIS3DH
+(1344–1600 Hz) high harmonics at high speed are above the band and are
+always skipped.
+
+**"note: CoolStep is on for stepper_x (semin=...)"**
+CoolStep (`semin` > 0, e.g. from `[autotune_tmc]`) may lower the coil
+current under light load, and the motor error changes with the current.
+The measurements record `CS_ACTUAL` and add a second note ("CoolStep
+lowered the coil current ...") only if it really dropped. Recommended
+either way: with `[autotune_tmc]` set `semin: 0` in that section (a
+`driver_SEMIN` line is overwritten by autotune); without it remove
+`driver_SEMIN`. Restart and calibrate again.
+
+**Verification shows little change in "all vibration"**
+Expected above ~100 mm/s, where frame resonances dominate. The "motor
+harmonics" row is the one phase correction controls.
+
+**Little or no improvement below 20 mm/s**
+The default calibration starts at 20 mm/s; below it the correction is
+extrapolated and fades out. Try the driver's microstep table
+(`PHASE_CORRECTION_CALIBRATE_LUT`) if your driver has one.
+
+**HTTP 504 or a timeout when calling commands via curl**
+Moonraker's proxy or a reverse proxy times out before the measurement
+ends. The command keeps running; use the console and check the status
+before sending it again.
+
+## Updates
+
+**Moonraker does not offer an update (manual `git pull` works)**
+Run `~/klipper-phase-correction/install.sh --check`. It checks the usual
+causes and lets Moonraker look for an update once:
+
+* Moonraker looks for updates by itself only every `refresh_interval`
+  (default 672 h, four weeks). Press the refresh button in the update
+  manager of Mainsail/Fluidd.
+* `[update_manager phase_correction]` is missing in `moonraker.conf`
+  (`install.sh --no-moonraker`, or the section was deleted): run
+  `./install.sh` again.
+* `origin:` in that section differs from the checkout's git remote:
+  Moonraker marks the repo invalid. Use the remote (`git remote get-url
+  origin`) and restart Moonraker.
+* `git fetch` in the checkout fails (no network, or it asks for a login):
+  Moonraker cannot fetch either. `./install.sh --check` tests it.
+* Local changes in the checkout (`git status`): Moonraker does not update a
+  modified repository.
+* `channel: stable` or `beta` in the section: Moonraker then waits for a
+  tagged release. Use `channel: dev`.
+
+## While printing
+
+**`Timer too close` / MCU overload at high speed**
+Raise `compression_error` (for example `0.000005`). This makes the step
+data coarser for the corrected motors at all speeds. Lowering `fade_start`
+and `fade_end` removes the correction at high speed but keeps the fine
+tolerance.
+
+## After an experimental command
+
+**After `PHASE_CORRECTION_DIRECT_TEST`** (`debug: True` only)
+Run `G28` before printing; the position may be off by up to two full steps.
+If the command stopped with an error, run `FIRMWARE_RESTART` first so the
+driver is reinitialised.

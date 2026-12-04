@@ -1,0 +1,167 @@
+# Phase correction tables and their provenance
+#
+# The one place that changes the live tables.  Tables are
+#   {stepper: {dir (0 = negative, 1 = positive): {harmonic: [(speed mm/s,
+#    magnitude rad, phase rad), ...]}}}
+# and each stepper's provenance is the setup its tables were measured on:
+#   None                                    no tables
+#   {"fingerprint": None, ...}              set by hand / unknown origin
+#   {"fingerprint": {...}, "calibrated", "model", "source", "adopted"}
+# A change replaces all tables of one stepper at once: validated and
+# limit-checked first (nothing changes on an error), then copied to the C
+# helper once (push).
+#
+# No klippy imports: unit-tested offline.
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import cmath
+
+from . import models, profiles
+from .profiles import ProfileError
+
+KEEP = object()     # replace(): leave the provenance as it is
+DIRS = (0, 1)
+
+
+class TableStore:
+    def __init__(self, names, harmonics, error=ProfileError):
+        self.names = list(names)
+        self.harmonics = list(harmonics)
+        self.error = error             # exception class raised to callers
+        self.tables = {n: profiles.empty_tables(self.harmonics)
+                       for n in self.names}
+        self.provenance = {n: None for n in self.names}
+        self.push = lambda name: None  # copies a stepper's tables to C
+
+    # queries ---------------------------------------------------------------
+    def has(self, name=None):
+        """Any table of this stepper (or of any stepper)?"""
+        names = [name] if name else self.names
+        return any(profiles.has_tables(self.tables[n]) for n in names)
+
+    def copy(self, name):
+        return {d: {h: list(self.tables[name][d][h]) for h in self.harmonics}
+                for d in DIRS}
+
+    def snapshot(self, names=None):
+        """State of these steppers for restore()."""
+        return {n: (self.copy(n), self.provenance[n])
+                for n in (names or self.names)}
+
+    # changes (caller: flushed standstill) -----------------------------------
+    def replace(self, name, tables, provenance=KEEP):
+        """All tables of a stepper; harmonics missing in 'tables' are
+        cleared."""
+        new = {d: {h: list(tables.get(d, {}).get(h, []))
+                   for h in self.harmonics} for d in DIRS}
+        try:
+            for d in DIRS:
+                for h in self.harmonics:
+                    new[d][h] = profiles.validate_points(
+                        new[d][h], "%s H%d" % (name, h))
+            profiles.check_limits(new, self.harmonics, name)
+        except ProfileError as e:
+            raise self.error(str(e))
+        self.tables[name] = new
+        if provenance is not KEEP:
+            self.provenance[name] = provenance
+        self.push(name)
+
+    def restore(self, snap):
+        """Back to a snapshot().  Every stepper is attempted; the first
+        error is raised afterwards."""
+        first = None
+        for n, (tables, prov) in snap.items():
+            try:
+                self.replace(n, tables, prov)
+            except Exception as e:
+                first = first or e
+        if first is not None:
+            raise first
+
+    def set_by_hand(self, name, dirs, h, pts):
+        """One harmonic of some directions; the stepper's tables count as
+        set by hand from then on (no fingerprint)."""
+        new = self.copy(name)
+        for d in dirs:
+            new[d][h] = pts
+        self.replace(name, new, {"fingerprint": None, "calibrated": None})
+
+    def set_constant(self, name, cs):
+        """Speed-independent correction {h: complex rad} on both directions
+        (identification probes); provenance unchanged."""
+        t = {}
+        for h in self.harmonics:
+            c = cs.get(h, 0j)
+            t[h] = [(0.0, abs(c), cmath.phase(c))] if c else []
+        self.replace(name, {d: t for d in DIRS})
+
+    def clear(self, name):
+        self.replace(name, {}, None)
+
+    def adopt(self, name, fingerprint, when):
+        """Accept the current driver setup for the existing tables."""
+        prov = dict(self.provenance[name] or {})
+        prov["fingerprint"] = fingerprint
+        prov["adopted"] = when
+        self.provenance[name] = prov
+
+
+def refit(store, report, model, names):
+    """Tables + provenance per stepper rebuilt from a calibration report
+    with a model: ({name: (tables, provenance)}, {name: notes}).  Reads the
+    store (harmonics the report does not have keep their tables), changes
+    nothing.  Raises ProfileError."""
+    if not isinstance(report, dict) or report.get("type") != "calibration":
+        raise ProfileError("not a calibration report")
+    schema = report.get("schema")
+    if not isinstance(schema, int) or not 2 <= schema <= 3:
+        raise ProfileError("calibration report format %r not supported - "
+                           "calibrate again" % (schema,))
+    try:
+        return _refit(store, report, model, names)
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise ProfileError("malformed calibration report (%s: %s)"
+                           % (type(e).__name__, e))
+
+
+def _refit(store, report, model, names):
+    harmonics = store.harmonics
+    hs = [h for h in report["harmonics"] if h in harmonics]
+    out, notes = {}, {}
+    for n in names:
+        st = (report.get("steppers") or {}).get(n)
+        if not st:
+            continue
+        speeds_n = st.get("speeds") or []
+        measured = models.points_from_report(st.get("report", []), hs)
+        if not measured or not speeds_n:
+            raise ProfileError("%s: no accepted point in the report" % n)
+        fp = st.get("fingerprint")
+        # harmonics this report did not calibrate keep their tables, but
+        # only if they were measured on the same driver setup: the refitted
+        # motor gets the report's fingerprint
+        kept = [h for h in harmonics if h not in hs and any(
+            store.tables[n][d][h] for d in DIRS)]
+        if kept:
+            cur = (store.provenance[n] or {}).get("fingerprint")
+            if not fp or not cur or profiles.fingerprint_diff(cur, fp):
+                raise ProfileError(
+                    "%s: the report has no %s, and the current tables of "
+                    "these harmonics come from another driver setup - "
+                    "refit from a report with all harmonics"
+                    % (n, ", ".join("H%d" % h for h in kept)))
+        tabs, nt = models.build(model, measured, speeds_n, max(speeds_n))
+        tables = {d: {h: ([] if h in hs else list(store.tables[n][d][h]))
+                      for h in harmonics} for d in DIRS}
+        for (h, d), pts in tabs.items():
+            tables[d][h] = profiles.validate_points(pts, "%s H%d" % (n, h))
+        profiles.check_limits(tables, harmonics, n)
+        out[n] = (tables, {
+            "fingerprint": fp or None,
+            "calibrated": (report.get("meta") or {}).get("time"),
+            "model": model, "source": report.get("session")})
+        notes[n] = nt
+    if not out:
+        raise ProfileError("report has none of %s" % ", ".join(names))
+    return out, notes

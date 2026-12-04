@@ -1,0 +1,868 @@
+# Step-timing phase correction for Kalico/Klipper (plugin, inspired by
+# Prusa's phase stepping)
+#
+# Each configured motor's electrical angle theta is shifted by
+#   shift(theta, v) = sum_h mag_h,dir(v) * sin(h*theta + pha_h,dir(v))  [rad]
+# realised as a motor position shift of shift/k mm (k = 2*pi / electrical
+# period) applied after kinematics and input shaping (STEP timing
+# modulation).  theta runs with motor position in the direction set by
+# dir_inverted, which is part of the calibration fingerprint.  Tables are
+# per stepper / direction / harmonic, polar, linear in motor speed |v|
+# (mm/s), holding end values.
+#
+# Stock Kalico/Klipper is not modified: a wrapper stepper_kinematics is installed
+# only in the C syncemitter and reconciled in a motion_queuing flush callback
+# that runs before every step generation.  The electrical angle comes from
+# the firmware's own TMC phase tracking (tmc.get_phase_offset()).
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import importlib
+import logging
+import os
+import time
+
+from . import core, models, plots, profiles, speeds, tables
+from .actuators import capabilities
+from .profiles import MAX_TOTAL_MAG, NSPD, ProfileError
+from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
+
+VERSION = "0.9.0"
+
+
+class PhaseCorrection:
+    def __init__(self, config):
+        self.printer = config.get_printer()
+        self.reactor = self.printer.get_reactor()
+        self.names = [n.strip() for n in
+                      config.get("steppers", "stepper_x, stepper_y").split(",")
+                      if n.strip()]
+        if not self.names or len(set(self.names)) != len(self.names):
+            raise config.error("phase_correction: steppers must be a list of "
+                               "distinct stepper names")
+        try:
+            self.harmonics = [int(h) for h in
+                              config.get("harmonics", "1, 2, 4, 8").split(",")
+                              if h.strip()]
+        except ValueError:
+            raise config.error("phase_correction: harmonics must be integers")
+        if not 1 <= len(self.harmonics) <= MAXH or any(
+                h < 1 or h > 16 for h in self.harmonics) or \
+                len(set(self.harmonics)) != len(self.harmonics):
+            raise config.error("phase_correction: harmonics: up to %d distinct "
+                               "values 1..16" % MAXH)
+        self.speed_min = config.getfloat("speed_min", None, minval=0.0)
+        self.speed_full = config.getfloat("speed_full", None, minval=0.0)
+        self.fade_start = config.getfloat("fade_start", None, minval=0.0)
+        self.fade_end = config.getfloat("fade_end", None, minval=0.0)
+        self.blend_band = config.getfloat("blend_band", None, minval=0.0)
+        if self.speed_min is not None and self.speed_full is not None and \
+                self.speed_full <= self.speed_min:
+            raise config.error("phase_correction: speed_full must be above "
+                               "speed_min")
+        if (self.fade_start is None) != (self.fade_end is None):
+            raise config.error("phase_correction: set both fade_start and "
+                               "fade_end (or neither)")
+        if self.fade_start is not None and not (
+                self.fade_end > self.fade_start
+                or self.fade_start == self.fade_end == 0.0):
+            raise config.error("phase_correction: fade_end must be above "
+                               "fade_start (both 0 disables the fade-out)")
+        self.compression_error = config.getfloat(
+            "compression_error", 0.000002, minval=0.0000005,
+            maxval=STOCK_MAX_ERROR)
+        self.accel_chip = config.get("accel_chip", None)
+        self.auto_enable = config.getboolean("auto_enable", True)
+        # default next to printer.cfg, so multiple instances stay separate
+        cfg_dir = os.path.dirname(os.path.abspath(os.path.expanduser(
+            self.printer.get_start_args().get(
+                "config_file", "~/printer_data/config/printer.cfg"))))
+        self.results_dir = os.path.expanduser(config.get(
+            "results_dir", os.path.join(cfg_dir, "phase_correction")))
+        self.profile_path = os.path.expanduser(config.get(
+            "profile", os.path.join(self.results_dir, "profile.json")))
+        # (root, relative dir) of results_dir for Moonraker's file API, for
+        # the panels; (None, None) outside the config directory
+        rel = os.path.relpath(os.path.realpath(self.results_dir),
+                              os.path.realpath(cfg_dir))
+        self.results_root = (None, None) if rel.startswith("..") \
+            else ("config", rel)
+        self.debug = config.getboolean("debug", False)
+
+        def floats(name, count=None):
+            v = config.get(name, None)
+            if v is None:
+                return None
+            try:
+                vals = [float(x) for x in v.split(",") if x.strip()]
+            except ValueError:
+                raise config.error("phase_correction: %s must be numbers"
+                                   % name)
+            if count is not None and len(vals) != count:
+                raise config.error("phase_correction: %s needs %d values"
+                                   % (name, count))
+            return vals
+        self.cal_cfg = {
+            "speeds": floats("calibration_speeds"),
+            "verify_speeds": floats("verify_speeds"),
+            "center": floats("calibration_center", 2),
+            "z_height": config.getfloat("calibration_z_height", None),
+            "max_speed": config.getfloat("calibration_max_speed", 250.0,
+                                         above=10.0),
+            "accel": config.getfloat("calibration_accel", 4000.0,
+                                     above=0.0),
+            "travel_speed": config.getfloat("calibration_travel_speed",
+                                            150.0, above=0.0),
+            "margin": config.getfloat("calibration_margin", 10.0,
+                                      minval=0.0),
+            "model": config.getchoice("calibration_model",
+                                      {m: m for m in models.MODELS},
+                                      "table"),
+        }
+        self._speed_status = None     # see speed_status()
+        self.kinematics_name = config.getsection("printer").get(
+            "kinematics", None, note_valid=False)
+        self.enabled = False          # user state
+        self.user_choice = None       # last ENABLE/DISABLE (auto-enable
+                                      # never overrides it)
+        self.forced = False           # ENABLE FORCE=1: ignore fingerprints
+        self.broken = None            # set when the plugin must stay off
+        self.calibrating = None       # stepper name being calibrated
+        self.toolhead = None
+        self.steppers = {}
+        # the live tables and their provenance (tables.py)
+        self.store = tables.TableStore(self.names, self.harmonics,
+                                       self.printer.command_error)
+        self.store.push = self._push
+        self.profile = None           # last loaded/saved profile dict
+        self.profile_error = None     # why the profile could not be loaded
+        self.profile_problems = {}    # name -> list of fingerprint diffs
+        # live progress for Moonraker clients (web panel); replaced, never
+        # mutated, so that klippy's status diffing sees every change
+        self.progress = None
+        self.recent = []
+        self.last_report = None
+        self.caps = {}                # stepper -> {capability: bool}
+        self.printer.register_event_handler("klippy:connect", self._connect)
+        self.printer.register_event_handler("klippy:ready", self._ready)
+        self.printer.register_event_handler("stepper:sync_mcu_position",
+                                            self._sync_mcu_position)
+        gcode = self.printer.lookup_object("gcode")
+        cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
+                "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT"]
+        if self.debug:
+            # tests and research: change the live state without calibration
+            cmds += ["SET", "TABLE", "REF", "DIRECT_TEST"]
+        for cmd in cmds:
+            gcode.register_command("PHASE_CORRECTION_" + cmd,
+                                   getattr(self, "cmd_" + cmd),
+                                   desc=getattr(self, "cmd_%s_help" % cmd))
+
+    # setup -----------------------------------------------------------------
+    def _connect(self):
+        self.toolhead = self.printer.lookup_object("toolhead")
+        kin = {s.get_name(): s
+               for s in self.toolhead.get_kinematics().get_steppers()}
+        # firmware compatibility first, before any stepper is wrapped
+        ffi, flib, plib = core.get_ffi()
+        for fn in ("syncemitter_get_stepper_kinematics",
+                   "syncemitter_set_stepper_kinematics",
+                   "syncemitter_get_stepcompress", "stepcompress_fill"):
+            if not hasattr(flib, fn):
+                raise self.printer.config_error(
+                    "phase_correction: unsupported firmware (no %s) - needs "
+                    "Kalico v2026.11+ or Klipper v0.14+" % fn)
+        if self.printer.lookup_object("motion_queuing", None) is None:
+            raise self.printer.config_error(
+                "phase_correction: unsupported firmware (no motion_queuing)")
+        for n in self.names:
+            if n not in kin:
+                raise self.printer.config_error(
+                    "phase_correction: unknown stepper %s" % n)
+            if not hasattr(kin[n], "_syncemitter"):
+                raise self.printer.config_error(
+                    "phase_correction: unsupported firmware (stepper %s has "
+                    "no step generator hook) - needs Kalico v2026.11+ or "
+                    "Klipper v0.14+" % n)
+            tmc = None
+            for drv in TMC_DRIVERS:
+                tmc = self.printer.lookup_object("%s %s" % (drv, n), None)
+                if tmc is not None:
+                    break
+            if tmc is None:   # any other driver module with phase tracking
+                for oname, obj in self.printer.lookup_objects():
+                    if oname.endswith(" " + n) and hasattr(
+                            obj, "get_phase_offset"):
+                        tmc = obj
+                        break
+            if tmc is None or not hasattr(tmc, "get_phase_offset") or \
+                    not hasattr(tmc, "mcu_tmc"):
+                raise self.printer.config_error(
+                    "phase_correction: %s needs a Trinamic driver with "
+                    "register access (SPI or UART), see docs/hardware.md"
+                    % n)
+            self.steppers[n] = CorrectedStepper(self, n, kin[n], tmc)
+        lim = ffi.new("int[2]")
+        plib.phase_sk_limits(lim, lim + 1)
+        if (lim[0], lim[1]) != (MAXH, NSPD):
+            raise self.printer.config_error(
+                "phase_correction: C helper limits %d/%d differ from the "
+                "Python side %d/%d (stale build?)"
+                % (lim[0], lim[1], MAXH, NSPD))
+        for n, st in self.steppers.items():
+            vmin, vfull = st.speed_params()[:2]
+            if vfull <= vmin:
+                raise self.printer.config_error(
+                    "phase_correction: %s: speed_full (%.2f) must be above "
+                    "speed_min (%.2f)" % (n, vfull, vmin))
+        self.mq = self.printer.lookup_object("motion_queuing")
+        self.mq.register_flush_callback(self._reconcile, can_add_trapq=True)
+        # SET_INPUT_SHAPER recomputes scan windows from the syncemitter sk
+        orig_check = self.mq.check_step_generation_scan_windows
+
+        def check_windows():
+            for st in self.steppers.values():
+                st.presync_only()
+            orig_check()
+        self._orig_check_windows = orig_check
+        self.mq.check_step_generation_scan_windows = check_windows
+        # a bad or missing profile must never stop klippy from starting
+        try:
+            self._load_profile(missing_ok=True)
+        except ProfileError as e:
+            self.profile_error = str(e)
+            logging.error("phase_correction: profile not loaded: %s", e)
+
+    def _ready(self):
+        caps = {}
+        for n, st in self.steppers.items():
+            caps[n] = {k: (v is True) for k, v in capabilities(st).items()}
+        self.caps = caps
+        self.reactor.register_timer(self._plot_missing,
+                                    self.reactor.monotonic() + 20.0)
+        self.reactor.register_timer(self._auto_enable,
+                                    self.reactor.monotonic() + 1.5)
+
+    def _plot_missing(self, eventtime):
+        # a restart right after CALIBRATE/VERIFY kills the plot process;
+        # render what is missing
+        plots.plot_missing(self.results_dir)
+        return self.reactor.NEVER
+
+    def _sync_mcu_position(self, stepper):
+        st = self.steppers.get(stepper.get_name())
+        if st is not None:
+            st.measure_fine()
+
+    def measure_fine_all(self):
+        """Call at a flushed standstill."""
+        for st in self.steppers.values():
+            st.measure_fine()
+
+    def _respond(self, msg):
+        self.printer.lookup_object("gcode").respond_info(msg)
+
+    def _auto_enable(self, eventtime):
+        """Enable from the saved profile once, at a standstill, unless the
+        user already switched phase correction on or off."""
+        if self.user_choice is not None:
+            return self.reactor.NEVER
+        try:
+            print_time, est_print_time, lookahead_empty = \
+                self.toolhead.check_busy(eventtime)
+            if not lookahead_empty or est_print_time < print_time:
+                return eventtime + 0.5     # something is moving, try later
+            if self.profile_error:
+                msg = ("phase_correction: profile not loaded (%s) - correction "
+                       "off" % self.profile_error)
+                logging.warning(msg)
+                self._respond(msg)
+                return self.reactor.NEVER
+            if self.printer.get_start_args().get("debugoutput") is None:
+                self.measure_fine_all()
+            self.check_profile()
+            if self.auto_enable and self.store.has():
+                self.enabled = True
+                logging.info("phase_correction: enabled from %s",
+                             self.profile_path)
+            if self.profile_problems:
+                msg = ("phase_correction: profile does not match the current "
+                       "driver setup, correction off for %s - run "
+                       "PHASE_CORRECTION_CALIBRATE (or PHASE_CORRECTION_ENABLE "
+                       "FORCE=1)" % self.problem_text())
+                logging.warning(msg)
+                self._respond(msg)
+        except Exception:
+            logging.exception("phase_correction: auto enable failed")
+        return self.reactor.NEVER
+
+    # reconcile -------------------------------------------------------------
+    def admitted(self, name):
+        """May this stepper's saved tables drive the motor?"""
+        return self.store.has(name) and (
+            self.forced or name not in self.profile_problems)
+
+    def is_active(self, name):
+        if self.broken:
+            return False
+        if self.calibrating is not None and name == self.calibrating:
+            return True     # identification probes of the motor under test
+        return self.enabled and self.admitted(name)
+
+    def fatal(self, msg):
+        """Permanently fall back to stock behaviour."""
+        self.enabled = False
+        self.broken = msg
+        logging.error("phase_correction: %s", msg)
+        self.reactor.register_callback(
+            lambda e: self._respond("phase_correction DISABLED: %s" % msg))
+
+    def _reconcile(self, flush_time, step_gen_time):
+        rescan = False
+        for st in self.steppers.values():
+            if st.reconcile():
+                rescan = True
+        if rescan:
+            self._orig_check_windows()
+
+    # helpers ---------------------------------------------------------------
+    def _push(self, name):
+        st = self.steppers.get(name)
+        if st is not None:          # before connect: pushed when attaching
+            st.push_tables()
+
+    def idle(self):
+        self.toolhead.wait_moves()
+        self.toolhead.flush_step_generation()
+
+    def is_printing(self):
+        pstats = self.printer.lookup_object("print_stats", None)
+        return pstats is not None and pstats.get_status(
+            self.reactor.monotonic())["state"] in ("printing", "paused")
+
+    def check_not_printing(self, gcmd, allow=False):
+        # every switch waits for the motion queue to drain (a pause in the
+        # middle of a print), so refuse it while a print is running unless
+        # the caller explicitly accepts that pause (ALLOW_PRINT=1 from a
+        # layer-change macro, e.g. for an ON/OFF print comparison)
+        if allow and gcmd.get_int("ALLOW_PRINT", 0):
+            return
+        if self.is_printing():
+            raise gcmd.error("phase correction: not while printing "
+                             "(ALLOW_PRINT=1 accepts a short pause, e.g. at "
+                             "a layer change)")
+
+    def set_enabled(self, on):
+        """Switch correction at a flushed standstill."""
+        if not on and not self.enabled and not any(
+                st.attached for st in self.steppers.values()):
+            # nothing to switch: no flush, so a disabled plugin leaves the
+            # step stream exactly as without it (Klipper's step generation
+            # depends slightly on where it is flushed)
+            return
+        self.idle()
+        self.enabled = bool(on)
+        self.idle()
+
+    # profile ---------------------------------------------------------------
+    def check_profile(self):
+        """Compare each stepper's calibration provenance with the live
+        driver setup (cheap: cached register values)."""
+        problems = {}
+        for n in self.names:
+            if not self.store.has(n):
+                continue
+            saved = (self.store.provenance[n] or {}).get("fingerprint")
+            if not saved:
+                problems[n] = ["no fingerprint (imported or set by hand)"]
+                continue
+            d = profiles.fingerprint_diff(saved,
+                                          self.steppers[n].fingerprint())
+            if d:
+                problems[n] = d
+        self.profile_problems = problems
+
+    def problem_text(self):
+        return "; ".join("%s: %s" % (n, ", ".join(d))
+                         for n, d in self.profile_problems.items())
+
+    def _load_profile(self, path=None, missing_ok=False, keep_missing=False):
+        """Parse and validate the whole file, then publish it.  Raises
+        ProfileError and leaves the live state untouched on any problem.
+        keep_missing: motors the file has no entry for keep their current
+        tables (PHASE_CORRECTION_LOAD FILE= of a one-motor profile).
+        Caller must be at a flushed standstill (or before ready)."""
+        path = os.path.expanduser(path or self.profile_path)
+        if not os.path.exists(path):
+            if missing_ok:
+                return False
+            raise ProfileError("no profile %s" % path)
+        data = profiles.read(path)
+        parsed, warnings = profiles.parse(data, self.names, self.harmonics)
+        for w in warnings:
+            logging.warning("phase_correction: %s", w)
+        for n in self.names:
+            p = parsed[n]
+            if keep_missing and not p["present"]:
+                logging.info("phase_correction: %s not in %s - current "
+                             "tables kept", n, path)
+                continue
+            prov = {k: p[k] for k in ("fingerprint", "calibrated", "adopted",
+                                      "model", "source")} \
+                if profiles.has_tables(p["tables"]) else None
+            self.store.replace(n, p["tables"], prov)
+        self.profile = data
+        self.profile_error = None
+        self.forced = False
+        logging.info("phase_correction: loaded %s", path)
+        return True
+
+    def save_profile(self, extra=None):
+        data = profiles.build(self.names, self.harmonics, self.store.tables,
+                              self.store.provenance, extra)
+        try:
+            profiles.write_atomic(self.profile_path, data)
+        except ProfileError as e:
+            raise self.printer.command_error(str(e))
+        self.profile = data
+        self.check_profile()
+        return self.profile_path
+
+    def get_names(self, gcmd):
+        n = gcmd.get("STEPPER", None)
+        if n is None:
+            return list(self.names)
+        if n not in self.names:
+            raise gcmd.error("Unknown phase correction stepper %s" % n)
+        return [n]
+
+    # user commands ---------------------------------------------------------
+    cmd_STATUS_help = "Report phase correction state"
+
+    def cmd_STATUS(self, gcmd):
+        want_mscnt = gcmd.get_int("MSCNT", 0)
+        if want_mscnt:
+            self.check_not_printing(gcmd)
+            self.idle()
+        saved = (self.profile or {}).get("saved", "-")
+        lines = ["phase correction: %s%s, profile %s (saved %s)" % (
+            "ENABLED" if self.enabled else "disabled",
+            " (FORCE)" if self.forced else "", self.profile_path, saved)]
+        if self.profile_error:
+            lines.append("profile NOT loaded: %s" % self.profile_error)
+        for n in self.names:
+            st = self.steppers[n]
+            ref = st.reference()
+            if ref is not None:
+                ref_txt = "ok"
+            elif not st.ref_ok:
+                ref_txt = "MSCNT mismatch"
+            else:
+                ref_txt = "unknown (motor never enabled)"
+            line = "%s: %s, reference %s" % (
+                n, "active" if st.attached else "inactive", ref_txt)
+            vmin, vfull, f0, f1, band = st.speed_params()
+            line += (", period %.3f mm, fade-in %.1f..%.1f mm/s, "
+                     "fade-out %.0f..%.0f mm/s" % (st.period(), vmin,
+                                                    vfull, f0, f1))
+            if n in self.profile_problems:
+                line += ", PROFILE MISMATCH: " + ", ".join(
+                    self.profile_problems[n])
+            model = (self.store.provenance[n] or {}).get("model")
+            if model:
+                line += ", model %s" % model
+            lines.append(line)
+            lines.append("  capabilities: %s" % ", ".join(
+                k if v is True else "no %s (%s)" % (k, v)
+                for k, v in capabilities(st).items()))
+            for d, dn in ((1, "+"), (0, "-")):
+                parts = []
+                for h in self.harmonics:
+                    t = self.store.tables[n][d][h]
+                    if t:
+                        parts.append("H%d %d pts max %.3f rad" % (
+                            h, len(t), max(p[1] for p in t)))
+                if parts:
+                    lines.append("  dir%s: %s" % (dn, ", ".join(parts)))
+            if want_mscnt and st.raw_reference() is not None:
+                try:
+                    mscnt, pred, err = st.mscnt_error()
+                    lines.append("  MSCNT %d predicted %.1f error %.1f "
+                                 "(sub-step offset %.1f)"
+                                 % (mscnt, pred, err, st.fine))
+                except Exception as e:
+                    lines.append("  MSCNT read failed: %s" % e)
+        gcmd.respond_info("\n".join(lines))
+
+    cmd_ENABLE_help = ("Enable phase correction (FORCE=1 ignores profile check, "
+                       "ALLOW_PRINT=1 allows it during a print)")
+
+    def cmd_ENABLE(self, gcmd):
+        if self.broken:
+            raise gcmd.error("phase_correction disabled: %s" % self.broken)
+        self.check_not_printing(gcmd, allow=True)
+        if not self.store.has():
+            raise gcmd.error("no calibration - run PHASE_CORRECTION_CALIBRATE")
+        force = bool(gcmd.get_int("FORCE", 0))
+        self.idle()
+        self.check_profile()
+        if self.profile_problems and not force:
+            raise gcmd.error(
+                "profile does not match the driver setup (%s); recalibrate "
+                "or use FORCE=1" % self.problem_text())
+        self.measure_fine_all()
+        self.forced = force
+        self.user_choice = True
+        self.set_enabled(True)
+        missing = [n for n in self.names if self.store.has(n)
+                   and self.steppers[n].reference() is None]
+        msg = "phase correction enabled%s" % (" (FORCE)" if force else "")
+        if missing:
+            msg += " (waits for a valid motor angle: %s)" % ", ".join(missing)
+        gcmd.respond_info(msg)
+
+    cmd_DISABLE_help = ("Disable phase correction (calibration kept; "
+                        "ALLOW_PRINT=1 allows it during a print)")
+
+    def cmd_DISABLE(self, gcmd):
+        self.check_not_printing(gcmd, allow=True)
+        self.user_choice = False
+        self.set_enabled(False)
+        self.forced = False
+        gcmd.respond_info("phase correction disabled")
+
+    def _measure(self, gcmd, module, cls):
+        """Run a measurement; its module (numpy) is imported on demand."""
+        if self.broken:
+            raise gcmd.error("phase_correction disabled: %s" % self.broken)
+        try:
+            mod = importlib.import_module("." + module, __name__)
+        except ImportError as e:
+            raise gcmd.error("phase correction measurements need numpy in the "
+                             "klippy environment (%s) - see "
+                             "docs/installation.md" % e)
+        try:
+            getattr(mod, cls)(self, gcmd).run()
+        finally:
+            self.set_progress()
+
+    cmd_CALIBRATE_help = ("Calibrate phase correction (moves the printer): "
+                          "[STEPPER=] [SPEEDS=mm/s,..] [HARMONICS=1,2,..]")
+
+    def cmd_CALIBRATE(self, gcmd):
+        self._measure(gcmd, "calibrate", "Calibration")
+
+    cmd_CALIBRATE_LUT_help = ("Measure the static H4 offset for the "
+                              "driver's microstep table (moves the printer, "
+                              "changes nothing): [STEPPER=] [SPEEDS=]")
+
+    def cmd_CALIBRATE_LUT(self, gcmd):
+        self._measure(gcmd, "lut_calibrate", "LutCalibration")
+
+    cmd_DIRECT_TEST_help = ("Experimental TMC5160 direct mode bench test "
+                            "(moves one motor): STEPPER= CONFIRM=1 "
+                            "[CURRENT=0.5]")
+
+    def cmd_DIRECT_TEST(self, gcmd):
+        self._measure(gcmd, "direct_test", "DirectTest")
+
+    cmd_VERIFY_help = ("Measure phase correction ON vs OFF (moves the printer): "
+                       "[STEPPER=] [SPEEDS=] [REPEATS=3]")
+
+    def cmd_VERIFY(self, gcmd):
+        self._measure(gcmd, "verify", "Verification")
+
+    cmd_LOAD_help = "Load a calibration profile (FILE= optional)"
+
+    def cmd_LOAD(self, gcmd):
+        self.check_not_printing(gcmd)
+        self.idle()
+        try:
+            f = gcmd.get("FILE", None)
+            self._load_profile(path=self.resolve_file(f) if f else None,
+                               keep_missing=True)
+        except ProfileError as e:
+            raise gcmd.error("profile not loaded (previous tables kept): %s"
+                             % e)
+        self.check_profile()
+        self.idle()
+        if self.profile_problems:
+            gcmd.respond_info("loaded - profile mismatch, correction off for "
+                              "%s" % self.problem_text())
+        else:
+            gcmd.respond_info("loaded")
+
+    cmd_SAVE_help = ("Save current tables to the profile file (ADOPT=1: "
+                     "accept the current driver setup for them)")
+
+    def cmd_SAVE(self, gcmd):
+        adopted = []
+        if gcmd.get_int("ADOPT", 0):
+            # explicit user decision: the tables stay valid for the setup
+            # that is configured now (e.g. after a harmless config change)
+            now = time.strftime("%Y-%m-%d %H:%M:%S")
+            for n in self.names:
+                if self.store.has(n):
+                    self.store.adopt(n, self.steppers[n].fingerprint(), now)
+                    adopted.append(n)
+        path = self.save_profile()
+        msg = "saved %s" % path
+        if adopted:
+            msg += " (current driver setup adopted for %s)" % ", ".join(
+                adopted)
+        elif self.profile_problems:
+            msg += " - still mismatched: %s (ADOPT=1 accepts the current " \
+                   "setup)" % self.problem_text()
+        gcmd.respond_info(msg)
+
+    def resolve_file(self, name):
+        name = os.path.expanduser(name)
+        if os.path.isabs(name):
+            return name
+        return os.path.join(self.results_dir, name)
+
+    cmd_REFIT_help = ("Rebuild tables from a calibration report with another "
+                      "model (REPORT= MODEL=table|static, OUT= writes a "
+                      "profile file instead of applying)")
+
+    def cmd_REFIT(self, gcmd):
+        model = gcmd.get("MODEL", "static").lower()
+        if model not in models.MODELS:
+            raise gcmd.error("MODEL must be one of %s"
+                             % ", ".join(models.MODELS))
+        path = self.resolve_file(gcmd.get("REPORT"))
+        names = self.get_names(gcmd)
+        outfile = gcmd.get("OUT", None)
+        try:
+            res, notes = tables.refit(self.store, profiles.read(path), model,
+                                      names)
+        except ProfileError as e:
+            raise gcmd.error("refit: %s" % e)
+        lines = []
+        for n, nt in notes.items():
+            lines += ["%s H%d%s: %s" % (n, h, "+" if d else "-", t)
+                      for (h, d), t in sorted(nt.items())]
+        if outfile:
+            outfile = self.resolve_file(outfile)
+            if os.path.abspath(outfile) == os.path.abspath(
+                    self.profile_path):
+                raise gcmd.error("OUT= must not be the active profile "
+                                 "(omit OUT= to apply, then SAVE)")
+            data = profiles.build(
+                list(res), self.harmonics,
+                {n: t for n, (t, _) in res.items()},
+                {n: p for n, (_, p) in res.items()},
+                {"refit": os.path.basename(path)})
+            try:
+                profiles.write_atomic(outfile, data)
+            except ProfileError as e:
+                raise gcmd.error(str(e))
+            lines.append("written %s (use as a VERIFY arm: ARMS=off,on,"
+                         "file:%s)" % (outfile, os.path.basename(outfile)))
+        else:
+            self.check_not_printing(gcmd)
+            self.idle()
+            for n, (t, prov) in res.items():
+                self.store.replace(n, t, prov)
+            self.check_profile()
+            self.idle()
+            lines.append("applied to %s (not saved - PHASE_CORRECTION_SAVE)%s"
+                         % (", ".join(res), "; profile mismatch: "
+                            + self.problem_text()
+                            if self.profile_problems else ""))
+        gcmd.respond_info("\n".join(lines))
+
+    cmd_CLEAR_help = "Clear tables of STEPPER= (or all) - not saved"
+
+    def cmd_CLEAR(self, gcmd):
+        self.check_not_printing(gcmd)
+        self.idle()
+        for n in self.get_names(gcmd):
+            self.store.clear(n)
+        self.check_profile()
+        self.idle()
+        gcmd.respond_info("cleared")
+
+    # debug commands ----------------------------------------------------------
+    def _dbg_args(self, gcmd):
+        self.check_not_printing(gcmd)
+        n = gcmd.get("STEPPER")
+        if n not in self.names:
+            raise gcmd.error("Unknown phase correction stepper %s" % n)
+        dirs = {"POS": (1,), "NEG": (0,), "BOTH": (0, 1)}.get(
+            gcmd.get("DIR", "BOTH").upper())
+        if dirs is None:
+            raise gcmd.error("DIR must be POS, NEG or BOTH")
+        h = gcmd.get_int("H")
+        if h not in self.harmonics:
+            raise gcmd.error("H must be one of %s" % self.harmonics)
+        return n, dirs, h
+
+    cmd_SET_help = "Debug: constant STEPPER= DIR= H= MAG=<rad> PHA=<rad>"
+
+    def cmd_SET(self, gcmd):
+        n, dirs, h = self._dbg_args(gcmd)
+        mag = gcmd.get_float("MAG", minval=0.0, maxval=MAX_TOTAL_MAG)
+        pha = gcmd.get_float("PHA", 0.0, minval=-100.0, maxval=100.0)
+        self.idle()
+        self.store.set_by_hand(n, dirs, h,
+                               [(0.0, mag, pha)] if mag > 0 else [])
+        self.check_profile()
+        self.idle()
+
+    cmd_TABLE_help = ("Debug: STEPPER= DIR= H= SPEEDS=.. MAGS=.. PHAS=.. "
+                      "| CLEAR=1")
+
+    def cmd_TABLE(self, gcmd):
+        n, dirs, h = self._dbg_args(gcmd)
+        if gcmd.get_int("CLEAR", 0):
+            pts = []
+        else:
+            def fl(key):
+                try:
+                    return [float(x) for x in gcmd.get(key).split(",") if x]
+                except ValueError:
+                    raise gcmd.error("%s: comma separated numbers" % key)
+            v, m, p = fl("SPEEDS"), fl("MAGS"), fl("PHAS")
+            if not (len(v) == len(m) == len(p)) or not 1 <= len(v) <= NSPD:
+                raise gcmd.error("SPEEDS/MAGS/PHAS: 1..%d equal lists" % NSPD)
+            pts = list(zip(v, m, p))
+        self.idle()
+        self.store.set_by_hand(n, dirs, h, pts)
+        self.check_profile()
+        self.idle()
+
+    cmd_REF_help = "Debug (batch tests): STEPPER= MSCNT= fixed reference"
+
+    def cmd_REF(self, gcmd):
+        n = gcmd.get("STEPPER")
+        if n not in self.names:
+            raise gcmd.error("Unknown phase correction stepper %s" % n)
+        self.idle()
+        st = self.steppers[n]
+        st.debug_ref = (st.stepper.get_mcu_position(),
+                        gcmd.get_int("MSCNT", minval=0, maxval=1023))
+        self.idle()
+
+    # live progress (web panel / Mainsail) ---------------------------------
+    RECENT_MAX = 96
+
+    def set_progress(self, **kw):
+        self.progress = dict(kw) if kw else None
+        msg = None
+        if kw:
+            eta = kw.get("eta")
+            msg = "Phase correction %s: %s %d/%d" % (
+                kw.get("mode", ""), kw.get("stepper", ""),
+                kw.get("index", 0), kw.get("total", 0))
+            if kw.get("speed"):
+                msg += " %.0f mm/s" % kw["speed"]
+            if eta is not None:
+                msg += ", %d:%02d left" % (int(eta) // 60, int(eta) % 60)
+        self._display_message(msg)
+
+    def push_recent(self, item):
+        self.recent = (self.recent + [item])[-self.RECENT_MAX:]
+
+    def clear_recent(self):
+        self.recent = []
+
+    def _display_message(self, msg):
+        ds = self.printer.lookup_object("display_status", None)
+        if ds is not None and hasattr(ds, "message"):
+            ds.message = msg
+
+    def meta(self):
+        args = self.printer.get_start_args()
+        kin = None
+        if self.toolhead is not None:
+            kin = type(self.toolhead.get_kinematics()).__module__.split(".")[-1]
+        steppers = {}
+        for n, st in self.steppers.items():
+            fp = st.fingerprint()
+            fp["period_mm"] = round(st.period(), 4)
+            steppers[n] = fp
+        return {"time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "plugin": VERSION,
+                "software": args.get("software_version"),
+                "firmware": core.FIRMWARE,
+                "kinematics": kin, "harmonics": self.harmonics,
+                "steppers": steppers}
+
+    def get_status(self, eventtime):
+        root, rel = self.results_root
+        return {"version": VERSION,
+                "enabled": self.enabled,
+                "active": {n: st.attached for n, st in self.steppers.items()},
+                "steppers": list(self.names),
+                "harmonics": list(self.harmonics),
+                "calibrating": self.calibrating,
+                "profile": self.profile_path,
+                "profile_ok": not self.profile_problems,
+                "profile_problems": {n: list(v) for n, v in
+                                     self.profile_problems.items()},
+                "profile_error": self.profile_error,
+                "forced": self.forced,
+                "models": {n: (self.store.provenance[n] or {}).get("model")
+                           for n in self.names},
+                "capabilities": self.caps,
+                "saved": (self.profile or {}).get("saved"),
+                "broken": self.broken,
+                "progress": self.progress,
+                "recent": self.recent,
+                "last_report": self.last_report,
+                "results_root": root,
+                "results_path": rel,
+                "speeds": self.speed_status()}
+
+    def speed_status(self):
+        """Measuring speeds for the panels: what the config sets (motor
+        mm/s, None = default), per motor the defaults and the toolhead
+        speed per motor speed while that motor runs alone ("un"), the
+        toolhead speed limit and the measured time per speed.  Computed
+        once after connect; the inputs only change on restart."""
+        if self._speed_status is not None or not self.steppers:
+            return self._speed_status
+        uns = self._motor_speed_factors()
+        defaults = {}
+        for n, st in self.steppers.items():
+            per = st.period()
+            defaults[n] = {
+                "calibration": speeds.default_speeds(per, speeds.CAL_FE),
+                "verify": speeds.default_speeds(per, speeds.VER_FE),
+                "period_mm": round(per, 4), "un": uns.get(n)}
+        self._speed_status = {
+            "calibration": self.cal_cfg["speeds"],
+            "verify": self.cal_cfg["verify_speeds"],
+            "max_speed": self.cal_cfg["max_speed"],
+            "max_points": speeds.MAX_SPEEDS,
+            "kinematics": self.kinematics_name,
+            "sec_per_speed": {
+                "calibration": speeds.CAL_SEC_PER_SPEED,
+                # default VERIFY: 2 directions x 2 arms x 3 repeats
+                "verify": round(12 * speeds.VER_SEC_PER_RUN, 1)},
+            "defaults": defaults}
+        return self._speed_status
+
+    def _motor_speed_factors(self):
+        """{stepper: toolhead mm/s per motor mm/s} from the kinematics (the
+        same solution the measurements use); {} without numpy."""
+        try:
+            from .measure import motor_vector
+        except ImportError:
+            return {}
+        st = self.toolhead.get_status(self.reactor.monotonic())
+        lo, hi = st["axis_minimum"], st["axis_maximum"]
+        center = [(lo[i] + hi[i]) / 2.0 for i in range(3)]
+        kin = self.toolhead.get_kinematics()
+        out = {}
+        for n in self.names:
+            try:
+                u = motor_vector(kin, n, center)
+            except ValueError:
+                continue
+            out[n] = round(float(sum(x * x for x in u[:2]) ** 0.5), 4)
+        return out
+
+
+def load_config(config):
+    return PhaseCorrection(config)

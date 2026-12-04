@@ -1,0 +1,203 @@
+# Trinamic microstep table (MSLUT) encoder / decoder (TMC5160 / TMC2160 /
+# TMC2130 / TMC2240).  Used by the "lut:" verification arm and by the
+# offline tool tools/mslut.py.
+#
+# The driver stores one quarter of the coil current wave as 256 entries:
+#   entry 0 = START_SIN, entry k+1 = entry k + delta_k, where
+#   delta_k = base(W of the segment containing k) + bit k of MSLUT0..7
+#   base: W=0 -> -1, 1 -> 0, 2 -> +1, 3 -> +2; segments [0,X1), [X1,X2),
+#   [X2,X3), [X3,256) use W0..W3.  The other quarters are mirrored, coil B
+#   starts at START_SIN90.  Because of that symmetry the table can only
+#   carry an angle offset delta(theta) = sum eps_h*sin(h*theta) with
+#   h = 4, 8, ... (sine phase only); theta = 2*pi*MSCNT/1024, the same
+#   electrical angle the correction tables use.
+#
+# The amplitude 248 and START_SIN90 247 follow the Klipper defaults; a
+# correction is added to the decoded default table, not regenerated.
+# 1 LSB of the table is ~4 mrad of electrical angle near the zero crossing.
+# No klippy imports: this file is also loaded stand-alone by tools/.
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import math
+
+DEFAULT = {
+    "mslut0": 0xAAAAB554, "mslut1": 0x4A9554AA, "mslut2": 0x24492929,
+    "mslut3": 0x10104222, "mslut4": 0xFBFFFFFF, "mslut5": 0xB5BB777D,
+    "mslut6": 0x49295556, "mslut7": 0x00404222, "w0": 2, "w1": 1, "w2": 1,
+    "w3": 1, "x1": 128, "x2": 255, "x3": 255, "start_sin": 0,
+    "start_sin90": 247}
+AMP = 248
+LUT_HARMONICS = (4, 8)
+LUT_MAX = 0.05     # rad, largest static offset written or proposed
+LUT_FIELDS = tuple("mslut%d" % i for i in range(8)) + (
+    "w0", "w1", "w2", "w3", "x1", "x2", "x3", "start_sin", "start_sin90")
+
+
+def decode(f):
+    """257 values: entries 0..255 and the value after the last delta."""
+    bits = []
+    for i in range(8):
+        word = f["mslut%d" % i]
+        bits += [(word >> b) & 1 for b in range(32)]
+    x = (f["x1"], f["x2"], f["x3"])
+    y = [f["start_sin"]]
+    for k in range(256):
+        seg = 0 if k < x[0] else 1 if k < x[1] else 2 if k < x[2] else 3
+        y.append(y[-1] + (f["w%d" % seg] - 1) + bits[k])
+    return y
+
+
+def encode(y, start_sin90=None):
+    """Fields for 257 integer values (deltas must fit 4 segments of
+    {b, b+1}, b in -1..2).  Raises ValueError otherwise."""
+    d = [y[k + 1] - y[k] for k in range(256)]
+    segs = []          # (start, base)
+    k = 0
+    while k < 256:
+        lo = hi = d[k]
+        j = k
+        while j < 256 and max(hi, d[j]) - min(lo, d[j]) <= 1:
+            lo, hi = min(lo, d[j]), max(hi, d[j])
+            j += 1
+        base = lo if hi > lo else min(max(lo, -1), 2)
+        if not -1 <= base <= 2 or hi > base + 1:
+            raise ValueError("delta out of range at %d" % k)
+        segs.append((k, base))
+        k = j
+    if len(segs) > 4:
+        raise ValueError("needs %d segments (max 4)" % len(segs))
+    while len(segs) < 4:
+        segs.append((255, segs[-1][1]))
+    f = {"start_sin": y[0],
+         "start_sin90": DEFAULT["start_sin90"] if start_sin90 is None
+         else start_sin90}
+    for i, (s, b) in enumerate(segs):
+        f["w%d" % i] = b + 1
+        if i:
+            f["x%d" % i] = s
+    words = [0] * 8
+    xs = [f["x1"], f["x2"], f["x3"]]
+    for k in range(256):
+        seg = 0 if k < xs[0] else 1 if k < xs[1] else 2 if k < xs[2] else 3
+        bit = d[k] - (f["w%d" % seg] - 1)
+        if bit not in (0, 1):
+            raise ValueError("bit %d at %d" % (bit, k))
+        words[k // 32] |= bit << (k % 32)
+    for i in range(8):
+        f["mslut%d" % i] = words[i]
+    return f
+
+
+def _angle(k, eps):
+    """Electrical angle of table entry k with the offset
+    sum eps_h*sin(h*theta) applied."""
+    th = math.pi / 2 * k / 256.0
+    return th + sum(e * math.sin(h * th) for h, e in eps.items())
+
+
+def target(eps=None):
+    """Ideal quarter wave AMP*sin(theta + offset) at the 256 microstep
+    angles (+ end value), rounded."""
+    return [int(round(AMP * math.sin(_angle(k, eps or {}))))
+            for k in range(257)]
+
+
+def from_default_real(eps):
+    """The Klipper default table plus only the change an angle offset
+    makes (regenerating the sine from scratch would already differ from the
+    default by +-1 LSB = ~4 mrad, as much as the correction itself)."""
+    return [v + AMP * (math.sin(_angle(k, eps)) - math.sin(_angle(k, {})))
+            for k, v in enumerate(decode(DEFAULT))]
+
+
+def from_default(eps):
+    """from_default_real() rounded to whole LSB."""
+    return [int(round(x)) for x in from_default_real(eps)]
+
+
+def monotone_fix(y):
+    """Keep deltas within -1..3 by clamping (the target rarely needs it)."""
+    out = [y[0]]
+    for v in y[1:]:
+        out.append(min(max(v, out[-1] - 1), out[-1] + 3))
+    return out
+
+
+def fit(target_real, start_sin90=None, eps=None):
+    """Best effort table for a real-valued target (257 values): segments
+    from the smooth slope of the ideal wave (eps = its angle offset), then
+    each entry tracks the target with the deltas its segment allows.
+    Returns (fields, values, max error LSB)."""
+    ideal = [AMP * math.sin(_angle(k, eps or {})) for k in range(257)]
+    slope = [ideal[k + 1] - ideal[k] for k in range(256)]
+    segs, k = [], 0
+    while k < 256:
+        lo = hi = slope[k]
+        j = k
+        while j < 256 and max(hi, slope[j]) - math.floor(
+                min(lo, slope[j])) <= 1.0:
+            lo, hi = min(lo, slope[j]), max(hi, slope[j])
+            j += 1
+        segs.append((k, min(max(math.floor(lo), -1), 2)))
+        k = j
+    while len(segs) > 4:       # merge the shortest segment into a neighbour
+        lens = [(segs[i + 1][0] if i + 1 < len(segs) else 256) - segs[i][0]
+                for i in range(len(segs))]
+        i = lens.index(min(lens))
+        j = i - 1 if i > 0 else i + 1
+        keep = segs[min(i, j)]
+        segs[min(i, j)] = (keep[0], min(segs[i][1], segs[j][1]))
+        del segs[max(i, j)]
+    bounds = [s for s, _ in segs] + [256]
+    y = [int(round(target_real[0]))]
+    for i, (s0, b) in enumerate(segs):
+        for k in range(s0, bounds[i + 1]):
+            want = target_real[k + 1] - y[-1]
+            y.append(y[-1] + min(max(int(round(want)), b), b + 1))
+    f = encode(y, start_sin90)
+    err = max(abs(a - b) for a, b in zip(y, target_real))
+    return f, y, err
+
+
+def config_lines(f):
+    return ["driver_%s: %d" % (k.upper(), f[k]) for k in LUT_FIELDS]
+
+
+def table(eps):
+    """Driver fields for an angle offset {h: eps_rad}: (fields, note)."""
+    for h in eps:
+        if h not in LUT_HARMONICS:
+            raise ValueError("H%d: the table can only carry H%s" % (
+                h, "/H".join(str(x) for x in LUT_HARMONICS)))
+    if not any(eps.values()):
+        return dict((k, DEFAULT[k]) for k in LUT_FIELDS), "default"
+    try:
+        y = monotone_fix(from_default(eps))
+        f = encode(y)
+        note = "exact"
+    except ValueError:
+        f, y, err = fit(from_default_real(eps), eps=eps)
+        note = "approximated, max error %.1f LSB" % err
+    if decode(f) != y:
+        raise ValueError("encoder round trip failed")
+    return f, note
+
+
+def achieved(f, harmonics=LUT_HARMONICS):
+    """Angle offset the table really produces: {h: (sin, cos) rad}, the
+    Fourier components of atan2(coil A, coil B) - theta over a quarter
+    (the rest follows by symmetry).  Rounding to whole LSB makes this
+    differ from the requested eps."""
+    y = decode(f)
+    n = 256
+    acc = dict((h, [0.0, 0.0]) for h in harmonics)
+    for k in range(n):
+        th = math.pi / 2 * (k + 0.5) / n
+        a = 0.5 * (y[k] + y[k + 1])                 # coil A at theta
+        j = n - k                                    # coil B = A(pi/2 - th)
+        b = 0.5 * (y[j] + y[j - 1])
+        d = math.atan2(a, b) - th
+        for h in harmonics:
+            acc[h][0] += d * math.sin(h * th)
+            acc[h][1] += d * math.cos(h * th)
+    return dict((h, (2.0 * s / n, 2.0 * c / n)) for h, (s, c) in acc.items())

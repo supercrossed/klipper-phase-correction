@@ -1,0 +1,51 @@
+# Offline tools
+
+Scripts in `tools/` that run on any computer with Python 3 (`vfa_scan.py`
+also needs numpy and Pillow). None of them talks to the printer. Run them as
+`python3 tools/<script> ...`.
+
+| Script | Use |
+|---|---|
+| `diag_eval.py verify-*.json` | Tables from verification reports: mean displacement per arm and speed (total and per harmonic), every arm paired against the first arm and against `on`, the repeat-to-repeat scatter (noise floor), host→MCU bytes per arm, and the diagnostic checks below. Use it for verifications with more than two `ARMS=`. |
+| `mslut.py decode` / `mslut.py wave H4=0.008 H8=-0.004` | Decode the Trinamic microstep table (MSLUT) and generate `driver_MSLUT*` / `driver_W*` / `driver_X*` / `driver_START_SIN*` config lines for a static angle offset of H4/H8 (the only harmonics a quarter-wave table can carry, phase 0 or 180°). The offset is added to Klipper's default table; 1 LSB ≈ 4 mrad. It also prints the offset the rounded table really produces. A changed table invalidates the calibration (the fingerprint records it). Normally `PHASE_CORRECTION_CALIBRATE_LUT` prints these lines for you; try a table first with the verification arm `lut:h4=E` (see [calibration](calibration.md)). |
+| `static_fit.py calibration-*.json` | Per motor, harmonic and direction: the constant correction the `static` model makes from a calibration report, and on how many speeds it rests. `PHASE_CORRECTION_REFIT MODEL=static` applies the same on the printer. |
+| `vfa_test.py out.gcode --start "PRINT_START BED=100 HOTEND=250" --center 150,150` | G-code for a blind ON/OFF print test, see below. |
+| `vfa_scan.py wall.png --dpi 2400 --cols ... --rows ...` | Brightness profile along one wall of that print (scan or macro photo with side light), amplitude at the spatial periods of the motor harmonics and at the 2 mm GT2 period as a control. `--key out.gcode.key.json --band N` (band 0 = lowest speed) adds the ON/OFF labels afterwards. |
+
+## Print test (`vfa_test.py`)
+
+* A single-wall octagon tube (2 × `--radius` + 16 mm wide with a marker
+  tab, default radius 60 mm) with speed bands (`--speeds`, default
+  20/40/80/140 mm/s **toolhead** speed). In each band the correction is
+  switched per stripe in a random, balanced order (2× ON, 2× OFF) with
+  `PHASE_CORRECTION_ENABLE/DISABLE ALLOW_PRINT=1` at layer changes. The key
+  is written to `out.gcode.key.json`; look at it only after judging the
+  print.
+* `--start` is your printer's start macro with the temperatures for your
+  filament, `--center` the middle of the bed, `--end` the end macro
+  (default `PRINT_END`).
+* Fixed print settings: 0.45 mm line, 0.2 mm layers, 1.75 mm filament,
+  25 % fan. It sets `ACCEL=5000` and `MINIMUM_CRUISE_RATIO=0` and does not
+  restore them (your end macro should). It needs `[exclude_object]`.
+* It ends with the correction **enabled**. If `ENABLE` is refused (profile
+  mismatch), the print stops there.
+* Spatial periods on the wall (CoreXY, 0.8 mm electrical period): 0.8 /
+  0.4 / 0.2 mm (H1/H2/H4) on X/Y walls, where both motors run; 0.566 mm on
+  45° walls, where one motor runs √2 × the toolhead speed. On a cartesian
+  printer each X/Y wall has one motor.
+
+## Diagnostic run
+
+Example (all on one printer, ~1 h, empty bed):
+
+```
+PHASE_CORRECTION_VERIFY SPEEDS=5,6.25,8,10,12.5,16           ; low speeds
+PHASE_CORRECTION_VERIFY SPEEDS=20,30,40 ARMS=off,on,h1,h2,h4+h8 ; which harmonic matters
+PHASE_CORRECTION_REFIT REPORT=calibration-<date>.json STEPPER=stepper_x OUT=static-x.json
+PHASE_CORRECTION_VERIFY STEPPER=stepper_x ARMS=off,on,zero,file:static-x.json ; compression only, model comparison
+PHASE_CORRECTION_VERIFY SPEEDS=5,8,10,16,20,30 ARMS=off,lut:h4=0.008,lut:h4=-0.008 ; microstep table
+```
+
+`diag_eval.py` labels these checks E1 (low speeds), E2 (harmonic
+ablation), E3 (`zero` arm: step compression only), E4 (model comparison),
+E5 (repeat scatter) and LUT (microstep table arms).

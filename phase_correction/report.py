@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+# Render PNG graphs for phase correction calibration / verification reports.
+# Runs in a separate process (never inside klippy's reactor).
+#
+#   report.py <calibration-*.json | verify-*.json> [out.png]
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import json
+import math
+import os
+import sys
+import traceback
+
+try:
+    from . import metrics
+except ImportError:          # run as a script: its directory is on sys.path
+    import metrics
+
+# palette (validated categorical order, sequential blue, blue<->red diverging)
+INK = "#191919"
+INK2 = "#666666"
+GRID = "#e7e7e7"
+AXIS = "#c2c2c2"
+SURFACE = "#ffffff"
+PLANE = "#f6f6f4"
+SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17",
+          "#6a4ce2", "#ec4647"]
+OFF_C = "#f47230"     # phase correction off
+ON_C = "#257de0"      # phase correction on
+SEQ = ["#ffffff", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd",
+       "#1757ac", "#0e3d7e"]
+DIV = ["#1757ac", "#338ced", "#9dc8f7", "#efefef", "#f5a3a3", "#ec4647",
+       "#b42324"]
+
+
+def main():
+    # report.py REPORT.json [OUT.png]   or   report.py A.json B.json ...
+    args = sys.argv[1:]
+    if len(args) == 2 and args[1].endswith(".png"):
+        jobs = [(args[0], args[1])]
+    else:
+        jobs = [(p, os.path.splitext(p)[0] + ".png") for p in args]
+    try:
+        os.nice(10)
+    except OSError:
+        pass
+    try:
+        import matplotlib
+    except ImportError:
+        sys.stderr.write("report.py: matplotlib missing, no PNG (optional: "
+                         "<klippy-env>/bin/pip install matplotlib)\n")
+        return
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    plt.rcParams.update({
+        "font.family": "DejaVu Sans", "font.size": 9,
+        "axes.edgecolor": AXIS, "axes.labelcolor": INK2,
+        "axes.titlecolor": INK, "axes.titlesize": 10,
+        "axes.titleweight": "bold", "axes.titlelocation": "left",
+        "axes.spines.top": False, "axes.spines.right": False,
+        "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.8,
+        "xtick.color": INK2, "ytick.color": INK2,
+        "xtick.major.size": 0, "ytick.major.size": 0,
+        "legend.frameon": False, "legend.fontsize": 8,
+        "figure.facecolor": PLANE, "axes.facecolor": SURFACE,
+        "lines.linewidth": 2.0, "lines.markersize": 5,
+    })
+    for path, out in jobs:
+        try:
+            with open(path) as f:
+                data = json.load(f)
+            name = os.path.basename(path)
+            kind, schema = data.get("type"), data.get("schema")
+            if kind not in ("calibration", "verify"):
+                continue           # console summary only (lut, direct)
+            if not readable(kind, schema):
+                sys.stderr.write("%s: report format %r not supported by this "
+                                 "version - not plotted\n" % (path, schema))
+                continue
+            if kind == "verify":
+                fig = plot_verify(plt, data, name)
+            else:
+                fig = plot_calibration(plt, data, name)
+            tmp = out + ".tmp.png"
+            fig.savefig(tmp, dpi=110, facecolor=PLANE)
+            plt.close(fig)
+            os.replace(tmp, out)
+        except Exception:
+            # report.log in the results directory (plots.py)
+            sys.stderr.write("%s:\n%s" % (path, traceback.format_exc()))
+
+
+# helpers -------------------------------------------------------------------
+def readable(kind, schema):
+    """Report formats this version reads: verify 3, calibration 2..3 (the
+    calibration format did not change in 3)."""
+    if not isinstance(schema, int):
+        return False
+    return schema == 3 if kind == "verify" else 2 <= schema <= 3
+
+
+def cmap(colors, name):
+    from matplotlib.colors import LinearSegmentedColormap
+    return LinearSegmentedColormap.from_list(name, colors)
+
+
+def header(fig, title, sub, kpis):
+    fig.text(0.012, 0.985, title, ha="left", va="top", fontsize=15,
+             fontweight="bold", color=INK)
+    # wrap at the " | " separators so the line never runs into the KPIs
+    lines, cur = [], ""
+    for part in sub.split("  |  "):
+        if cur and len(cur) + len(part) + 5 > 125:
+            lines.append(cur)
+            cur = part
+        else:
+            cur = part if not cur else cur + "  |  " + part
+    lines.append(cur)
+    fig.text(0.012, 0.945, "\n".join(lines), ha="left", va="top",
+             fontsize=9, color=INK2, linespacing=1.5)
+    x = 0.988
+    for label, value, note in reversed(kpis):
+        fig.text(x, 0.985, value, ha="right", va="top", fontsize=17,
+                 fontweight="bold", color=INK)
+        fig.text(x, 0.94, label, ha="right", va="top", fontsize=8,
+                 color=INK2)
+        if note:
+            fig.text(x, 0.915, note, ha="right", va="top", fontsize=7.5,
+                     color=INK2, linespacing=1.4)
+        x -= 0.15
+
+
+def meta_line(data):
+    m = data.get("meta") or {}
+    bits = []
+    if m.get("firmware") or m.get("software"):
+        bits.append(("%s %s" % (m.get("firmware") or "",
+                                m.get("software") or "")).strip())
+    if m.get("kinematics"):
+        bits.append(str(m["kinematics"]).split(".")[-1])
+    for n, s in sorted((m.get("steppers") or {}).items()):
+        d = [n]
+        if s.get("driver"):
+            d.append(str(s["driver"]).upper())
+        if s.get("mres") is not None:
+            try:
+                d.append("%d usteps" % (256 >> int(s["mres"])))
+            except (TypeError, ValueError):
+                pass
+        if s.get("run_current"):
+            d.append("%.2f A" % s["run_current"])
+        bits.append(" ".join(d))
+    return "  |  ".join(bits)
+
+
+def pct(x):
+    if x is None or x != x:
+        return "n/a"
+    return "%+.0f %%" % (100.0 * x)
+
+
+def stepper_label(ax, text):
+    ax.text(-0.01, 1.16, text, transform=ax.transAxes, ha="left",
+            va="bottom", fontsize=11, fontweight="bold", color=INK)
+
+
+# calibration ---------------------------------------------------------------
+def plot_calibration(plt, data, title):
+    import numpy as np
+    steppers = sorted(data["steppers"])
+    hs = data["harmonics"]
+    nrow = len(steppers)
+    H = 1.3 + 4.4 * nrow
+    fig = plt.figure(figsize=(15, H))
+    gs = fig.add_gridspec(nrow, 4, left=0.05, right=0.985, bottom=0.75 / H,
+                          top=1 - 1.75 / H, wspace=0.32, hspace=0.62,
+                          width_ratios=[1.05, 1.05, 1.25, 1.25])
+    seq = cmap(SEQ, "seq")
+    kpis = []
+    for row, n in enumerate(steppers):
+        st = data["steppers"][n]
+        rep = st["report"]
+        period = st["period_mm"]
+        speeds = sorted({r["speed"] for r in rep})
+        k = metrics.calibration_summary(rep)
+        if k:
+            kpis.append(("%s expected reduction" % n, pct(k["change"]),
+                         "avg %.2f -> %.2f um, %d/%d points\nweakest "
+                         "%g mm/s %s" % (k["off_um"], k["on_um"], k["ok"],
+                                         k["n"], k["worst"]["speed"],
+                                         pct(k["worst"]["change"]))))
+        # heatmaps before / after
+        rows_lbl = []
+        M0 = np.full((len(hs) * 2, len(speeds)), np.nan)
+        M1 = np.full_like(M0, np.nan)
+        SK = np.zeros_like(M0, dtype=bool)
+        for i, h in enumerate(hs):
+            for j, sgn in enumerate((1, -1)):
+                rows_lbl.append("H%d %s" % (h, "+" if sgn > 0 else "-"))
+                for r in rep:
+                    if r["h"] == h and r["dir"] == sgn:
+                        k = speeds.index(r["speed"])
+                        M0[2 * i + j, k] = r["disp_um"]
+                        M1[2 * i + j, k] = r["resid_um"]
+                        SK[2 * i + j, k] = not r["ok"]
+        vmax = np.nanmax(M0) if np.isfinite(M0).any() else 1.0
+        for col, (M, ttl) in enumerate(((M0, "Before (no correction)"),
+                                        (M1, "After calibration"))):
+            ax = fig.add_subplot(gs[row, col])
+            ax.grid(False)
+            im = ax.imshow(M, aspect="auto", cmap=seq, vmin=0, vmax=vmax,
+                           interpolation="nearest")
+            for (yy, xx), skip in np.ndenumerate(SK):
+                if skip and np.isfinite(M[yy, xx]):
+                    ax.text(xx, yy, "·", ha="center", va="center",
+                            color=INK2, fontsize=9)
+            ax.set_yticks(range(len(rows_lbl)), rows_lbl, fontsize=7.5)
+            ax.set_xticks(range(len(speeds)),
+                          ["%g" % v for v in speeds], fontsize=7,
+                          rotation=90)
+            ax.set_xlabel("motor speed [mm/s]")
+            ax.set_title(ttl)
+            for sp in ax.spines.values():
+                sp.set_visible(False)
+            if col == 0:
+                stepper_label(ax, n)
+            if col == 1:
+                cb = fig.colorbar(im, ax=ax, fraction=0.05, pad=0.03)
+                cb.outline.set_visible(False)
+                cb.ax.tick_params(labelsize=7, colors=INK2)
+                cb.set_label("um", color=INK2, fontsize=8)
+        # per-harmonic lines (rms of both directions)
+        ax = fig.add_subplot(gs[row, 2])
+        for i, h in enumerate(hs):
+            c = SERIES[i % len(SERIES)]
+            bv, av, vv = [], [], []
+            for v in speeds:
+                sel = [r for r in rep if r["h"] == h and r["speed"] == v]
+                if not sel:
+                    continue
+                vv.append(v)
+                bv.append(math.sqrt(np.mean([r["disp_um"] ** 2
+                                             for r in sel])))
+                av.append(math.sqrt(np.mean([r["resid_um"] ** 2
+                                             for r in sel])))
+            if not vv:
+                continue
+            ax.plot(vv, bv, "--", color=c, lw=1.3, alpha=0.75)
+            ax.plot(vv, av, "-o", color=c, ms=4, label="H%d" % h,
+                    markeredgecolor=SURFACE, markeredgewidth=1)
+        ax.set_xscale("log")
+        ax.set_xticks(speeds, ["%g" % v for v in speeds], fontsize=7,
+                      rotation=90)
+        ax.minorticks_off()
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("motor speed [mm/s]")
+        ax.set_ylabel("vibration [um]")
+        ax.set_title("Per harmonic (dashed = before)")
+        ax.legend(ncol=len(hs), loc="upper right")
+        # correction tables
+        ax = fig.add_subplot(gs[row, 3])
+        tables = st.get("tables", {})
+        for i, h in enumerate(hs):
+            c = SERIES[i % len(SERIES)]
+            for d, ls in (("pos", "-"), ("neg", ":")):
+                t = tables.get("%d-%s" % (h, d)) or []
+                if not t:
+                    continue
+                um = [p[1] * period / (2 * math.pi) * 1000.0 for p in t]
+                ax.plot([p[0] for p in t], um, ls, color=c,
+                        marker="o" if d == "pos" else None, ms=3,
+                        label="H%d" % h if d == "pos" else None)
+        ax.set_xlabel("motor speed [mm/s]")
+        ax.set_ylabel("correction amplitude [um]")
+        ax.set_ylim(bottom=0)
+        ax.set_title("Correction (dotted = - direction)")
+        ax.legend(ncol=len(hs), loc="upper right")
+    bits = ["Calibration %s" % data.get("session", title)]
+    chips = sorted({data["steppers"][n].get("accel_chip") for n in steppers}
+                   - {None})
+    if chips:
+        bits.append("accelerometer " + ", ".join(chips))
+    if data.get("center"):
+        bits.append("centre " + ", ".join("%g" % c for c in data["center"]))
+    if meta_line(data):
+        bits.append(meta_line(data))
+    sub = "  |  ".join(bits)
+    header(fig, "Phase correction calibration", sub, kpis[:4])
+    return fig
+
+
+def _nan(x):
+    return float("nan") if x is None else float(x)
+
+
+# verification --------------------------------------------------------------
+def verify_total(m):
+    """Headline of one verify metric: its 'total' with the weakest and best
+    speed, None without valid pairs."""
+    t = m["total"]
+    if t["change"] is None or "worst" not in m:
+        return None
+    return dict(t, worst=m["worst"], best=m["best"])
+
+
+def plot_verify(plt, data, title):
+    import numpy as np
+    arms = data["arms"]
+    ref_l, arm_l = arms[0], arms[1]
+    summary = data["by_arm"][arm_l]
+    spectra = data["spectra"]
+    steppers = sorted(summary)
+    has_spec = any(spectra.get(n) for n in steppers)
+    ncol = 4 if has_spec else 2
+    nrow = len(steppers)
+    H = 1.3 + 4.4 * nrow
+    fig = plt.figure(figsize=(16 if has_spec else 13, H))
+    gs = fig.add_gridspec(nrow, ncol, left=0.05, right=0.97,
+                          bottom=0.75 / H, top=1 - 1.75 / H, wspace=0.34,
+                          hspace=0.62)
+    kpis = []
+    for row, n in enumerate(steppers):
+        s = summary[n]
+        th, tb = verify_total(s["disp_harm"]), verify_total(s["disp_band"])
+        if th:
+            kpis.append(("%s motor vibration removed" % n, pct(th["change"]),
+                         "per speed %s .. %s\nall vibration %s" % (
+                             pct(th["worst"]["change"]),
+                             pct(th["best"]["change"]),
+                             pct(tb["change"] if tb else None))))
+        # ON/OFF level
+        ax = fig.add_subplot(gs[row, 0])
+        cells = s["disp_harm"]["cells"]
+        v = [c["speed"] for c in cells]
+        ax.plot(v, [_nan(c["off_um"]) for c in cells], "-o", color=OFF_C,
+                label=ref_l, markeredgecolor=SURFACE, markeredgewidth=1)
+        ax.plot(v, [_nan(c["on_um"]) for c in cells], "-o", color=ON_C,
+                label=arm_l, markeredgecolor=SURFACE, markeredgewidth=1)
+        ax.fill_between(v, [_nan(c["on_um"]) for c in cells],
+                        [_nan(c["off_um"]) for c in cells], color=ON_C, alpha=0.08,
+                        lw=0)
+        if len(v) > 1:
+            ax.set_xscale("log")
+            ax.set_xticks(v, ["%g" % q for q in v])
+            ax.minorticks_off()
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("motor speed [mm/s]")
+        ax.set_ylabel("vibration [um]")
+        ax.set_title("Motor harmonics, %s vs %s%s" % (
+            ref_l, arm_l, " (area %s)" % pct(th["change"]) if th else ""))
+        ax.legend(loc="upper right")
+        stepper_label(ax, n)
+        # change with CI
+        ax = fig.add_subplot(gs[row, 1])
+        w = 0.38
+        x = np.arange(len(v))
+        for k, (metric, label, c) in enumerate((
+                ("disp_harm", "motor harmonics", ON_C),
+                ("disp_band", "all vibration >=20 Hz", SERIES[2]))):
+            cl = s[metric]["cells"]
+            # no valid pairs: no bar (NaN), never a 0 % bar
+            ch = np.array([100 * _nan(q["change"]) for q in cl])
+            lo = np.array([100 * _nan(q["change"] if q["ci"][0] is None
+                                      else q["ci"][0]) for q in cl])
+            hi = np.array([100 * _nan(q["change"] if q["ci"][1] is None
+                                      else q["ci"][1]) for q in cl])
+            xx = x + (k - 0.5) * w
+            ax.bar(xx, ch, w * 0.9, color=c, label=label, zorder=2)
+            ax.errorbar(xx, ch, yerr=[ch - lo, hi - ch], fmt="none",
+                        ecolor=INK2, elinewidth=1, capsize=2, zorder=3)
+        ax.axhline(0, color=AXIS, lw=1)
+        lo_, hi_ = ax.get_ylim()
+        ax.set_ylim(lo_, max(hi_, 0) + 0.28 * (max(hi_, 0) - lo_))
+        ax.set_xticks(x, ["%g" % q for q in v])
+        ax.set_xlabel("motor speed [mm/s]")
+        ax.set_ylabel("change [%]")
+        ax.set_title("Change, 95 % CI (lower = better)")
+        ax.legend(loc="upper right", ncol=2)
+        ax.grid(axis="x", visible=False)
+        sp = spectra.get(n)
+        if not sp:
+            continue
+        edges = np.array(sp["edges"])
+        fc = np.sqrt(edges[:-1] * edges[1:])
+        speeds = sp["speeds"]
+        off = np.array([[np.nan if q is None else q for q in r]
+                        for r in sp["arms"][ref_l]], dtype=float)
+        on = np.array([[np.nan if q is None else q for q in r]
+                       for r in sp["arms"][arm_l]], dtype=float)
+        # spectrum at the speed with the largest vibration (not the best
+        # result)
+        offs = [_nan(c["off_um"]) for c in cells]
+        k = int(np.nanargmax(offs)) if cells and not all(
+            math.isnan(x) for x in offs) else 0
+        ax = fig.add_subplot(gs[row, 2])
+        ax.plot(fc, off[k], color=OFF_C, lw=1.4, label=ref_l)
+        ax.plot(fc, on[k], color=ON_C, lw=1.4, label=arm_l)
+        per = sp["period_mm"]
+        for i, h in enumerate(sp["harmonics"]):
+            f = h * speeds[k] / per
+            if fc[0] <= f <= fc[-1]:
+                ax.axvline(f, color=AXIS, lw=0.8, ls="--", zorder=0)
+                ax.text(f, 1.0, "H%d" % h, transform=ax.get_xaxis_transform(),
+                        ha="center", va="bottom", fontsize=7, color=INK2)
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlabel("frequency [Hz]")
+        ax.set_ylabel("displacement [um]")
+        ax.set_title("Spectrum at %g mm/s (largest vibration)" % speeds[k],
+                     pad=12)
+        ax.legend(loc="lower left")
+        # waterfall: change in dB
+        ax = fig.add_subplot(gs[row, 3])
+        ax.grid(False)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            db = 20 * np.log10(on / off)
+            big = np.fmax(off, on)
+            rowmax = np.nanmax(big, axis=1, keepdims=True)
+            db[~(big >= 0.03 * rowmax)] = np.nan    # too small to matter
+        lim = 10.0
+        im = ax.pcolormesh(edges, np.arange(len(speeds) + 1) - 0.5,
+                           np.ma.masked_invalid(np.clip(db, -lim, lim)),
+                           cmap=cmap(DIV, "div"), vmin=-lim, vmax=lim,
+                           shading="flat")
+        for i, h in enumerate(sp.get("harmonics", [])):
+            ax.plot([h * q / per for q in speeds], range(len(speeds)),
+                    color=INK, lw=0.6, alpha=0.45)
+        ax.set_xscale("log")
+        ax.set_xlim(edges[0], edges[-1])
+        ax.set_yticks(range(len(speeds)), ["%g" % q for q in speeds])
+        ax.set_xlabel("frequency [Hz]")
+        ax.set_ylabel("motor speed [mm/s]")
+        ax.set_title("On vs off (blue = quieter, blank = tiny)")
+        cb = fig.colorbar(im, ax=ax, fraction=0.05, pad=0.03,
+                          ticks=[-10, -5, 0, 5, 10])
+        cb.outline.set_visible(False)
+        cb.ax.tick_params(labelsize=7, colors=INK2)
+        cb.set_label("dB", color=INK2, fontsize=8)
+        for spn in ax.spines.values():
+            spn.set_visible(False)
+    bits = ["Verification %s" % data.get("session", title),
+            "%s randomized on/off pairs per point" % data["repeats"]]
+    if meta_line(data):
+        bits.append(meta_line(data))
+    sub = "  |  ".join(bits)
+    header(fig, "Phase correction verification", sub, kpis[:4])
+    return fig
+
+
+if __name__ == "__main__":
+    main()

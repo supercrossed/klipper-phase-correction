@@ -1,0 +1,1189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase Correction</title>
+<!--
+  Phase correction panel for Mainsail / Fluidd / any browser.
+  Served by nginx next to Mainsail (see docs/web_panel.md), linked from the
+  Mainsail sidebar. Talks to Moonraker on the same origin: live status over
+  the websocket, reports via the file API.
+  This file may be distributed under the terms of the GNU GPLv3 license.
+-->
+<style>
+:root {
+  color-scheme: dark;
+  --plane: #121212;
+  --surface: #1e1e1e;
+  --surface-2: #262626;
+  --ink: #efefef;
+  --ink-2: #9c9c9c;
+  --grid: #303030;
+  --axis: #474747;
+  --border: rgba(255,255,255,0.10);
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  --on: var(--s1); --off: var(--s2);
+  --good: #0aac23; --warn: #fbb315; --serious: #f18a59; --crit: #dc3c3d;
+  --good-ink: #53c556;
+  --seq-lo: #222a33; --seq-mid: #1b64be; --seq-hi: #b6d5f8;
+  --div-neg: #338ced; --div-mid: #383838; --div-pos: #eb6263;
+  --accent: #2196f3;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --plane: #f6f6f4;
+  --surface: #ffffff;
+  --surface-2: #f3f3f1;
+  --ink: #191919;
+  --ink-2: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11,11,11,0.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+  --good-ink: #006c10;
+  --seq-lo: #f3f8fe; --seq-mid: #519ced; --seq-hi: #0e3d7e;
+  --div-neg: #1757ac; --div-mid: #efefef; --div-pos: #c42b2c;
+  --accent: #1976d2;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--plane); color: var(--ink);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding: 12px 16px 24px;
+  max-width: 1320px; margin: 0 auto;
+}
+.back { display: none; align-items: center; gap: 4px; color: var(--ink-2);
+  text-decoration: none; font-size: 12px; font-weight: 600; padding: 4px 10px 4px 6px;
+  border: 1px solid var(--border); border-radius: 6px; }
+.back:hover { color: var(--ink); border-color: var(--accent); }
+html.standalone .back { display: inline-flex; }
+button, select { font: inherit; color: inherit; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.title { font-size: 16px; font-weight: 650; margin-right: auto; display: flex;
+  align-items: center; gap: 8px; }
+.title svg { width: 20px; height: 20px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px;
+  border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: var(--surface-2); border: 1px solid var(--border); }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); }
+.pill.good .dot { background: var(--good); }
+.pill.warn .dot { background: var(--warn); }
+.pill.crit .dot { background: var(--crit); }
+.pill.run .dot { background: var(--accent); animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+.btn { background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 12px; cursor: pointer; font-weight: 600;
+  font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+.btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.tabs { display: flex; gap: 2px; margin: 12px 0 10px; border-bottom: 1px solid var(--border); }
+.tab { background: none; border: 0; padding: 7px 12px; cursor: pointer;
+  color: var(--ink-2); font-weight: 600; border-bottom: 2px solid transparent;
+  margin-bottom: -1px; }
+.tab.active { color: var(--ink); border-bottom-color: var(--accent); }
+.card { background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+.card h3 { margin: 0 0 2px; font-size: 13px; font-weight: 650; }
+.card .sub { color: var(--ink-2); font-size: 12px; margin-bottom: 8px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.grid2 > .card { margin-bottom: 0; }
+.stack > * + * { margin-top: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.tile { background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 12px; }
+.tile .k { color: var(--ink-2); font-size: 12px; }
+.tile .v { font-size: 26px; font-weight: 700; line-height: 1.15; margin-top: 2px; }
+.tile .n { color: var(--ink-2); font-size: 11.5px; margin-top: 2px; }
+.tile .v.good { color: var(--good-ink); }
+.row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.muted { color: var(--ink-2); }
+.small { font-size: 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { border: 1px solid var(--border); background: var(--surface-2);
+  border-radius: 999px; padding: 1px 9px; font-size: 12px; cursor: pointer; }
+.chip.active { border-color: var(--accent); color: var(--ink); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+select { background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 8px; max-width: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); margin: 2px 0 4px; }
+.legend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
+.legend i.dash { border-top-style: dashed; }
+.legend i.sq { width: 10px; height: 10px; border: 0; border-radius: 2px; }
+.chart { width: 100%; position: relative; }
+.chart svg { display: block; overflow: visible; }
+.chart text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart text.lbl { fill: var(--ink); font-weight: 650; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.progress { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin: 8px 0 6px; }
+.progress > div { height: 100%; background: var(--accent); border-radius: 999px; transition: width .4s; }
+.big { font-size: 22px; font-weight: 700; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; font-size: 12.5px; }
+.kv .k { color: var(--ink-2); }
+.console { font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--plane); border: 1px solid var(--border); border-radius: 6px;
+  padding: 8px 10px; max-height: 170px; overflow: auto; white-space: pre-wrap; color: var(--ink-2); }
+.empty { text-align: center; color: var(--ink-2); padding: 28px 10px; }
+.warnbox { border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent);
+  padding: 8px 12px; border-radius: 4px; margin-bottom: 12px; font-size: 12.5px; }
+.errbox { border-left: 3px solid var(--crit); background: color-mix(in srgb, var(--crit) 12%, transparent);
+  padding: 8px 12px; border-radius: 4px; margin-bottom: 12px; font-size: 12.5px; }
+#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface-2);
+  color: var(--ink); border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.35);
+  display: none; max-width: 280px; }
+#tip b { font-weight: 650; }
+#tip .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+#tip td { padding: 0 4px; font-variant-numeric: tabular-nums; }
+#tip td.r { text-align: right; }
+dialog { background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+  border-radius: 10px; max-width: 460px; padding: 18px 20px; }
+dialog details { margin: 4px 0 10px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+dialog summary { cursor: pointer; color: var(--ink); font-weight: 600; }
+dialog input[type=number] { width: 64px; background: var(--surface-2); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+.sp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0; }
+.chip.off { opacity: .45; text-decoration: line-through; }
+dialog::backdrop { background: rgba(0,0,0,.55); }
+dialog h3 { margin: 0 0 8px; }
+dialog ul { padding-left: 18px; margin: 8px 0 14px; color: var(--ink-2); }
+a { color: var(--accent); }
+table.data { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+table.data th, table.data td { padding: 3px 8px; text-align: right; border-bottom: 1px solid var(--grid); }
+table.data th:first-child, table.data td:first-child { text-align: left; }
+table.data th { color: var(--ink-2); font-weight: 600; }
+details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-top: 6px; }
+@media (max-width: 520px) {
+  body { padding: 10px 12px 20px; }
+  .tile .v { font-size: 22px; }
+}
+</style>
+</head>
+<body>
+<div class="top">
+  <a class="back" href="/" title="Back to Mainsail"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11h12z"/></svg>Mainsail</a>
+  <div class="title">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12c2.5-6 5-6 7.5 0s5 6 7.5 0 3.5-4 5-3"/><circle cx="12" cy="12" r="10.5" stroke-width="1.2" opacity=".35"/></svg>
+    Phase correction
+  </div>
+  <span id="status" class="pill"><span class="dot"></span><span>connecting…</span></span>
+  <div class="btns">
+    <button class="btn" id="b-toggle" disabled>Enable</button>
+    <button class="btn" id="b-verify" disabled>Verify</button>
+    <button class="btn primary" id="b-cal" disabled>Calibrate</button>
+  </div>
+</div>
+<div class="tabs" role="tablist">
+  <button class="tab" data-tab="overview">Overview</button>
+  <button class="tab" data-tab="calibration">Calibration</button>
+  <button class="tab" data-tab="verify">Verification</button>
+</div>
+<div id="view"></div>
+<div id="tip"></div>
+<dialog id="dlg">
+  <h3 id="dlg-title"></h3>
+  <div id="dlg-body" class="small"></div>
+  <div class="btns" style="justify-content:flex-end;margin-top:12px">
+    <button class="btn" value="cancel" id="dlg-no">Cancel</button>
+    <button class="btn primary" value="ok" id="dlg-yes">Start</button>
+  </div>
+</dialog>
+<script>
+"use strict";
+// ---------------------------------------------------------------- theme
+if (window.top === window) document.documentElement.classList.add("standalone");
+(() => {
+  const q = new URLSearchParams(location.search).get("theme");
+  let t = q;
+  try { if (!t) t = localStorage.getItem("ps-theme"); else localStorage.setItem("ps-theme", t); } catch (e) {}
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+})();
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const SERIES = () => [1,2,3,4,5,6,7,8].map(i => css("--s" + i));
+
+// ---------------------------------------------------------------- state
+const S = {
+  ws: null, connected: false, klippyReady: false, rpcId: 1, pending: new Map(),
+  status: {}, files: [], cache: new Map(), log: [],
+  tab: "overview", sel: { calibration: null, verify: null },
+  stepper: {}, specSpeed: {}, lastReport: null, error: null,
+};
+try { S.tab = localStorage.getItem("ps-tab") || "overview"; } catch (e) {}
+{ const q = new URLSearchParams(location.search), t = q.get("tab"); if (["overview", "calibration", "verify"].includes(t)) S.tab = t;
+  // ?calibration=<file>.json / ?verify=<file>.json open that report (links)
+  S.pin = {};
+  for (const k of ["calibration", "verify"]) { const f = q.get(k); if (f && /^[\w.-]+\.json$/.test(f)) S.sel[k] = S.pin[k] = f; } }
+
+// ---------------------------------------------------------------- moonraker
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/websocket`);
+  S.ws = ws;
+  ws.onopen = async () => {
+    S.connected = true;
+    try {
+      await rpc("server.connection.identify", { client_name: "phase-correction-panel",
+        version: "1", type: "web", url: location.href });
+    } catch (e) {}
+    await initKlippy();
+  };
+  ws.onmessage = ev => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.id !== undefined && S.pending.has(m.id)) {
+      const p = S.pending.get(m.id); S.pending.delete(m.id);
+      m.error ? p.reject(new Error(m.error.message || "error")) : p.resolve(m.result);
+      return;
+    }
+    switch (m.method) {
+      case "notify_status_update": merge(S.status, m.params[0]); onStatus(); break;
+      case "notify_gcode_response": onGcode(m.params[0]); break;
+      case "notify_klippy_ready": initKlippy(); break;
+      case "notify_klippy_shutdown": case "notify_klippy_disconnected":
+        S.klippyReady = false; render(); break;
+      case "notify_filelist_changed": maybeRefreshFiles(m.params[0]); break;
+    }
+  };
+  ws.onclose = () => {
+    S.connected = false; S.klippyReady = false;
+    for (const p of S.pending.values()) p.reject(new Error("disconnected"));
+    S.pending.clear(); render(); setTimeout(connect, 2000);
+  };
+}
+function rpc(method, params) {
+  return new Promise((resolve, reject) => {
+    if (!S.ws || S.ws.readyState !== 1) return reject(new Error("not connected"));
+    const id = S.rpcId++;
+    S.pending.set(id, { resolve, reject });
+    S.ws.send(JSON.stringify({ jsonrpc: "2.0", method, params, id }));
+  });
+}
+// a status update carries the changed fields of each object, every field
+// whole (e.g. profile_problems: {} after a fix): replace fields, never merge
+// deeper
+function merge(dst, src) {
+  for (const [obj, fields] of Object.entries(src)) dst[obj] = Object.assign(dst[obj] || {}, fields);
+}
+async function initKlippy() {
+  try {
+    const info = await rpc("printer.info");
+    if (info.state !== "ready") { S.klippyReady = false; S.error = info.state_message; render(); setTimeout(initKlippy, 3000); return; }
+    S.klippyReady = true; S.error = null;
+    const list = await rpc("printer.objects.list");
+    if (!list.objects.includes("phase_correction")) {
+      S.error = "Klipper has no [phase_correction] section."; render(); return;
+    }
+    const r = await rpc("printer.objects.subscribe", { objects: {
+      phase_correction: null, print_stats: ["state"], toolhead: ["homed_axes", "max_velocity"],
+      idle_timeout: ["state"] } });
+    S.status = r.status;
+    await refreshFiles();
+    onStatus(true);
+  } catch (e) { S.error = String(e.message || e); render(); }
+}
+// plugin status; browser storage keys keep their old "ps-" prefix
+// (saved theme, tab and speed choices survive updates)
+const pc = () => S.status.phase_correction || {};
+function resultsDir() {
+  const p = pc();
+  if (!p.results_root) return null;
+  return p.results_root + "/" + (p.results_path === "." ? "" : p.results_path);
+}
+async function refreshFiles() {
+  const dir = resultsDir();
+  if (!dir) return;
+  try {
+    const r = await rpc("server.files.get_directory", { path: dir.replace(/\/$/, ""), extended: false });
+    S.files = (r.files || []).filter(f => /^(calibration|verify)-.*\.json$/.test(f.filename))
+      .sort((a, b) => b.modified - a.modified);
+    for (const t of ["calibration", "verify"])
+      if (!S.sel[t] || !S.files.some(f => f.filename === S.sel[t]))
+        S.sel[t] = (S.files.find(f => f.filename.startsWith(t + "-")) || {}).filename || null;
+  } catch (e) { S.files = []; }
+}
+function maybeRefreshFiles(p) {
+  const dir = resultsDir();
+  const path = p && p.item && (p.item.root + "/" + p.item.path);
+  if (dir && path && path.startsWith(dir.replace(/\/$/, ""))) refreshFiles().then(render);
+}
+async function loadReport(name) {
+  if (!name) return null;
+  if (S.cache.has(name)) return S.cache.get(name);
+  const url = "/server/files/" + resultsDir().replace(/\/?$/, "/") + encodeURIComponent(name);
+  const p = fetch(url, { cache: "no-store" }).then(r => {
+    if (!r.ok) throw new Error(`HTTP ${r.status} for ${name}`);
+    return r.json();
+  }).then(numbers);
+  S.cache.set(name, p);
+  p.catch(() => S.cache.delete(name));
+  return p;
+}
+// report values that end up in HTML (speed, harmonic, ...) are numbers; a
+// hand-edited or foreign report must not bring markup into the panel
+const NUM_KEYS = new Set(["speed", "h", "dir", "rep", "v", "repeats", "period_mm", "disp_um", "resid_um", "off_um", "on_um", "change"]);
+function numbers(x, key) {
+  if (Array.isArray(x)) return x.map(v => numbers(v, key === "speeds" ? "speed" : null));
+  if (x && typeof x === "object") { for (const k of Object.keys(x)) x[k] = numbers(x[k], k); return x; }
+  return NUM_KEYS.has(key) && x != null ? Number(x) : x;
+}
+function onGcode(line) {
+  const running = !!pc().progress;
+  if (!running && !/phase.?correction/i.test(line)) return;
+  S.log.push(line);
+  if (S.log.length > 300) S.log.splice(0, S.log.length - 300);
+  const el = document.getElementById("console");
+  if (el) { el.textContent = S.log.slice(-60).join("\n"); el.scrollTop = el.scrollHeight; }
+}
+let lastKey = null, lastLiveKey = null;
+function onStatus(force) {
+  const p = pc();
+  if (p.last_report && p.last_report !== S.lastReport) {
+    if (S.lastReport !== null) {
+      const t = p.last_report.startsWith("verify") ? "verify" : "calibration";
+      S.sel[t] = p.last_report;
+      refreshFiles().then(render);
+    }
+    S.lastReport = p.last_report;
+  }
+  const key = JSON.stringify([p.enabled, !!p.progress, p.profile_ok, p.broken, p.saved, p.active,
+    p.profile_problems, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes]);
+  const liveKey = JSON.stringify([p.progress, (p.recent || []).length]);
+  if (force || key !== lastKey) { lastKey = key; lastLiveKey = liveKey; render(); }
+  else if (liveKey !== lastLiveKey) { lastLiveKey = liveKey; renderLive(); }
+}
+function renderLive() {
+  statusPill(); buttons();
+  const el = document.getElementById("live");
+  if (!el) return;
+  const open = el.querySelector("details") ? el.querySelector("details").open : null;
+  el.innerHTML = liveHtml();
+  if (open !== null && el.querySelector("details")) el.querySelector("details").open = open;
+  const c = document.getElementById("console");
+  if (c) c.scrollTop = c.scrollHeight;
+  drawAll();
+}
+function liveHtml() {
+  const p = pc();
+  return p.progress ? viewLive(p) : (p.recent || []).length ? viewLive(p, true) : "";
+}
+
+// ---------------------------------------------------------------- helpers
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (x, d = 2) => x == null || !isFinite(x) ? "–" : Number(x).toFixed(d);
+const pct = x => x == null || !isFinite(x) ? "–" : (x >= 0 ? "+" : "−") + Math.abs(100 * x).toFixed(0) + " %";
+const rms = a => a.length ? Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length) : NaN;
+const uniq = a => [...new Set(a)];
+const fmtTime = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+function reportDate(name) {
+  const m = /-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(name || "");
+  return m ? `${m[3]}. ${m[2]}. ${m[1]} ${m[4]}:${m[5]}` : name;
+}
+function mix(a, b, t) {
+  const pa = hex(a), pb = hex(b);
+  return "rgb(" + pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(",") + ")";
+}
+function hex(c) {
+  c = c.replace("#", "");
+  if (c.length === 3) c = c.split("").map(x => x + x).join("");
+  return [0, 2, 4].map(i => parseInt(c.substr(i, 2), 16));
+}
+function seqColor(t) {
+  t = Math.max(0, Math.min(1, t)) ** 0.7;
+  return t < 0.5 ? mix(css("--seq-lo"), css("--seq-mid"), t * 2) : mix(css("--seq-mid"), css("--seq-hi"), t * 2 - 1);
+}
+function divColor(t) { // t in [-1, 1]; negative = better (blue)
+  t = Math.max(-1, Math.min(1, t));
+  return t < 0 ? mix(css("--div-mid"), css("--div-neg"), -t) : mix(css("--div-mid"), css("--div-pos"), t);
+}
+
+// ---------------------------------------------------------------- charts
+// Specs are stored per container id and drawn after the HTML is in the DOM,
+// using the real container width (re-drawn on resize).
+const CHARTS = new Map();
+let chartSeq = 0;
+function chart(spec) {
+  const id = "c" + (++chartSeq);
+  CHARTS.set(id, spec);
+  return `<div class="chart" id="${id}" style="height:${spec.height || 220}px"></div>`;
+}
+function niceTicks(lo, hi, n = 5) {
+  if (!(hi > lo)) { hi = lo + 1; }
+  const step0 = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(step0));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= step0);
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-6; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+// ticks at m * 10^e within [lo, hi] for the mantissas ms
+function logTicks(lo, hi, ms = [1, 2, 5]) {
+  const out = [];
+  for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e++)
+    for (const m of ms) { const v = m * 10 ** e; if (v >= lo * 0.999 && v <= hi * 1.001) out.push(v); }
+  return out;
+}
+const tickFmt = v => v >= 1000 ? (v / 1000) + "k" : (Math.abs(v) < 1 && v !== 0 ? String(+v.toPrecision(2)) : String(+v.toFixed(2)));
+function scale(kind, d0, d1, r0, r1) {
+  if (kind === "log") {
+    const a = Math.log(d0), b = Math.log(d1);
+    const f = v => r0 + (Math.log(v) - a) / (b - a) * (r1 - r0);
+    f.inv = p => Math.exp(a + (p - r0) / (r1 - r0) * (b - a));
+    return f;
+  }
+  const f = v => r0 + (v - d0) / (d1 - d0 || 1) * (r1 - r0);
+  f.inv = p => d0 + (p - r0) / (r1 - r0) * (d1 - d0);
+  return f;
+}
+function drawAll() {
+  for (const [id, spec] of CHARTS) {
+    const el = document.getElementById(id);
+    if (!el) { CHARTS.delete(id); continue; }
+    const w = el.clientWidth;
+    if (!w) continue;
+    el.innerHTML = (spec.type === "heat" ? drawHeat : spec.type === "bars" ? drawBars : drawLines)(spec, w, spec.height || 220, id);
+  }
+}
+let resizeT;
+new ResizeObserver(() => { clearTimeout(resizeT); resizeT = setTimeout(drawAll, 60); }).observe(document.body);
+
+function axes(sx, sy, xs, ys, w, h, m, spec) {
+  let g = "";
+  for (const y of ys) {
+    const p = sy(y);
+    g += `<line x1="${m.l}" x2="${w - m.r}" y1="${p}" y2="${p}" stroke="var(--grid)"/>`;
+    g += `<text x="${m.l - 6}" y="${p + 3.5}" text-anchor="end">${spec.yFmt ? spec.yFmt(y) : tickFmt(y)}</text>`;
+  }
+  for (const x of xs) {
+    const p = sx(x);
+    g += `<text x="${p}" y="${h - m.b + 15}" text-anchor="middle">${spec.xFmt ? spec.xFmt(x) : tickFmt(x)}</text>`;
+  }
+  g += `<line x1="${m.l}" x2="${w - m.r}" y1="${h - m.b}" y2="${h - m.b}" stroke="var(--axis)"/>`;
+  if (spec.xLabel) g += `<text x="${(m.l + w - m.r) / 2}" y="${h - 4}" text-anchor="middle">${esc(spec.xLabel)}</text>`;
+  if (spec.yLabel) g += `<text transform="translate(11 ${(m.t + h - m.b) / 2}) rotate(-90)" text-anchor="middle">${esc(spec.yLabel)}</text>`;
+  return g;
+}
+function drawLines(spec, w, h, id) {
+  const m = { l: 46, r: 12, t: 12, b: 38 };
+  const pts = spec.series.flatMap(s => s.points.filter(p => p[1] != null && isFinite(p[1]) && (!spec.ylog || p[1] > 0)));
+  if (!pts.length) return `<div class="empty">no data</div>`;
+  let x0 = spec.xDomain ? spec.xDomain[0] : Math.min(...pts.map(p => p[0]));
+  let x1 = spec.xDomain ? spec.xDomain[1] : Math.max(...pts.map(p => p[0]));
+  if (x0 === x1) { x0 = spec.xlog ? x0 / 1.5 : x0 - 1; x1 = spec.xlog ? x1 * 1.5 : x1 + 1; }
+  let y0, y1;
+  if (spec.ylog) {
+    y0 = Math.min(...pts.map(p => p[1])); y1 = Math.max(...pts.map(p => p[1]));
+    if (spec.yFloorRatio) y0 = Math.max(y0, y1 / spec.yFloorRatio);
+    y0 = 10 ** Math.floor(Math.log10(y0)); y1 = 10 ** Math.ceil(Math.log10(y1 * 1.05));
+  } else {
+    const ys = pts.map(p => p[1]).concat(spec.band ? spec.band.flatMap(b => [b[1], b[2]]) : []);
+    y0 = Math.min(0, ...ys); y1 = Math.max(...ys) * (spec.labels && spec.labels.length ? 1.18 : 1.08) || 1;
+    const t = niceTicks(y0, y1); y1 = t[t.length - 1] < y1 ? y1 : t[t.length - 1];
+  }
+  const sx = scale(spec.xlog ? "log" : "lin", x0, x1, m.l, w - m.r);
+  const sy = scale(spec.ylog ? "log" : "lin", y0, y1, h - m.b, m.t);
+  const xt = spec.xTicks || (spec.xlog ? logTicks(x0, x1, w > 420 ? [1, 2, 3, 5] : undefined) : niceTicks(x0, x1, Math.max(3, Math.floor(w / 90))));
+  const yt = spec.ylog ? logTicks(y0, y1, [1]) : niceTicks(y0, y1, 4);
+  let g = axes(sx, sy, xt, yt, w, h, m, spec);
+  for (const mk of spec.markers || []) {
+    if (mk.x < x0 || mk.x > x1) continue;
+    const p = sx(mk.x);
+    g += `<line x1="${p}" x2="${p}" y1="${m.t}" y2="${h - m.b}" stroke="var(--axis)" stroke-dasharray="3 3"/>`;
+    g += `<text x="${p}" y="${m.t - 2}" text-anchor="middle" style="font-size:10px">${esc(mk.label)}</text>`;
+  }
+  const yc = v => sy(spec.ylog ? Math.max(v, y0) : v);
+  for (const s of spec.series) {
+    const P = s.points.filter(p => p[1] != null && isFinite(p[1]) && (!spec.ylog || p[1] >= y0));
+    if (!P.length) continue;
+    if (s.fillTo) {
+      const Q = s.fillTo.filter(p => p[1] != null && isFinite(p[1]));
+      if (Q.length) g += `<path d="M${P.map(p => sx(p[0]) + "," + yc(p[1])).join("L")}L${Q.slice().reverse().map(p => sx(p[0]) + "," + yc(p[1])).join("L")}Z" fill="${s.color}" opacity=".10"/>`;
+    }
+    const d = "M" + P.map(p => `${sx(p[0]).toFixed(1)},${yc(p[1]).toFixed(1)}`).join("L");
+    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? 'stroke-dasharray="5 4"' : ""} opacity="${s.opacity || 1}"/>`;
+    if (s.dots !== false && P.length < 40)
+      for (const p of P) g += `<circle cx="${sx(p[0])}" cy="${yc(p[1])}" r="${s.hollow ? 3.2 : 4}" fill="${s.hollow ? "var(--surface)" : s.color}" stroke="${s.hollow ? s.color : "var(--surface)"}" stroke-width="${s.hollow ? 1.6 : 2}" opacity="${s.opacity || 1}"/>`;
+  }
+  for (const lb of spec.labels || []) {
+    if (lb.x < x0 || lb.x > x1) continue;
+    const lx = Math.min(Math.max(sx(lb.x), m.l + 22), w - m.r - 22);
+    g += `<text class="lbl" x="${lx}" y="${Math.max(m.t + 10, yc(lb.y) - 10)}" text-anchor="middle">${esc(lb.text)}</text>`;
+  }
+  g += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${h - m.b}" stroke="var(--ink-2)" stroke-width="1" style="display:none"/>`;
+  g += `<rect x="${m.l}" y="${m.t}" width="${Math.max(0, w - m.l - m.r)}" height="${Math.max(0, h - m.t - m.b)}" fill="transparent" data-hover="${id}"/>`;
+  spec._sx = sx; spec._m = m;
+  return `<svg width="${w}" height="${h}">${g}</svg>`;
+}
+function drawBars(spec, w, h, id) {
+  const m = { l: 46, r: 10, t: 12, b: 38 };
+  const cats = spec.categories;
+  const all = spec.series.flatMap(s => s.values.flatMap(v => [v.y, v.lo, v.hi])).filter(v => v != null && isFinite(v));
+  let y0 = Math.min(0, ...all), y1 = Math.max(0, ...all);
+  const t0 = niceTicks(y0, y1, 4), st = t0.length > 1 ? t0[1] - t0[0] : 1;
+  y0 = Math.floor(y0 / st - 1e-9) * st; y1 = Math.ceil(y1 / st + 1e-9) * st;
+  const sy = scale("lin", y0, y1, h - m.b, m.t);
+  const bw = (w - m.l - m.r) / cats.length;
+  let g = "";
+  for (const y of niceTicks(y0, y1, 4)) {
+    g += `<line x1="${m.l}" x2="${w - m.r}" y1="${sy(y)}" y2="${sy(y)}" stroke="var(--grid)"/>`;
+    g += `<text x="${m.l - 6}" y="${sy(y) + 3.5}" text-anchor="end">${spec.yFmt ? spec.yFmt(y) : tickFmt(y)}</text>`;
+  }
+  const ns = spec.series.length, gap = 2, inner = Math.min(bw * 0.78, 26 * ns);
+  const each = (inner - gap * (ns - 1)) / ns;
+  cats.forEach((c, i) => {
+    const cx = m.l + bw * (i + 0.5);
+    g += `<text x="${cx}" y="${h - m.b + 15}" text-anchor="middle">${esc(c)}</text>`;
+    spec.series.forEach((s, k) => {
+      const v = s.values[i]; if (!v || v.y == null) return;
+      const x = cx - inner / 2 + k * (each + gap);
+      const ya = sy(Math.max(0, v.y)), yb = sy(Math.min(0, v.y));
+      const hh = Math.max(1, yb - ya), r = Math.min(4, each / 2, hh);
+      // rounded at the data end, square at the baseline
+      const path = v.y >= 0
+        ? `M${x},${yb}V${ya + r}Q${x},${ya} ${x + r},${ya}H${x + each - r}Q${x + each},${ya} ${x + each},${ya + r}V${yb}Z`
+        : `M${x},${ya}V${yb - r}Q${x},${yb} ${x + r},${yb}H${x + each - r}Q${x + each},${yb} ${x + each},${yb - r}V${ya}Z`;
+      g += `<path d="${path}" fill="${s.color}" data-tip="${esc(v.tip || "")}"/>`;
+      if (v.lo != null && v.hi != null && isFinite(v.lo) && isFinite(v.hi)) {
+        const xm = x + each / 2;
+        g += `<line x1="${xm}" x2="${xm}" y1="${sy(v.lo)}" y2="${sy(v.hi)}" stroke="var(--ink)" stroke-width="1.2" opacity=".7" pointer-events="none"/>`;
+        g += `<line x1="${xm - 3}" x2="${xm + 3}" y1="${sy(v.lo)}" y2="${sy(v.lo)}" stroke="var(--ink)" stroke-width="1.2" opacity=".7" pointer-events="none"/>`;
+        g += `<line x1="${xm - 3}" x2="${xm + 3}" y1="${sy(v.hi)}" y2="${sy(v.hi)}" stroke="var(--ink)" stroke-width="1.2" opacity=".7" pointer-events="none"/>`;
+      }
+      g += `<rect x="${x - 1}" y="${m.t}" width="${each + 2}" height="${h - m.t - m.b}" fill="transparent" data-tip="${esc(v.tip || "")}"/>`;
+    });
+  });
+  g += `<line x1="${m.l}" x2="${w - m.r}" y1="${sy(0)}" y2="${sy(0)}" stroke="var(--axis)"/>`;
+  if (spec.xLabel) g += `<text x="${(m.l + w - m.r) / 2}" y="${h - 4}" text-anchor="middle">${esc(spec.xLabel)}</text>`;
+  if (spec.yLabel) g += `<text transform="translate(11 ${(m.t + h - m.b) / 2}) rotate(-90)" text-anchor="middle">${esc(spec.yLabel)}</text>`;
+  return `<svg width="${w}" height="${h}">${g}</svg>`;
+}
+function drawHeat(spec, w, h) {
+  // rows x cols matrix; spec.cols labels, spec.rows labels, spec.cell(r, c) -> {fill, tip, mark}
+  const m = { l: spec.left || 50, r: 8, t: 6, b: spec.xLabel ? 38 : 22 };
+  const nr = spec.rows.length, nc = spec.cols.length;
+  const cw = (w - m.l - m.r) / nc, ch = (h - m.t - m.b) / nr;
+  let g = "";
+  for (let r = 0; r < nr; r++) {
+    g += `<text x="${m.l - 6}" y="${m.t + ch * (r + 0.5) + 3.5}" text-anchor="end">${esc(spec.rows[r])}</text>`;
+    for (let c = 0; c < nc; c++) {
+      const cell = spec.cell(r, c);
+      if (!cell) continue;
+      const x = m.l + c * cw, y = m.t + r * ch;
+      g += `<rect x="${x + 1}" y="${y + 1}" width="${Math.max(0, cw - 2)}" height="${Math.max(0, ch - 2)}" rx="2" fill="${cell.fill}" data-tip="${esc(cell.tip || "")}"/>`;
+      if (cell.mark) g += `<circle cx="${x + cw / 2}" cy="${y + ch / 2}" r="1.6" fill="var(--ink-2)" pointer-events="none"/>`;
+    }
+  }
+  const every = Math.max(1, Math.ceil(nc / Math.max(1, Math.floor((w - m.l) / 34))));
+  spec.cols.forEach((c, i) => {
+    if (i % every) return;
+    g += `<text x="${m.l + cw * (i + 0.5)}" y="${h - m.b + 14}" text-anchor="middle">${esc(c)}</text>`;
+  });
+  if (spec.xLabel) g += `<text x="${(m.l + w - m.r) / 2}" y="${h - 4}" text-anchor="middle">${esc(spec.xLabel)}</text>`;
+  return `<svg width="${w}" height="${h}">${g}</svg>`;
+}
+function legend(items) {
+  return `<div class="legend">${items.map(i => `<span><i class="${i.dash ? "dash" : ""}${i.sq ? " sq" : ""}" style="${i.sq ? "background" : "border-top-color"}:${i.color}"></i>${esc(i.label)}</span>`).join("")}</div>`;
+}
+function seqLegend(max, unit) {
+  const stops = [0, .25, .5, .75, 1].map(t => seqColor(t)).join(",");
+  return `<div class="legend"><span>0</span><span style="flex:0 0 120px;height:8px;border-radius:4px;background:linear-gradient(90deg,${stops});align-self:center"></span><span>${fmt(max, 1)} ${unit}</span></div>`;
+}
+// hover: tooltips for marks (data-tip) and crosshair for line charts
+const tip = document.getElementById("tip");
+function showTip(html, e) {
+  tip.innerHTML = html; tip.style.display = "block";
+  const r = tip.getBoundingClientRect();
+  let x = e.clientX + 14, y = e.clientY + 14;
+  if (x + r.width > innerWidth - 4) x = e.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 4) y = e.clientY - r.height - 14;
+  tip.style.left = Math.max(4, x) + "px"; tip.style.top = Math.max(4, y) + "px";
+}
+function hideTip() { tip.style.display = "none"; document.querySelectorAll(".xh").forEach(l => l.style.display = "none"); }
+document.addEventListener("mousemove", e => {
+  const t = e.target;
+  if (t.dataset && t.dataset.tip) return showTip(t.dataset.tip, e);
+  if (t.dataset && t.dataset.hover) {
+    const spec = CHARTS.get(t.dataset.hover);
+    if (!spec || !spec._sx) return;
+    const svg = t.ownerSVGElement, pt = e.clientX - svg.getBoundingClientRect().left;
+    const xs = uniq(spec.series.flatMap(s => s.points.map(p => p[0]))).sort((a, b) => a - b);
+    if (!xs.length) return;
+    let best = xs[0];
+    for (const x of xs) if (Math.abs(spec._sx(x) - pt) < Math.abs(spec._sx(best) - pt)) best = x;
+    if (spec.snap === false) best = spec._sx.inv(pt);
+    const xh = svg.querySelector(".xh");
+    xh.setAttribute("x1", spec._sx(best)); xh.setAttribute("x2", spec._sx(best)); xh.style.display = "";
+    let rows = "";
+    for (const s of spec.series) {
+      if (s.noTip) continue;
+      let p = s.points.find(q => q[0] === best);
+      if (spec.snap === false) p = s.points.reduce((a, q) => Math.abs(q[0] - best) < Math.abs(a[0] - best) ? q : a, s.points[0]);
+      if (!p || p[1] == null) continue;
+      rows += `<tr><td><span class="sw" style="background:${s.color}"></span>${esc(s.name)}</td><td class="r">${fmt(p[1], spec.tipDigits ?? 2)}</td><td>${esc(spec.unit || "")}</td></tr>`;
+    }
+    return showTip(`<b>${esc(spec.xTipFmt ? spec.xTipFmt(best) : fmt(best, 0) + " " + (spec.xUnit || ""))}</b><table>${rows}</table>`, e);
+  }
+  hideTip();
+});
+document.addEventListener("mouseleave", hideTip);
+
+// ---------------------------------------------------------------- render
+function statusPill() {
+  const p = pc(), el = document.getElementById("status");
+  let cls = "", txt;
+  if (!S.connected) txt = "connecting…";
+  else if (!S.klippyReady) { txt = "Klipper not ready"; cls = "warn"; }
+  else if (S.error) { txt = "not configured"; cls = "warn"; }
+  else if (p.broken) { txt = "error"; cls = "crit"; }
+  else if (p.progress) { txt = p.progress.mode === "verification" ? "verifying" : "measuring"; cls = "run"; }
+  else if (p.enabled) { txt = "active"; cls = "good"; }
+  else if (p.profile_ok === false) { txt = "profile mismatch"; cls = "warn"; }
+  else if (!p.saved) { txt = "not calibrated"; cls = "warn"; }
+  else txt = "off";
+  el.className = "pill " + cls;
+  el.lastElementChild.textContent = txt;
+}
+function buttons() {
+  const p = pc(), st = (S.status.print_stats || {}).state;
+  const busy = !!p.progress, printing = st === "printing" || st === "paused";
+  const ha = (S.status.toolhead || {}).homed_axes || "";
+  const homed = ["x", "y", "z"].every(a => ha.includes(a));
+  const ok = S.connected && S.klippyReady && !S.error && !p.broken;
+  const bt = document.getElementById("b-toggle"), bv = document.getElementById("b-verify"), bc = document.getElementById("b-cal");
+  bt.textContent = p.enabled ? "Disable" : "Enable";
+  bt.disabled = !ok || busy || (!p.enabled && !p.saved);
+  bv.disabled = !ok || busy || printing || !homed || !p.saved;
+  bc.disabled = !ok || busy || printing || !homed;
+  const why = !homed ? "Home all axes (G28) first" : printing ? "Printer is printing" : busy ? "Measurement running" : "";
+  bv.title = why || (!p.saved ? "Calibrate first" : "Measure vibration with phase correction on vs off");
+  bc.title = why || "Calibrate phase correction";
+}
+function render() {
+  statusPill(); buttons();
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === S.tab));
+  const v = document.getElementById("view");
+  CHARTS.clear();
+  let html = "";
+  if (!S.connected) html = `<div class="empty">Connecting to Moonraker…</div>`;
+  else if (S.error) html = `<div class="errbox">${esc(S.error)}</div>`;
+  else if (!S.klippyReady) html = `<div class="empty">Waiting for Klipper…</div>`;
+  else html = S.tab === "overview" ? viewOverview() : S.tab === "calibration" ? viewReportTab("calibration") : viewReportTab("verify");
+  v.innerHTML = html;
+  bindView();
+  drawAll();
+  if (S.tab !== "overview") fillReport(S.tab);
+  else fillOverview();
+}
+
+// overview: live progress + current profile + latest results
+function viewOverview() {
+  const p = pc();
+  let h = "";
+  if (p.broken) h += `<div class="errbox"><b>Plugin disabled:</b> ${esc(p.broken)}</div>`;
+  const probs = Object.entries(p.profile_problems || {});
+  if (p.profile_error) h += `<div class="warnbox"><b>Profile not loaded:</b> ${esc(p.profile_error)}</div>`;
+  if (probs.length) h += `<div class="warnbox"><b>Profile does not match the current driver setup</b> – ${p.forced ? "correction forced on (FORCE=1)" : "correction stays off"}.<br>${probs.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}<br>Run a new calibration, or restore the settings.</div>`;
+  h += `<div id="live">${liveHtml()}</div>`;
+  h += `<div id="ov-latest"><div class="empty">Loading results…</div></div>`;
+  h += `<div class="card"><h3>Profile</h3><div class="kv" style="margin-top:6px">
+    <span class="k">Steppers</span><span>${esc((p.steppers || []).join(", ") || "–")}</span>
+    <span class="k">Harmonics</span><span>${esc((p.harmonics || []).map(x => "H" + x).join(" ") || "–")}</span>
+    <span class="k">Profile saved</span><span>${esc(p.saved || "never")}</span>
+    <span class="k">Correction</span><span>${p.enabled ? "on" : "off"}${Object.entries(p.active || {}).length ? " (" + Object.entries(p.active).map(([n, a]) => `${esc(n)} ${a ? "attached" : "idle"}`).join(", ") + ")" : ""}</span>
+    <span class="k">Results</span><span class="muted">${esc(resultsDir() || p.profile || "–")}</span>
+    <span class="k">Plugin</span><span class="muted">${esc(p.version || "older than 0.8")}</span></div></div>`;
+  return h;
+}
+function speedAxis(pr, seen) {
+  const all = uniq(((pr && pr.speeds) || []).concat(seen)).sort((a, b) => a - b);
+  if (all.length < 2) return { xLabel: "motor speed [mm/s]", xTicks: all, xFmt: v => String(v), xDomain: all.length ? [all[0] * 0.8, all[0] * 1.25] : null, xlog: true };
+  return { xlog: true, xTicks: all, xFmt: v => String(v), xDomain: [all[0] / 1.08, all[all.length - 1] * 1.08], xLabel: "motor speed [mm/s]" };
+}
+function viewLive(p, done) {
+  const pr = p.progress || {};
+  const recent = p.recent || [];
+  const MODES = { ver: "verification", cal: "calibration", lut: "lut" };
+  const mode = done ? (MODES[recent[recent.length - 1].m] || "calibration") : pr.mode;
+  const title = { verification: "Verification", calibration: "Calibration", lut: "MSLUT calibration" }[mode] || "Measurement";
+  const stepper = done ? recent[recent.length - 1].s : pr.stepper;
+  const items = recent.filter(r => r.s === stepper);
+  let h = `<div class="card">`;
+  if (!done) {
+    const frac = pr.total ? (pr.index - 1) / pr.total : 0;
+    h += `<div class="row" style="justify-content:space-between"><div><h3>${title} running · ${esc(stepper)}</h3>
+      <div class="sub" style="margin:0">Point ${pr.index} of ${pr.total} · ${fmt(pr.speed, 0)} mm/s ${pr.dir > 0 ? "→ forward" : "← reverse"}${mode === "verification" ? ` · arm <b>${esc(pr.arm || (pr.on ? "on" : "off"))}</b> · repeat ${pr.repeat}/${pr.repeats}` : ""}</div></div>
+      <div style="text-align:right"><div class="big">${pr.eta != null ? fmtTime(pr.eta) : "…"}</div><div class="muted small">remaining · ${fmtTime(pr.elapsed || 0)} elapsed</div></div></div>
+      <div class="progress"><div style="width:${(100 * frac).toFixed(1)}%"></div></div>`;
+  } else {
+    h += `<h3>Last ${title} run · ${esc(stepper)}</h3><div class="sub">${items.length} measurements, finished</div>`;
+  }
+  const C = SERIES();
+  if (mode === "lut") {
+    h += `<div class="sub">The result (driver_* lines for printer.cfg) is printed in the console.</div>`;
+  } else if (mode === "calibration") {
+    const hs = uniq(items.flatMap(r => Object.keys(r.h || {}))).map(Number).sort((a, b) => a - b);
+    const speeds = uniq(items.map(r => r.v)).sort((a, b) => a - b);
+    const series = [];
+    hs.forEach((hh, i) => {
+      const before = [], after = [];
+      for (const v of speeds) {
+        const sel = items.filter(r => r.v === v && r.h[hh]);
+        if (!sel.length) continue;
+        before.push([v, rms(sel.map(r => r.h[hh][0]))]);
+        after.push([v, rms(sel.map(r => r.h[hh][1]))]);
+      }
+      series.push({ name: `H${hh} before`, color: C[i], points: before, dash: true, hollow: true, opacity: .75, width: 1.5 });
+      series.push({ name: `H${hh} after`, color: C[i], points: after });
+    });
+    h += legend(hs.map((x, i) => ({ label: "H" + x, color: C[i] })).concat([{ label: "before (dashed)", color: "var(--ink-2)", dash: true }]));
+    h += chart({ series, ...speedAxis(pr, speeds), yLabel: "vibration [µm]", unit: "µm", xUnit: "mm/s", height: 230 });
+  } else {
+    const speeds = uniq(items.map(r => r.v)).sort((a, b) => a - b);
+    // one line per arm (off, on, or the ARMS= of the run)
+    const armOf = r => r.arm;
+    const arms = uniq(items.map(armOf)).sort((a, b) => (a !== "off") - (b !== "off"));
+    const color = (a, i) => a === "off" ? css("--off") : a === "on" ? css("--on") : C[(i + 2) % C.length];
+    const avg = (a, key) => speeds.map(v => [v, rms(items.filter(r => r.v === v && armOf(r) === a).map(r => r[key]))]).filter(p => isFinite(p[1]));
+    h += legend(arms.map((a, i) => ({ label: a === "off" ? "phase correction off" : a, color: color(a, i) })).concat([{ label: "all vibration ≥20 Hz (dashed)", color: "var(--ink-2)", dash: true }]));
+    h += chart({ series: arms.flatMap((a, i) => [
+      { name: `${a} · motor harmonics`, color: color(a, i), points: avg(a, "harm") },
+      { name: `${a} · all ≥20 Hz`, color: color(a, i), points: avg(a, "band"), dash: true, width: 1.5, opacity: .7, hollow: true }]),
+      ...speedAxis(pr, speeds), yLabel: "vibration [µm]", unit: "µm", xUnit: "mm/s", height: 230 });
+  }
+  if (S.log.length) h += `<details ${done ? "" : "open"}><summary>Console</summary><div class="console" id="console">${esc(S.log.slice(-60).join("\n"))}</div></details>`;
+  return h + `</div>`;
+}
+async function fillOverview() {
+  const el = document.getElementById("ov-latest");
+  if (!el) return;
+  if (!S.files.length) { el.innerHTML = `<div class="card empty">No calibration yet. Home the printer, clear the bed and press <b>Calibrate</b>.</div>`; return; }
+  try {
+    const want = pc().steppers || [];
+    // newest report per stepper (a run may cover only some steppers)
+    const latest = async (type, names) => {
+      const out = {};
+      const pin = (S.pin || {})[type === "verify" ? "verify" : "calibration"];
+      const files = S.files.filter(f => f.filename.startsWith(type + "-"));
+      // a report given in the URL comes first, then the newest ones
+      files.sort((a, b) => (b.filename === pin) - (a.filename === pin));
+      for (const f of files.slice(0, 8)) {
+        if (want.length && want.every(n => out[n])) break;
+        let d; try { d = await loadReport(f.filename); } catch (e) { continue; }
+        if (!readable(d)) continue;
+        for (const n of names(d)) if (!out[n]) out[n] = { file: f.filename, data: d };
+      }
+      return out;
+    };
+    const [cals, vers] = await Promise.all([latest("calibration", d => Object.keys(d.steppers)), latest("verify", d => Object.keys(verSummary(d)))]);
+    if (!document.body.contains(el)) return;
+    let h = `<div class="tiles" style="margin-bottom:12px">`;
+    const names = uniq(Object.keys(vers).concat(Object.keys(cals))).sort();
+    for (const n of names) {
+      const s = vers[n] && verSummary(vers[n].data)[n], k = cals[n] && calKpi(cals[n].data.steppers[n]);
+      const kh = s && verKpi(s.disp_harm), kb = s && verKpi(s.disp_band);
+      if (kh) h += tile(`${n} · motor vibration removed (verified ${kh.lo}–${kh.hi} mm/s)`, pct(kh.change), `per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? ` · all vibration ${pct(kb.change)}` : ""}`, kh.change < 0);
+      else if (k) h += tile(`${n} · expected from calibration`, pct(k.change), `weakest ${k.worst.speed} mm/s ${pct(k.worst.change)} · not verified yet`, k.change < 0);
+    }
+    h += `</div>`;
+    if (Object.keys(vers).length) {
+      h += `<div class="grid2">`;
+      for (const n of Object.keys(vers).sort()) { const an = armNames(vers[n].data); h += `<div class="card"><h3>${esc(n)}: motor harmonics, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">verification ${esc(reportDate(vers[n].file))} · shaded = vibration removed · <a href="#" data-goto="verify" data-file="${esc(vers[n].file)}" data-st="${esc(n)}">details</a></div>${onOffChart(verSummary(vers[n].data)[n], "disp_harm", 200, an)}</div>`; }
+      h += `</div>`;
+    }
+    el.innerHTML = h;
+    bindView(); drawAll();
+  } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
+}
+// report formats this panel reads: verify 3, calibration 2..3 (mirror of
+// phase_correction/report.py readable())
+function readable(d) {
+  const s = d && d.schema;
+  return Number.isInteger(s) && (d.type === "verify" ? s === 3 : d.type === "calibration" && s >= 2 && s <= 3);
+}
+// the two arms a verification summary compares (reference first)
+function armNames(data) { return [String(data.arms[0]), String(data.arms[1])]; }
+// per-stepper results of the first compared arm against the reference
+function verSummary(data) { return data.by_arm[data.arms[1]]; }
+function pctRange(a, b) { return `${pct(a).replace(/\s*%$/, "")} … ${pct(b)}`; }   // "−65 … −96 %"
+function tile(k, v, n, good) { return `<div class="tile"><div class="k">${esc(k)}</div><div class="v ${good ? "good" : ""}">${esc(v)}</div><div class="n">${esc(n || "")}</div></div>`; }
+// summary numbers - mirror of phase_correction/metrics.py. Headline: the
+// vibration averaged over log speed (the shaded area between off and on),
+// always next to the per-speed range and the weakest speed.
+function logAvg(pts) {
+  pts = pts.filter(p => p[1] != null && isFinite(p[1]) && p[0] > 0).sort((a, b) => a[0] - b[0]);
+  if (!pts.length) return null;
+  const span = Math.log(pts[pts.length - 1][0] / pts[0][0]);
+  if (pts.length < 2 || !span) return pts.reduce((s, p) => s + p[1], 0) / pts.length;
+  let a = 0;
+  for (let i = 1; i < pts.length; i++) a += (pts[i][1] + pts[i - 1][1]) / 2 * Math.log(pts[i][0] / pts[i - 1][0]);
+  return a / span;
+}
+function summarize(cells) {
+  const v = cells.filter(c => c.change != null && c.off_um != null && c.on_um != null);
+  if (!v.length) return null;
+  const off = logAvg(v.map(c => [c.speed, c.off_um])), on = logAvg(v.map(c => [c.speed, c.on_um]));
+  return { change: off ? on / off - 1 : null, off_um: off, on_um: on, ci: [null, null],
+    lo: Math.min(...v.map(c => c.speed)), hi: Math.max(...v.map(c => c.speed)),
+    worst: v.reduce((w, c) => c.change > w.change ? c : w, v[0]), best: v.reduce((w, c) => c.change < w.change ? c : w, v[0]) };
+}
+function calCurve(rep) {   // per speed: RSS over harmonics, RMS over directions; skipped = unchanged
+  return uniq(rep.map(r => r.speed)).sort((a, b) => a - b).map(v => {
+    const sel = rep.filter(r => r.speed === v), nd = uniq(sel.map(r => r.dir)).length || 1;
+    const off = Math.sqrt(sel.reduce((s, r) => s + r.disp_um ** 2, 0) / nd);
+    const on = Math.sqrt(sel.reduce((s, r) => s + (r.ok ? r.resid_um : r.disp_um) ** 2, 0) / nd);
+    return { speed: v, off_um: off, on_um: on, change: off > 0 ? on / off - 1 : null };
+  });
+}
+function calKpi(st) {
+  const rep = st.report, ok = rep.filter(r => r.ok);
+  if (!ok.length) return null;
+  const k = summarize(calCurve(rep));
+  if (!k) return null;
+  const skipped = rep.filter(r => !r.ok);
+  return Object.assign(k, { ok: ok.length, n: rep.length, skipped: skipped.length, skippedBig: skipped.filter(r => r.disp_um >= 0.5).length });
+}
+function verKpi(m) {       // m = verSummary(data)[n].disp_harm / .disp_band
+  const k = summarize(m.cells);
+  if (!k || m.total.change == null) return null;
+  Object.assign(k, { change: m.total.change, off_um: m.total.off_um, on_um: m.total.on_um, ci: m.total.ci });
+  k.typical = m.overall;
+  return k;
+}
+function onOffChart(s, metric, height, names) {
+  // names: the compared arms (reference first), default off/on
+  const [nOff, nOn] = names || ["off", "on"];
+  const cells = s[metric].cells;
+  const off = cells.map(c => [c.speed, c.off_um]), on = cells.map(c => [c.speed, c.on_um]);
+  const k = summarize(cells), w = k && k.worst;   // label the weakest speed, not the best one
+  return legend([{ label: nOff, color: "var(--off)" }, { label: nOn, color: "var(--on)" }]) + chart({
+    series: [{ name: nOff, color: css("--off"), points: off }, { name: nOn, color: css("--on"), points: on, fillTo: off }],
+    labels: w && cells.length > 1 ? [{ x: w.speed, y: Math.max(w.off_um, w.on_um), text: `weakest ${pct(w.change)}` }] : [],
+    xlog: cells.length > 1, xTicks: cells.length > 1 ? cells.map(c => c.speed) : null, xFmt: v => String(v),
+    xLabel: "motor speed [mm/s]", yLabel: "vibration [µm]", unit: "µm", xUnit: "mm/s", height: height || 220,
+  });
+}
+
+// report tabs
+function viewReportTab(type) {
+  const files = S.files.filter(f => f.filename.startsWith(type + "-"));
+  if (!files.length) return `<div class="card empty">No ${type === "verify" ? "verification" : "calibration"} reports yet.</div>`;
+  const sel = S.sel[type];
+  return `<div class="row" style="margin-bottom:10px">
+    <select id="rep-sel">${files.map(f => `<option value="${esc(f.filename)}" ${f.filename === sel ? "selected" : ""}>${esc(reportDate(f.filename))}</option>`).join("")}</select>
+    <span id="rep-steppers" class="chips"></span>
+    <a class="small" style="margin-left:auto" href="/server/files/${esc(resultsDir().replace(/\/?$/, "/"))}${esc(sel.replace(/\.json$/, ".png"))}" target="_blank">PNG</a>
+    <a class="small" href="/server/files/${esc(resultsDir().replace(/\/?$/, "/"))}${esc(sel)}" target="_blank">JSON</a>
+  </div><div id="rep-body"><div class="empty">Loading…</div></div>`;
+}
+async function fillReport(type) {
+  const body = document.getElementById("rep-body");
+  if (!body) return;
+  const name = S.sel[type];
+  let data;
+  try { data = await loadReport(name); } catch (e) { body.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  if (!document.body.contains(body) || S.sel[type] !== name) return;
+  if (!readable(data)) { body.innerHTML = `<div class="errbox">${esc(name)}: report format ${esc(String(data.schema))} is not supported by this version (made by a pre-release plugin). Run <b>${type === "verify" ? "Verify" : "Calibrate"}</b> again.</div>`; return; }
+  const steppers = Object.keys(type === "verify" ? verSummary(data) : data.steppers).sort();
+  let n = S.stepper[type];
+  if (!steppers.includes(n)) n = S.stepper[type] = steppers[0];
+  const chips = document.getElementById("rep-steppers");
+  chips.innerHTML = steppers.length > 1 ? steppers.map(s => `<span class="chip ${s === n ? "active" : ""}" data-stepper="${esc(s)}">${esc(s)}</span>`).join("") : "";
+  body.innerHTML = type === "verify" ? viewVerify(data, n) : viewCalibration(data, n);
+  bindView(); drawAll();
+}
+function metaLine(data) {
+  const m = data.meta;
+  if (!m) return "";
+  const bits = [];
+  if (m.firmware || m.software) bits.push(`${m.firmware || ""} ${m.software || ""}`.trim());
+  if (m.kinematics) bits.push(String(m.kinematics).split(".").pop());
+  for (const [n, s] of Object.entries(m.steppers || {})) {
+    const d = [n];
+    if (s.driver) d.push(String(s.driver).toUpperCase());
+    if (s.mres != null) d.push((256 >> s.mres) + " µsteps");
+    if (s.run_current) d.push(s.run_current.toFixed(2) + " A");
+    bits.push(d.join(" "));
+  }
+  return bits.join(" · ");
+}
+function viewCalibration(data, n) {
+  const st = data.steppers[n], rep = st.report, hs = data.harmonics, C = SERIES();
+  const period = st.period_mm;
+  const speeds = uniq(rep.map(r => r.speed)).sort((a, b) => a - b);
+  const k = calKpi(st);
+  let h = `<div class="tiles" style="margin-bottom:12px">`;
+  if (k) {
+    h += tile("Expected reduction", pct(k.change), `average over ${k.lo}–${k.hi} mm/s: ${fmt(k.off_um)} → ${fmt(k.on_um)} µm · in-run estimate, Verify measures it`, k.change < 0);
+    h += tile("Points corrected", `${k.ok}/${k.n}`, k.skipped ? `${k.skipped} skipped (weak or inconsistent response), counted as unchanged${k.skippedBig ? ` · ${k.skippedBig} of them ≥0.5 µm` : ""}` : "all points");
+  }
+  const worst = rep.reduce((a, r) => r.disp_um > (a ? a.disp_um : -1) ? r : a, null);
+  if (worst) h += tile("Strongest before", `H${worst.h} ${fmt(worst.disp_um, 1)} µm`, `${worst.speed} mm/s, ${worst.dir > 0 ? "+" : "−"} direction · after ${fmt(worst.resid_um, 2)} µm`);
+  if (k) h += tile("Weakest speed", `${k.worst.speed} mm/s`, `${fmt(k.worst.off_um)} → ${fmt(k.worst.on_um)} µm (${pct(k.worst.change)}) · ${speeds.length} speeds${st.accel_chip ? ", " + st.accel_chip : ""}`);
+  h += `</div>`;
+  const ml = metaLine(data);
+  if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
+  // heatmaps
+  const rows = hs.flatMap(x => [`H${x} +`, `H${x} −`]);
+  const find = (ri, ci) => rep.find(r => r.h === hs[ri >> 1] && r.dir === (ri % 2 ? -1 : 1) && r.speed === speeds[ci]);
+  const vmax = Math.max(...rep.map(r => r.disp_um), 1e-6);
+  const heat = key => chart({ type: "heat", rows, cols: speeds.map(String), xLabel: "motor speed [mm/s]", height: 26 + rows.length * 19 + 38,
+    cell: (ri, ci) => {
+      const r = find(ri, ci); if (!r) return null;
+      // skipped points are not corrected: "after" shows them unchanged
+      const val = key === "resid_um" && !r.ok ? r.disp_um : r[key];
+      return { fill: seqColor(val / vmax), mark: !r.ok,
+        tip: `<b>H${r.h} ${r.dir > 0 ? "+" : "−"} · ${r.speed} mm/s</b><br>before ${fmt(r.disp_um)} µm<br>${r.ok ? `after ${fmt(r.resid_um)} µm` : `not corrected (last probe ${fmt(r.resid_um)} µm)<br><i>skipped: ${esc(r.why || "not corrected")}</i>`}` };
+    } });
+  h += `<div class="grid2">
+    <div class="card"><h3>Before (no correction)</h3><div class="sub">vibration per harmonic, direction and speed</div>${heat("disp_um")}${seqLegend(vmax, "µm")}</div>
+    <div class="card"><h3>After calibration</h3><div class="sub">same scale · dot = skipped point (weak or inconsistent response), after = before</div>${heat("resid_um")}${seqLegend(vmax, "µm")}</div></div>`;
+  // per harmonic lines
+  const series = [];
+  hs.forEach((hh, i) => {
+    const pts = sp => speeds.map(v => { const sel = rep.filter(r => r.h === hh && r.speed === v); return [v, sel.length ? rms(sel.map(r => r[sp])) : null]; });
+    series.push({ name: `H${hh} before`, color: C[i], points: pts("disp_um"), dash: true, hollow: true, width: 1.5, opacity: .75 });
+    series.push({ name: `H${hh} after`, color: C[i], points: pts("resid_um") });
+  });
+  const corr = [];
+  const tables = st.tables || {};
+  hs.forEach((hh, i) => {
+    for (const d of ["pos", "neg"]) {
+      const t = tables[`${hh}-${d}`] || [];
+      if (t.length) corr.push({ name: `H${hh} ${d === "pos" ? "+" : "−"}`, color: C[i], points: t.map(p => [p[0], p[1] * period / (2 * Math.PI) * 1000]), dash: d === "neg", width: d === "neg" ? 1.5 : 2, dots: d === "pos" });
+    }
+  });
+  h += `<div class="grid2">
+    <div class="card"><h3>Per harmonic</h3><div class="sub">RMS of both directions</div>${legend(hs.map((x, i) => ({ label: "H" + x, color: C[i] })).concat([{ label: "before", color: "var(--ink-2)", dash: true }]))}${chart({ series, xlog: true, xTicks: speeds, xFmt: v => String(v), xLabel: "motor speed [mm/s]", yLabel: "vibration [µm]", unit: "µm", xUnit: "mm/s", height: 240 })}</div>
+    <div class="card"><h3>Correction profile</h3><div class="sub">amplitude of the applied position correction</div>${legend(hs.map((x, i) => ({ label: "H" + x, color: C[i] })).concat([{ label: "− direction", color: "var(--ink-2)", dash: true }]))}${chart({ series: corr, xLabel: "motor speed [mm/s]", yLabel: "correction [µm]", unit: "µm", xUnit: "mm/s", height: 240, snap: false, tipDigits: 3 })}</div></div>`;
+  h += `<details><summary>Table</summary>${calTable(rep)}</details>`;
+  return h;
+}
+function calTable(rep) {
+  const rows = rep.slice().sort((a, b) => a.speed - b.speed || b.dir - a.dir || a.h - b.h);
+  return `<table class="data"><tr><th>speed</th><th>dir</th><th>harm.</th><th>before µm</th><th>after µm</th><th>corrected</th></tr>${rows.map(r => `<tr><td>${r.speed}</td><td>${r.dir > 0 ? "+" : "−"}</td><td>H${r.h}</td><td>${fmt(r.disp_um)}</td><td>${fmt(r.resid_um)}</td><td>${r.ok ? "yes" : "–"}</td></tr>`).join("")}</table>`;
+}
+function viewVerify(data, n) {
+  const s = verSummary(data)[n], an = armNames(data);
+  let h = `<div class="tiles" style="margin-bottom:12px">`;
+  const kh = verKpi(s.disp_harm), kb = verKpi(s.disp_band);
+  if (kh) {
+    const ci = kh.ci && kh.ci[0] != null ? ` · 95 % CI ${pct(kh.ci[0])} … ${pct(kh.ci[1])}` : "";
+    h += tile("Motor vibration removed", pct(kh.change), `average over ${kh.lo}–${kh.hi} mm/s: ${fmt(kh.off_um)} → ${fmt(kh.on_um)} µm${ci}`, kh.change < 0);
+  }
+  if (kb) h += tile("All vibration", pct(kb.change), "≥20 Hz up to the accelerometer band, includes frame resonances", kb.change < 0);
+  if (kh) h += tile("Per speed", `${pctRange(kh.worst.change, kh.best.change)}`, `weakest ${kh.worst.speed} mm/s (${fmt(kh.worst.off_um)} → ${fmt(kh.worst.on_um)} µm)${kh.typical != null ? ` · typical ${pct(kh.typical)}` : ""}`, kh.worst.change < 0);
+  h += tile("Pairs", `${data.repeats}×`, "randomized on/off per point");
+  h += `</div>`;
+  const ml = metaLine(data);
+  if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
+  const cats = s.disp_harm.cells.map(c => String(c.speed));
+  const bar = (metric, color, label) => ({ name: label, color, values: s[metric].cells.map(c => ({
+    y: c.change == null ? null : 100 * c.change, lo: Number.isFinite(c.ci?.[0]) ? 100 * c.ci[0] : null, hi: Number.isFinite(c.ci?.[1]) ? 100 * c.ci[1] : null,
+    tip: `<b>${c.speed} mm/s · ${label}</b><br>${fmt(c.off_um)} → ${fmt(c.on_um)} µm<br>${pct(c.change)} (95 % CI ${pct(c.ci[0])} … ${pct(c.ci[1])})` })) });
+  h += `<div class="grid2">
+    <div class="card"><h3>Motor harmonics, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">vibration at the motor's own frequencies · shaded = removed</div>${onOffChart(s, "disp_harm", 230, an)}</div>
+    <div class="card"><h3>Change, ${esc(an[1])} vs ${esc(an[0])}</h3>
+      <div class="sub">lower is better · whiskers = 95 % confidence</div>
+      ${legend([{ label: "motor harmonics", color: "var(--s1)", sq: true },
+                { label: "all vibration ≥20 Hz", color: "var(--s3)", sq: true }])}
+      ${chart({ type: "bars", categories: cats,
+                series: [bar("disp_harm", css("--s1"), "motor harmonics"),
+                         bar("disp_band", css("--s3"), "all vibration")],
+                xLabel: "motor speed [mm/s]", yLabel: "change [%]", height: 230 })}</div></div>`;
+  const sp = data.spectra[n];
+  const spOff = sp && sp.arms[an[0]], spOn = sp && sp.arms[an[1]];
+  if (spOff && spOff.length) {
+    const edges = sp.edges, fc = edges.slice(0, -1).map((e, i) => Math.sqrt(e * edges[i + 1]));
+    let k = S.specSpeed[n];
+    if (k == null || k >= sp.speeds.length)
+      k = S.specSpeed[n] = Math.max(0, sp.speeds.indexOf(kh ? s.disp_harm.cells.reduce((a, c) => (c.off_um || 0) > (a.off_um || 0) ? c : a).speed : sp.speeds[0]));   // largest vibration
+    const v = sp.speeds[k], per = sp.period_mm;
+    const line = arr => fc.map((f, i) => [f, arr[i]]).filter(p => p[1] != null);
+    h += `<div class="card" style="margin-bottom:12px"><div class="row" style="justify-content:space-between"><div><h3>Spectrum at ${v} mm/s</h3><div class="sub">displacement along the motor's axis · dashed lines = motor harmonics · opens at the speed with the largest vibration</div></div>
+      <div class="chips">${sp.speeds.map((x, i) => `<span class="chip ${i === k ? "active" : ""}" data-spec="${i}">${x}</span>`).join("")}</div></div>
+      ${legend([{ label: an[0], color: "var(--off)" }, { label: an[1], color: "var(--on)" }])}
+      ${chart({ series: [{ name: an[0], color: css("--off"), points: line(spOff[k]), dots: false, width: 1.6 }, { name: an[1], color: css("--on"), points: line(spOn[k]), dots: false, width: 1.6 }],
+        xlog: true, ylog: true, yFloorRatio: 5000, snap: false, xLabel: "frequency [Hz]", yLabel: "displacement [µm]", unit: "µm", tipDigits: 3,
+        xTipFmt: f => fmt(f, 0) + " Hz", markers: sp.harmonics.map(hh => ({ x: hh * v / per, label: "H" + hh })), height: 250 })}</div>`;
+    // waterfall
+    const nb = fc.length, step = Math.max(1, Math.ceil(nb / 60));
+    const cols = [], idx = [];
+    for (let i = 0; i < nb; i += step) { idx.push(i); cols.push(fc[i] >= 1000 ? (fc[i] / 1000).toFixed(1) + "k" : fc[i].toFixed(0)); }
+    const pool = (arr, i) => { const xs = arr.slice(i, i + step).filter(x => x != null); return xs.length ? rms(xs) : null; };
+    const rowsL = sp.speeds.map(String).reverse();
+    h += `<div class="card"><h3>On vs off by frequency</h3><div class="sub">change in dB per speed and frequency · blue = quieter with phase correction · grey = too small to matter</div>
+      ${chart({ type: "heat", rows: rowsL, cols, left: 44, xLabel: "frequency [Hz] (log)", height: 30 + rowsL.length * 24 + 38, cell: (ri, ci) => {
+        const si = sp.speeds.length - 1 - ri, i = idx[ci];
+        const a = pool(spOff[si], i), b = pool(spOn[si], i);
+        if (a == null || b == null || a <= 0 || b <= 0) return null;
+        const rowMax = Math.max(...spOff[si].filter(x => x != null), ...spOn[si].filter(x => x != null));
+        if (Math.max(a, b) < 0.03 * rowMax) return { fill: css("--surface-2"), tip: `<b>${sp.speeds[si]} mm/s · ${fmt(fc[i], 0)} Hz</b><br>too small to compare (${fmt(Math.max(a, b), 4)} µm)` };
+        const db = 20 * Math.log10(b / a);
+        return { fill: divColor(db / 10), tip: `<b>${sp.speeds[si]} mm/s · ${fmt(fc[i], 0)} Hz</b><br>${esc(an[0])} ${fmt(a, 3)} µm<br>${esc(an[1])} ${fmt(b, 3)} µm<br>${db >= 0 ? "+" : ""}${fmt(db, 1)} dB` };
+      } })}
+      <div class="legend"><span>−10 dB</span><span style="flex:0 0 140px;height:8px;border-radius:4px;background:linear-gradient(90deg,${[-1, -.5, 0, .5, 1].map(divColor).join(",")});align-self:center"></span><span>+10 dB</span></div></div>`;
+  } else {
+    h += `<div class="card muted small">No spectrum for this motor (no valid measurement).</div>`;
+  }
+  h += `<details><summary>Table</summary><table class="data"><tr><th>speed</th><th>off µm</th><th>on µm</th><th>change</th><th>95 % CI</th><th>all vib. change</th></tr>${s.disp_harm.cells.map((c, i) => { const b = s.disp_band.cells[i]; return `<tr><td>${c.speed}</td><td>${fmt(c.off_um)}</td><td>${fmt(c.on_um)}</td><td>${pct(c.change)}</td><td>${pct(c.ci[0])} … ${pct(c.ci[1])}</td><td>${b ? pct(b.change) : "–"}</td></tr>`; }).join("")}</table></details>`;
+  return h;
+}
+
+// ---------------------------------------------------------------- events
+function bindView() {
+  const sel = document.getElementById("rep-sel");
+  if (sel) sel.onchange = () => { S.sel[S.tab] = sel.value; render(); };
+  document.querySelectorAll("[data-stepper]").forEach(c => c.onclick = () => { S.stepper[S.tab] = c.dataset.stepper; fillReport(S.tab); });
+  document.querySelectorAll("[data-spec]").forEach(c => c.onclick = () => { S.specSpeed[S.stepper.verify] = +c.dataset.spec; fillReport("verify"); });
+  document.querySelectorAll("[data-goto]").forEach(a => a.onclick = e => {
+    e.preventDefault();
+    if (a.dataset.file) S.sel[a.dataset.goto] = a.dataset.file;
+    if (a.dataset.st) S.stepper[a.dataset.goto] = a.dataset.st;
+    setTab(a.dataset.goto);
+  });
+}
+function setTab(t) { S.tab = t; try { localStorage.setItem("ps-tab", t); } catch (e) {} render(); }
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => setTab(t.dataset.tab));
+async function gcode(script) {
+  try { await rpc("printer.gcode.script", { script }); }
+  catch (e) { if (!/disconnected/.test(e.message)) alert(e.message); }
+}
+function confirmRun(title, body, onOpen) {
+  return new Promise(res => {
+    const d = document.getElementById("dlg");
+    document.getElementById("dlg-title").textContent = title;
+    document.getElementById("dlg-body").innerHTML = body;
+    document.getElementById("dlg-yes").disabled = false;
+    if (onOpen) onOpen(document.getElementById("dlg-body"));
+    document.getElementById("dlg-yes").onclick = () => { d.close(); res(true); };
+    document.getElementById("dlg-no").onclick = () => { d.close(); res(false); };
+    d.oncancel = () => res(false);
+    d.showModal();
+  });
+}
+// ---------------------------------------------------------------- measuring speeds
+// The dialogs of Calibrate/Verify offer the speed points: a preset (quick /
+// standard / fine), the motor speed range, the toolhead speed limit
+// (MAX_SPEED) and single points to leave out. Only a changed choice is sent
+// (SPEEDS= / MAX_SPEED=); printer.cfg stays the permanent place.
+const SP_POINTS = { quick: 6, standard: null, fine: 15 };
+function spInfo(type) {
+  const s = pc().speeds || {}, d = s.defaults || {}, names = Object.keys(d);
+  const first = d[names[0]] || {};
+  const def = (s[type] || first[type] || []).slice().sort((a, b) => a - b);
+  // toolhead speed per motor speed of each motor running alone (from the
+  // plugin's kinematics solution); none without numpy: CoreXY guess, else 1
+  const guess = s.kinematics === "corexy" ? Math.SQRT1_2 : 1;
+  const un = names.length ? names.map(n => d[n].un || guess) : [guess];
+  const sec = (s.sec_per_speed || {})[type] || (type === "verify" ? 34 : 37);
+  return { def, configured: !!s[type], max: s.max_speed || 250, maxPoints: s.max_points || 15,
+    vmax: (S.status.toolhead || {}).max_velocity || null, un, sec };
+}
+function spLoad(type, info) {
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem("ps-speeds-" + type)); } catch (e) {}
+  const lo0 = info.def[0] || 20, hi0 = info.def[info.def.length - 1] || 280;
+  return Object.assign({ preset: "standard", lo: lo0, hi: hi0, max: info.max, off: [] }, st || {});
+}
+const spLimit = (st, info) => Math.min(st.max, info.vmax || Infinity);
+function spList(st, info) {
+  const lo = Math.min(st.lo, st.hi);
+  // the top point stays within what the toolhead limit allows the fastest
+  // motor (motor speed = toolhead speed / un)
+  const cap = spLimit(st, info) / Math.min(...info.un);
+  const hi = Math.max(lo, Math.min(Math.max(st.lo, st.hi), cap));
+  const n = SP_POINTS[st.preset];
+  const lo0 = info.def[0], hi0 = info.def[info.def.length - 1];
+  const r = x => x < 10 ? Math.round(10 * x) / 10 : Math.round(x);
+  let v;
+  if (!n && lo === lo0 && hi === hi0) v = info.def.slice();          // the defaults / printer.cfg list
+  else {
+    const k = Math.min(n || info.def.length || 12, info.maxPoints);
+    v = k < 2 || lo === hi ? [r(lo)] : Array.from({ length: k }, (_, i) => r(lo * (hi / lo) ** (i / (k - 1))));
+  }
+  return [...new Set(v)];
+}
+function spForm(type) {
+  const info = spInfo(type), st = spLoad(type, info);
+  const valid = () => st.max > 10 && spList(st, info).some(v => !st.off.includes(v));
+  const draw = el => {
+    const all = spList(st, info), use = all.filter(v => !st.off.includes(v));
+    const lim = spLimit(st, info);
+    // per motor: the points within the limit (the plugin skips the others)
+    const runs = info.un.map(u => use.filter(v => v * u <= lim + 1e-9).length);
+    const skipped = info.un.map((u, i) => use.length - runs[i]);
+    const min = Math.round(runs.reduce((a, b) => a + b, 0) * info.sec / 60);
+    const notes = [];
+    if (!(st.max > 10)) notes.push("the toolhead limit must be above 10 mm/s");
+    if (!use.length) notes.push("no speed selected");
+    if (Math.max(...skipped)) notes.push(`${Math.max(...skipped)} point(s) above the toolhead limit ${fmt(lim, 0)} mm/s are skipped${info.un.length > 1 && new Set(skipped).size > 1 ? " on some motors" : ""}`);
+    if (use.some(v => v < 20)) notes.push("below 20 mm/s many points are skipped (weak signal)");
+    if (type === "calibration" && use.length) notes.push(`above ~${fmt(1.25 * Math.max(...use.filter(v => v * Math.min(...info.un) <= lim + 1e-9), 0), 0)} mm/s motor speed the correction fades out`);
+    el.querySelector("#sp-chips").innerHTML = all.map(v => `<span class="chip ${st.off.includes(v) ? "off" : "active"}" data-v="${v}" title="motor ${v} mm/s ≈ toolhead ${info.un.map(u => fmt(v * u, 0)).join(" / ")} mm/s">${v}</span>`).join("");
+    el.querySelector("#sp-sum").innerHTML = `${use.length} speed${use.length === 1 ? "" : "s"} × ${info.un.length} motor${info.un.length === 1 ? "" : "s"} ≈ ${min} min${notes.length ? `<br>${notes.map(esc).join("<br>")}` : ""}`;
+    el.querySelectorAll("[data-preset]").forEach(c => c.classList.toggle("active", c.dataset.preset === st.preset));
+    el.querySelectorAll("#sp-chips .chip").forEach(c => c.onclick = () => {
+      const v = +c.dataset.v; st.off = st.off.includes(v) ? st.off.filter(x => x !== v) : st.off.concat([v]); draw(el); });
+    el.querySelector("#sp-head").textContent = `· ${use.length} speeds · about ${min} min`;
+    // never start a run that is not what the dialog shows
+    document.getElementById("dlg-yes").disabled = !valid();
+  };
+  const unTxt = uniq(info.un.map(u => fmt(u, 2))).join(" / ");
+  const html = `<details><summary>Speeds <span class="muted" id="sp-head"></span></summary>
+    <div class="sp-row"><span class="muted">Points</span>${["quick", "standard", "fine"].map(p => `<span class="chip" data-preset="${p}">${p}${SP_POINTS[p] ? " (" + SP_POINTS[p] + ")" : ""}</span>`).join("")}</div>
+    <div class="sp-row"><span class="muted">Motor speed</span><input type="number" id="sp-lo" min="2" max="1000" step="1" value="${esc(st.lo)}"> – <input type="number" id="sp-hi" min="2" max="1000" step="1" value="${esc(st.hi)}"> mm/s</div>
+    <div class="sp-row"><span class="muted">Toolhead limit</span><input type="number" id="sp-max" min="11" max="2000" step="5" value="${esc(st.max)}"> mm/s${info.vmax ? ` <span class="muted">(max_velocity ${fmt(info.vmax, 0)})</span>` : ""}</div>
+    <div class="chips" id="sp-chips"></div>
+    <div class="muted" id="sp-sum" style="margin-top:6px"></div>
+    <div class="sp-row"><a href="#" id="sp-reset">reset to ${info.configured ? "printer.cfg" : "defaults"}</a><span class="muted">click a speed to leave it out · motor speed${unTxt !== "1.00" ? `, toolhead = motor × ${esc(unTxt)}` : ""}</span></div>
+  </details>`;
+  const bind = el => {
+    el.querySelectorAll("[data-preset]").forEach(c => c.onclick = () => { st.preset = c.dataset.preset; st.off = []; draw(el); });
+    const num = (id, key) => el.querySelector(id).oninput = e => { const x = parseFloat(e.target.value); st[key] = isFinite(x) ? x : 0; if (key !== "max") st.off = []; draw(el); };
+    num("#sp-lo", "lo"); num("#sp-hi", "hi"); num("#sp-max", "max");
+    el.querySelector("#sp-reset").onclick = e => {
+      e.preventDefault(); const d = spLoad(type, info);
+      Object.assign(st, { preset: "standard", lo: info.def[0] || d.lo, hi: info.def[info.def.length - 1] || d.hi, max: info.max, off: [] });
+      el.querySelector("#sp-lo").value = st.lo; el.querySelector("#sp-hi").value = st.hi; el.querySelector("#sp-max").value = st.max; draw(el); };
+    draw(el);
+  };
+  // the command arguments for the current choice ("" = printer.cfg / defaults)
+  const args = () => {
+    try { localStorage.setItem("ps-speeds-" + type, JSON.stringify(st)); } catch (e) {}
+    const use = spList(st, info).filter(v => !st.off.includes(v));
+    const same = use.length === info.def.length && use.every((v, i) => v === info.def[i]);
+    let a = "";
+    if (!same) a += ` SPEEDS=${use.join(",")}`;
+    if (st.max !== info.max) a += ` MAX_SPEED=${st.max}`;
+    return a;
+  };
+  return { html, bind, args, valid };
+}
+document.getElementById("b-toggle").onclick = () => gcode(pc().enabled ? "PHASE_CORRECTION_DISABLE" : "PHASE_CORRECTION_ENABLE");
+document.getElementById("b-cal").onclick = async () => {
+  const f = spForm("calibration");
+  const text = "One motor at a time, the toolhead runs fast strokes through the bed centre and the " +
+    "accelerometer measures the vibration. Time and speeds: see <i>Speeds</i> below.<ul>" +
+    "<li><b>Whole bed clear</b>: the strokes are as long as the bed allows (up to calibration_margin " +
+    "from the axis limits); nothing loose on the toolhead</li>" +
+    "<li>All axes homed (G28), heaters may stay off</li>" +
+    "<li>Z moves to the calibration height first</li>" +
+    "<li>The new profile is saved and enabled when it finishes</li></ul>";
+  if (await confirmRun("Start calibration?", text + f.html, f.bind) && f.valid()) {
+    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_CALIBRATE" + f.args());
+  }
+};
+document.getElementById("b-verify").onclick = async () => {
+  const f = spForm("verify");
+  const text = "Measures vibration with phase correction on and off in random order, with the same " +
+    "strokes as the calibration. Time and speeds: see <i>Speeds</i> below.<ul>" +
+    "<li>Whole bed clear</li><li>The correction state is restored afterwards</li></ul>";
+  if (await confirmRun("Start verification?", text + f.html, f.bind) && f.valid()) {
+    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_VERIFY" + f.args());
+  }
+};
+render();
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+# Status reference
+
+`printer.phase_correction` in Moonraker (also usable from macros as
+`printer.phase_correction.<field>` and by other clients):
+
+| field | meaning |
+|---|---|
+| `version` | plugin version (also written into every report as `meta.plugin`) |
+| `enabled` | correction requested on (`ENABLE`, auto-enable or a calibration). Does not say that a motor is corrected; see `active`. |
+| `active` | per motor: `true` when the correction is attached to that motor's step generator. A motor with a profile mismatch or an unknown angle reference stays `false` while `enabled` is `true`. |
+| `steppers`, `harmonics` | configured motors and harmonics |
+| `calibrating` | motor that `PHASE_CORRECTION_CALIBRATE` is measuring, or null. Verification and MSLUT calibration do not set it; use `progress`. |
+| `profile` | path of the configured profile file |
+| `profile_ok` | `true` when no loaded motor has a fingerprint mismatch. Also `true` without any profile or with an unreadable one: check `profile_error` and `saved` too. |
+| `profile_problems` | per motor with a mismatch: the list of differences (e.g. `mres 2->3`) |
+| `profile_error` | why the profile file could not be loaded at startup, or null |
+| `forced` | `true` after `ENABLE FORCE=1`, until `DISABLE`, `LOAD`, the next calibration or a restart |
+| `models` | per motor: how the tables were built (`table`, `static`, or null) |
+| `capabilities` | per motor: `shift_timing`, `phase_ref`, `lut_static`, `quadrature_trim`, `direct` as `true`/`false`. A snapshot taken when Klipper becomes ready; `PHASE_CORRECTION_STATUS` recomputes them and prints the reasons. `direct` (current streaming) is always `false` today; it is not related to `DIRECT_TEST`. |
+| `saved` | time the profile file was last written (calibration, `SAVE`, `SAVE ADOPT=1`), or null |
+| `broken` | reason the plugin disabled itself at runtime (e.g. a struct layout mismatch), or null |
+| `progress` | while a measurement runs: `mode` (`calibration`, `verification`, `lut`), `stepper`, `index`, `total`, `speed`, `dir`, `elapsed`, `eta`, plus `speeds` and, for verification, `arm`, `on`, `repeat`, `repeats`; null otherwise |
+| `recent` | the last measurements of the current or last run (at most 96, newest last); `m` = `cal`, `ver` or `lut` |
+| `last_report` | file name of the newest report written in this session |
+| `speeds` | measuring speeds for the panels: `calibration` / `verify` (the configured motor speeds, null = default), `max_speed` (toolhead limit), `max_points`, `kinematics`, `sec_per_speed` (measured seconds per speed and motor: `calibration`, default `verify`), and `defaults` per motor (`calibration`, `verify`, `period_mm`, `un` = toolhead mm/s per motor mm/s while that motor runs alone, null without numpy); null until the motors are connected |
+| `results_root`, `results_path` | report location for Moonraker's file API (`config` and the directory below it); null when `results_dir` is outside the config directory |
+
+Example macro condition:
+
+```
+{% if printer.phase_correction.active.stepper_x %} ... {% endif %}
+```

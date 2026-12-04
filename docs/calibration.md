@@ -1,0 +1,377 @@
+# Calibration and verification
+
+## Before you start
+
+* **Whole bed clear**, nothing loose on the toolhead. The printer must be
+  idle: the measurements are refused while `print_stats` reports a print as
+  printing or paused, but a job streamed by another tool (OctoPrint, a
+  serial host) is not detected; stop it first.
+* All axes homed: `G28`. The measurements need X, Y and Z.
+* Motors and drivers configured as you print: same microsteps, current,
+  chopper settings and what `[autotune_tmc]` (klipper_tmc_autotune) applies.
+  Run input shaper calibration first; phase correction does not replace it.
+* Belts tensioned. A belt change should not invalidate the calibration in
+  principle (untested); run `PHASE_CORRECTION_VERIFY` after re-tensioning. A
+  motor or driver change does invalidate it.
+
+### What the measurements do to the printer
+
+* Z moves to the calibration height at 10 mm/s at the current XY position
+  (default 20 mm or the `[resonance_tester]` probe point), then the toolhead
+  travels to the centre at `calibration_travel_speed` (150 mm/s).
+* Each measurement is a stroke of **one motor**: on CoreXY along a 45°
+  diagonal, on cartesian along an axis. Up to 300 mm of motor travel plus
+  the ramps, as far as the bed allows: about ±75 mm in X and Y around the
+  centre on the 300 mm CoreXY test printer, more along the axis on a
+  cartesian printer, never closer than `calibration_margin` (10 mm) to the
+  axis limits.
+  The plugin knows only the axis limits, not clips, docks, parked IDEX
+  carriages or other objects; check the path yourself.
+* Motor speeds 20–280 mm/s (198 mm/s toolhead speed on CoreXY), motor
+  acceleration 4000 mm/s², both limited by the printer's `max_velocity` /
+  `max_accel`. During the run `max_accel` is set to at most 5000 and
+  `minimum_cruise_ratio` to 0; both are restored at the end.
+* A measurement cannot be paused or cancelled except with an emergency stop.
+  The saved profile is only written at the end of a calibration.
+* Heaters are not touched.
+
+## PHASE_CORRECTION_CALIBRATE
+
+```
+PHASE_CORRECTION_CALIBRATE [STEPPER=<name>] [SPEEDS=<mm/s,...>]
+    [HARMONICS=1,2,...] [CENTER_X= CENTER_Y=] [Z_HEIGHT=]
+    [MAX_SPEED=<toolhead mm/s>] [ACCEL=<motor mm/s^2>] [ACCEL_CHIP=<name>]
+    [TRAVEL_SPEED=<mm/s>] [MODEL=table|static]
+```
+
+All parameters are optional:
+
+| Parameter | Default | |
+|---|---|---|
+| `STEPPER` | all configured motors | one motor only |
+| `SPEEDS` | electrical 25–350 Hz, 12 points (20–280 mm/s at a 0.8 mm period) | **motor** speeds, at most 15, positive; sorted and de-duplicated |
+| `HARMONICS` | configured `harmonics` | a subset of them; refused on a motor whose saved calibration does not match the driver setup |
+| `CENTER_X`, `CENTER_Y` | `calibration_center` | give both |
+| `Z_HEIGHT` | `calibration_z_height` | |
+| `MAX_SPEED` | `calibration_max_speed` (250) | **toolhead** mm/s, above 10; faster points are skipped |
+| `ACCEL` | `calibration_accel` (4000) | motor mm/s², capped by `max_accel` |
+| `ACCEL_CHIP` | see [hardware](hardware.md#accelerometers) | |
+| `TRAVEL_SPEED` | `calibration_travel_speed` (150) | positioning moves |
+| `MODEL` | `calibration_model` (`table`) | see step 4 below |
+
+It takes about 7–8 min per motor on a 300 mm bed (14–16 min for two on the
+test printer).
+
+### Choosing the speeds
+
+The defaults cover 20–280 mm/s **motor** speed in 12 points. Change them if
+your printer cannot or should not go that fast, or to save time:
+
+* **Limit the speed**: `MAX_SPEED=<toolhead mm/s>` for one run, or
+  `calibration_max_speed:` in `[phase_correction]` permanently. Points above
+  the limit (or above `max_velocity`) are skipped and the console says so.
+  On CoreXY one motor runs alone and moves the toolhead diagonally, so the
+  toolhead goes at motor speed × 0.71: a 150 mm/s limit still measures up
+  to about 210 mm/s motor speed.
+* **Pick the points**: `SPEEDS=20,30,40,...` (motor mm/s, at most 15), or
+  `calibration_speeds:` / `verify_speeds:` permanently.
+* **In the web panel**: the Calibrate and Verify dialogs have a *Speeds*
+  section with presets (quick 6 / standard / fine 15 points), the motor
+  speed range, the toolhead limit and single points to leave out, plus an
+  estimate of the duration. The points are spread up to the speed the
+  toolhead limit allows, so none is wasted. Only a changed choice is sent (`SPEEDS=`,
+  `MAX_SPEED=`); the panel remembers it in the browser, `printer.cfg` stays
+  the permanent setting. The Mainsail dashboard panel offers the presets and
+  the toolhead limit.
+
+What the choice means:
+
+* Above the highest calibrated speed the correction fades out (from 1.05×
+  to 1.25× of it, `fade_start` / `fade_end`). If you print faster than you
+  calibrated, those moves run uncorrected; banding on outer walls is mostly
+  a 20–100 mm/s matter, so a lower top speed costs little there.
+* Between points the tables are interpolated; fewer points are faster
+  (about 35 s per point and motor) but follow speed-dependent harmonics
+  (H4/H8) less closely. Quick (6 points) is a reasonable first run.
+* Below 20 mm/s the accelerometer signal is weak and many points are
+  skipped (see [troubleshooting](troubleshooting.md#measurements)).
+* VERIFY only compares the speeds it measures; use the same range as the
+  calibration.
+
+### What it does
+
+The motion is planned like Shake&Tune's measurement macros:
+
+1. **Plan.** Choose the centre, Z and accelerometer (the console prints
+   them). Then solve each motor's direction from the kinematics: on CoreXY
+   motor A moves the toolhead along +X+Y, motor B along +X−Y. The speeds
+   follow from the motor's electrical period, are capped by `MAX_SPEED`,
+   and are fitted to the bed. Speeds that do not fit are skipped and
+   reported.
+2. **Measure.** For each motor, speed and direction there are 5 to 8
+   constant-speed moves of that motor alone, each recorded with the
+   accelerometer:
+   * no correction (the baseline);
+   * 3 small probe corrections, 0.01 rad, on every harmonic at once. The
+     probe phase steps 0°/120°/240° for H1 and H4 and 0°/240°/120° for H2
+     and H8, so a linear coupling between neighbouring harmonics averages
+     out of the fit;
+   * the computed optimum `c1`, measured;
+   * while the residual still matters (> 0.05 µm and > 3 % of the
+     uncorrected value): a refined value `c(k+1) = c(k) − r(k)/G`,
+     measured too, up to three steps. A step is kept only if the point as
+     a whole measured better; otherwise the refinement stops. Points near a
+     frame resonance often need more than one step. `(ref)` in the console
+     marks a refined point.
+
+   Each stored point is a correction that was measured on the printer;
+   candidates that measured worse are dropped.
+3. **Analyse.** The electrical angle of every accelerometer sample is
+   known. The lock-in amplitude of each harmonic is fitted with
+   `a = d + G·c`, giving the motor's own error `d` and the system response
+   `G`. The optimum correction is `c = −d/G`. Points with too little signal
+   (SNR) or an implausible result are skipped.
+4. **Model.** The accepted points become tables (`MODEL=`, default from
+   `calibration_model`):
+   * `table` (default): one table point per speed, interpolated in between;
+   * `static`: H1 and H2 as one constant per direction (a weighted mean
+     over all speeds, outliers dropped; needs at least two accepted points
+     per direction, otherwise that series uses `table`), H4/H8 as tables.
+     On the test printer it was slightly worse than `table` (−83 % against
+     −89 % on motor A); compare both with `PHASE_CORRECTION_REFIT` and
+     `VERIFY ARMS=` before using it.
+5. **Save.** Write per-direction, per-harmonic speed tables to the profile
+   together with the driver fingerprint and the model, **overwrite**
+   `profile.json`, enable the correction (also if it was disabled), and
+   write `calibration-<date>.json` and `.png`.
+
+### Console output
+
+```
+stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01->0.03(skip: below noise) um
+```
+
+* The first number is the motor harmonic's toolhead vibration (µm) without
+  correction, from the fit. The second is the value measured with the
+  correction that is stored for this point.
+* `(skip: reason)` means the point did not pass the quality checks:
+  * `below noise` or `weak probe response` (normal for tiny harmonics);
+  * `inconsistent probes` (the four identification runs do not fit a
+    linear model);
+  * `correction too large` (above 0.06 rad for H1/H2, 0.03 for H4, 0.015
+    for H8);
+  * `no improvement` (the measured result with the fitted correction was
+    not better than without it).
+
+  A point rejected as inconsistent or without improvement, with at least
+  0.5 µm of vibration, is measured once more (`re-measuring H1` in the
+  console, `(retry)` when the second run passed, `... twice` when it failed
+  again). The second attempt probes around the corrections that already
+  passed at that point (`re-measuring H1 around H2`), which helps when one
+  large harmonic makes the others non-linear.
+* Skips are normal: on the test printer 55–63 of 84 points per motor are
+  accepted, the rest are mostly tiny harmonics.
+* A skipped point is not stored. Between stored speeds the table is
+  interpolated. If the lowest speeds are skipped, the correction ramps in
+  from zero at the highest skipped speed (instead of reusing a value
+  measured faster); a harmonic whose last accepted point is well below the
+  top speed tapers to zero above it. Speeds the bed could not fit are not
+  in the plan at all. Separately, the whole correction fades out above
+  1.05–1.25× the highest stored speed (`fade_start`/`fade_end`).
+* If a motor gets no usable point at all, its previous calibration is
+  kept.
+* At the end you get a summary: points corrected and the **expected
+  reduction**: the harmonic vibration averaged over the speed range (log
+  speed axis), before and after, with skipped points counted as unchanged,
+  and the weakest speed. It is an in-run estimate ("after" is measured in
+  the same run, with the correction tuned to that point); only
+  `PHASE_CORRECTION_VERIFY` gives an independent number.
+
+The PNG report (next to the JSON) shows the vibration before and after as
+heat maps, curves per harmonic and the correction that was stored:
+
+![calibration example](img/calibration-example.png)
+
+## PHASE_CORRECTION_VERIFY
+
+```
+PHASE_CORRECTION_VERIFY [STEPPER=] [SPEEDS=] [REPEATS=3] [ARMS=off,on]
+    [FORCE=1] [CENTER_X= CENTER_Y=] [Z_HEIGHT=] [MAX_SPEED=] [ACCEL=]
+    [ACCEL_CHIP=] [TRAVEL_SPEED=]
+```
+
+An independent measurement: new runs in randomised, interleaved ON/OFF
+order; no value from the calibration report is reused.
+
+* Every speed and direction runs with the correction ON and OFF.
+* `REPEATS` 2–10, default 3. `SPEEDS` default: 8 points over 25–350 Hz
+  (20, 30, 40, 64, 100, 140, 200, 280 mm/s at a 0.8 mm period). About
+  4–5 min per motor.
+* Every verified motor needs a loaded calibration that matches its driver
+  setup (use `STEPPER=` to verify only one).
+
+It reports, per speed:
+
+* **motor harmonics**: displacement at the corrected harmonics, combined
+  as root-sum-square (RSS). This is what phase correction can remove. On
+  the test printer: −83 to −90 % over 20–280 mm/s, single speeds between
+  −58 and −96 %. Harmonics above the accelerometer's band are not measured
+  (the report lists them per row as `out_of_band`, stored as 0).
+* **all vibration ≥20 Hz**: RMS displacement along the motor's direction
+  of travel from 20 Hz to the accelerometer's band limit (1200 Hz with an
+  ADXL345, at most 1400 Hz; `band_hz` in the report), all frequencies, not
+  only the motor's harmonics. Above ~100 mm/s frame resonances usually
+  dominate, so the change there is small.
+
+How to read the numbers:
+
+* `off_um` / `on_um` are mean amplitudes over the repeats. The **change**
+  is the geometric mean of the paired ON/OFF ratios (directions averaged
+  within each repeat), so it is not exactly `on/off` of the means.
+* Brackets / whiskers show the 95 % confidence interval over the repeats.
+  An interval that crosses 0 % means that speed showed no clear change.
+* The headline ("motor vibration removed", `total` in the report) compares
+  the vibration averaged over the speed range on a log speed axis: the
+  shaded area between the off and on curves. Large vibration weighs more
+  than small, one speed cannot carry it. Its confidence interval comes from
+  the repeats.
+* Next to it: the per-speed range with the weakest speed (`worst`), and the
+  "typical speed" (`overall`), the geometric mean of the per-speed changes,
+  where every speed weighs the same.
+* Look at the speeds you print at, and at any speed that got worse.
+
+### Comparing other states: ARMS=
+
+`ARMS=` compares other correction states, interleaved in the same way
+(2–5 distinct arms, each compared with the first):
+
+| arm | |
+|---|---|
+| `off` | correction disabled |
+| `on` | the loaded tables |
+| `h1+h2`, `h4`, ... | the loaded tables, only these harmonics (ablation) |
+| `zero` | a negligible correction (1e-5 rad): only the finer step compression of a corrected motor, no correction |
+| `file:NAME` | the tables of another profile file in the results directory, e.g. one written by `PHASE_CORRECTION_REFIT OUT=`. Use a lower-case file name. The file needs tables for every verified motor (use `STEPPER=` for a one-motor file); a file calibrated on another driver setup is refused unless `FORCE=1` |
+| `lut:h4=E` / `lut:h4=E+h8=F` | experimental, drivers with `lut_static` (TMC5160/2160/5262/2130/2240): correction off, the driver's microstep table (MSLUT) gets Klipper's **default** table plus `E·sin(4θ)` (+ `F·sin(8θ)`) rad. Absolute, not added to a custom table already in `printer.cfg`; `lut:h4=0` is the stock table. Written at run time only for this arm and restored afterwards. \|E\| ≤ 0.05 rad; the table resolution is ~4 mrad. To keep a table, use `PHASE_CORRECTION_CALIBRATE_LUT` |
+
+Example: `PHASE_CORRECTION_VERIFY ARMS=off,on,file:static.json` compares the
+table and the static model against no correction in one run. In the report
+`by_arm` holds every arm against the first (`arms[0]`, the reference) and
+`spectra.<stepper>.arms` the spectrum of every arm. The web panel and the
+PNG show the second arm against the first; for more arms use the JSON or
+`tools/diag_eval.py`.
+
+Reports carry a format number (`schema`, 3 since 0.9.0); the panel, the
+PNG, `REFIT` and `tools/diag_eval.py` refuse other formats.
+
+The report also stores the displacement spectrum per speed (every arm) and
+the host→MCU bytes of each run (`tx_bytes`) and, on drivers that report
+it, the lowest and median `CS_ACTUAL` during the cruise (`cs_actual`, the
+current scale CoolStep may lower; calibration and verification print a
+note when it drops below `IRUN`). The PNG shows the spectrum at
+the speed with the largest vibration, plus a map of the ON/OFF change in dB over
+speed and frequency. The [web panel](web_panel.md) shows the spectrum at any
+speed.
+
+![verification example](img/verify-example.png)
+
+Progress of the measurements is visible in Mainsail's status line (with
+`[display_status]`) and, in detail, in the [web panel](web_panel.md).
+
+## PHASE_CORRECTION_CALIBRATE_LUT
+
+```
+PHASE_CORRECTION_CALIBRATE_LUT [STEPPER=] [SPEEDS=] [STEP=0.006]
+    [CENTER_X= CENTER_Y=] [Z_HEIGHT=] [ACCEL=] [ACCEL_CHIP=] ...
+```
+
+Drivers with a programmable microstep table (TMC5160, TMC2160, TMC5262, TMC2130,
+TMC2240; `lut_static` in the status `capabilities`) can cancel the
+**static** part of a motor's fourth harmonic (H4) inside the driver:
+Klipper's default sine table plus an angle offset `ε·sin(4θ)`. That works at
+every speed, also below ~20 mm/s where the step-timing correction is weak,
+and costs no host or MCU load. TMC2209/2208 have a fixed table and cannot do
+this.
+
+The command measures ε per motor with the correction off: at speeds that
+put H4 at 30–100 Hz (default 6, 8, 10, 13, 16, 20 mm/s at a 0.8 mm period;
+`STEPPER` default all motors), three runs per speed and direction with the
+current table and with tables ±`STEP` rad around it (`STEP` 0.002–0.02),
+then the optimum by least squares, combined over the points. About 2–3
+minutes per motor. The motion is the same as for the calibration.
+
+It **changes nothing permanently**: the driver's table is rewritten during
+the measurement and restored at the end (after an emergency stop in the
+middle, a Klipper restart restores it). The result is a `lut-<date>.json`
+report and, per motor, the `driver_MSLUT*`, `driver_W*`, `driver_X*` and
+`driver_START_SIN*` lines. To use them:
+
+1. Copy your current `[tmc5160 stepper_x]` (etc.) section first, so you can
+   go back.
+2. Put the lines into that section.
+3. Restart Klipper. The saved calibration no longer matches the driver
+   (`wavetable default->custom-…`) and the correction stays off.
+4. Run `PHASE_CORRECTION_CALIBRATE` again (and `PHASE_CORRECTION_VERIFY`).
+
+The table is a driver setting: `PHASE_CORRECTION_DISABLE`, the `off` arm of
+a verification and removing the plugin do not remove it. To go back, restore
+the previous driver lines and restart Klipper.
+
+To try a table before editing `printer.cfg`, use a verification arm:
+`PHASE_CORRECTION_VERIFY SPEEDS=6,8,10,13,16,20 ARMS=off,lut:h4=0.012`.
+Running the command again with the new table in place measures around it;
+a result within ~1 mrad of the current table means it is done.
+
+The table can only carry the sine part of H4 (quarter-wave symmetry); the
+cosine part and H1/H2 remain for the step-timing correction. On the test
+printer (Voron Trident, OMC 17HS19-2504S-H, 64 µsteps):
+
+* the measured offsets were +12 mrad (X) and +10 mrad (Y); a second run
+  with these tables installed measured within 1 mrad of them;
+* with the tables installed and the step timing recalibrated, the
+  motor-harmonic vibration at 6–16 mm/s with correction on fell from 10.7
+  to 5.6 µm (X) and from 5.2 to 3.6 µm (Y); most of that gain comes from
+  the table itself and also shows with the correction off.
+
+Other motors need other values: measure, do not copy.
+
+## Other commands
+
+| Command | |
+|---|---|
+| `PHASE_CORRECTION_STATUS [MSCNT=1]` | State, tables, speed range, capabilities. `MSCNT=1` reads every driver's microstep counter and checks the electrical-angle reference against it; the error should be 0. Refused while printing. |
+| `PHASE_CORRECTION_ENABLE [FORCE=1] [ALLOW_PRINT=1]` | Enable. Refused with "no calibration" when there are no tables, and with "profile does not match the driver setup (...)" when **any** calibrated motor's fingerprint differs from the current setup. `FORCE=1` enables anyway and also corrects the mismatched motors, until `DISABLE`, `LOAD`, the next calibration or a restart. (At startup it is different: matching motors are enabled automatically and only mismatched ones stay off. To get that state back after a manual `DISABLE`, restart or `CLEAR STEPPER=` the mismatched motor.) |
+| `PHASE_CORRECTION_DISABLE [ALLOW_PRINT=1]` | Disable until the next restart (or `ENABLE`). The step output is then stock (see [how it works](how_it_works.md)). A microstep table in `printer.cfg` stays active. |
+| `PHASE_CORRECTION_SAVE [ADOPT=1]` | Save the tables to the configured profile. Each motor keeps the driver fingerprint it was calibrated with. `ADOPT=1` records the current setup for **every** motor with tables; check all listed differences first, and recalibrate a motor that really changed (`CALIBRATE STEPPER=`). |
+| `PHASE_CORRECTION_LOAD [FILE=]` | Load a profile (default: the configured `profile`). A relative `FILE=` is looked up in the results directory. The whole file is checked first; on any error (also a report or another JSON file) the previous tables stay. Motors that are not in the file keep their current tables. `SAVE` afterwards writes everything to the configured profile. |
+| `PHASE_CORRECTION_CLEAR [STEPPER=]` | Clear tables in memory. The saved profile comes back at the next restart; follow with `SAVE` to make it permanent. |
+| `PHASE_CORRECTION_REFIT REPORT= [MODEL=static] [STEPPER=] [OUT=]` | Rebuild the tables from a saved `calibration-*.json` with another model, without moving the printer. Reports of another format (`schema`) are refused. Without `OUT=` the result is applied (then `SAVE`; refused while printing); with `OUT=name.json` it is written as a separate profile in the results directory, e.g. for a `VERIFY ARMS=` comparison. |
+
+ENABLE, DISABLE, LOAD, CLEAR, `STATUS MSCNT=1`, REFIT without `OUT=` and the
+measurements are refused while a print is running or paused, because each of
+them waits for the motion queue to drain. `PHASE_CORRECTION_ENABLE
+ALLOW_PRINT=1` / `DISABLE ALLOW_PRINT=1` accept that short pause, e.g. from
+a layer-change macro that switches the correction for an ON/OFF comparison
+print.
+
+The status is in Moonraker as the `phase_correction` object; see
+[status.md](status.md).
+
+## When to recalibrate
+
+* Different microsteps, run current (more than 2 %), chopper or CoolStep
+  settings, interpolation or microstep table (`driver_MSLUT*`,
+  `driver_START_SIN90`, ...). Auto-enable is then refused for that motor
+  with a console message.
+* Motor or driver replaced, or motor swapped to another axis. The
+  fingerprint cannot see a different motor with the same settings.
+* After belt, accelerometer-mount or larger temperature changes: run
+  `PHASE_CORRECTION_VERIFY`; recalibrate if the result got worse.
+
+## Tips
+
+* Run it at roughly your printing chamber temperature. Motor resistance and
+  the load angle change a little with temperature (not measured yet).
+* Long commands sent through Moonraker's HTTP API (`curl`) or a reverse
+  proxy may time out before the measurement ends, but the command keeps
+  running. Check the console or the status before sending it again.

@@ -1,0 +1,188 @@
+# Unit tests for phase_correction/profiles.py (no klippy needed):
+#   python3 -m unittest tests/test_profiles.py
+import math
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pc import load  # noqa: E402
+
+profiles = load("profiles")
+PE = profiles.ProfileError
+NAMES = ["stepper_x", "stepper_y"]
+HS = [1, 2, 4, 8]
+
+
+def good(tables=None, fp=None, version=2):
+    t = tables or {"pos": {"1": [[20, 0.01, 0.5], [40, 0.02, 0.6]]},
+                   "neg": {"1": [[20, 0.01, 0.4]]}}
+    return {"version": version, "saved": "2026-12-03 10:00:00",
+            "steppers": {"stepper_x": {"tables": t,
+                                       "fingerprint": fp or {"mres": 2}}}}
+
+
+class ValidatePoints(unittest.TestCase):
+    def test_ok(self):
+        self.assertEqual(profiles.validate_points([[1, 0.01, 0.2]]),
+                         [(1.0, 0.01, 0.2)])
+
+    def test_rejects(self):
+        bad = [
+            [[1, float("nan"), 0]], [[1, 0.01, float("inf")]],
+            [[2, 0.01, 0], [1, 0.01, 0]], [[1, 0.01, 0], [1, 0.02, 0]],
+            [[-1, 0.01, 0]], [[1, -0.01, 0]], [[1, 0.01]], [["1", 0.01, 0]],
+            [[1, True, 0]], "x", [[i, 0.001, 0] for i in range(17)],
+        ]
+        for pts in bad:
+            with self.assertRaises(PE, msg=repr(pts)[:60]):
+                profiles.validate_points(pts)
+
+
+class Parse(unittest.TestCase):
+    def test_good(self):
+        st, warn = profiles.parse(good(), NAMES, HS)
+        self.assertEqual(st["stepper_x"]["tables"][1][1][1],
+                         (40.0, 0.02, 0.6))
+        self.assertEqual(st["stepper_x"]["fingerprint"], {"mres": 2})
+        self.assertFalse(profiles.has_tables(st["stepper_y"]["tables"]))
+        self.assertIsNone(st["stepper_y"]["fingerprint"])
+        self.assertEqual(warn, [])
+
+    def test_newer_version(self):
+        with self.assertRaises(PE):
+            profiles.parse(good(version=99), NAMES, HS)
+
+    def test_empty_fingerprint_is_missing(self):
+        d = good()
+        d["steppers"]["stepper_x"]["fingerprint"] = {}
+        st, _ = profiles.parse(d, NAMES, HS)
+        self.assertIsNone(st["stepper_x"]["fingerprint"])
+
+    def test_limits(self):
+        t = {"pos": {"1": [[20, 0.15, 0]], "2": [[20, 0.1, 0]]}}
+        with self.assertRaises(PE):
+            profiles.parse(good(t), NAMES, HS)
+        t = {"pos": {"8": [[20, 0.12, 0]]}}   # 8*0.12 > 0.9
+        with self.assertRaises(PE):
+            profiles.parse(good(t), NAMES, HS)
+
+    def test_bad_point_anywhere_rejects_whole_file(self):
+        d = good()
+        d["steppers"]["stepper_y"] = {"tables": {
+            "neg": {"2": [[10, 0.01, float("nan")]]}}}
+        with self.assertRaises(PE):
+            profiles.parse(d, NAMES, HS)
+
+    def test_unconfigured_harmonic_warns(self):
+        t = {"pos": {"3": [[20, 0.01, 0]]}}
+        _, warn = profiles.parse(good(t), NAMES, HS)
+        self.assertTrue(any("H3" in w for w in warn))
+
+    def test_pre_release_formats(self):
+        for d in ({"tables": {"stepper_x": {"pos": {"2": [[30, 0.01, 1]]}}}},
+                  good(version=1), dict(good(), version=None)):
+            with self.assertRaises(PE):
+                profiles.parse(d, NAMES, HS)
+
+    def test_not_an_object(self):
+        for d in ([], {"steppers": []}, {"steppers": {"stepper_x": 3}}):
+            with self.assertRaises(PE):
+                profiles.parse(d, NAMES, HS)
+
+
+    def test_rejects_reports_and_foreign_files(self):
+        for d in ({"type": "verify", "rows": [], "summary": {}},
+                  {"type": "calibration", "tables": {}},
+                  {"something": 1}):
+            with self.assertRaises(PE):
+                profiles.parse(d, NAMES, HS)
+
+    def test_rejects_calibration_report_with_steppers(self):
+        # a calibration report has "steppers" too, with "1-pos" table keys
+        rep = {"type": "calibration", "steppers": {"stepper_x": {
+            "tables": {"1-pos": [[20, 0.01, 0]]}, "report": []}}}
+        with self.assertRaises(PE):
+            profiles.parse(rep, NAMES, HS)
+        rep.pop("type")
+        with self.assertRaises(PE):      # unknown table keys
+            profiles.parse(rep, NAMES, HS)
+
+    def test_bad_fingerprint_values(self):
+        d = good()
+        d["steppers"]["stepper_x"]["fingerprint"] = {"run_current": [1]}
+        with self.assertRaises(PE):
+            profiles.parse(d, NAMES, HS)
+
+    def test_no_configured_stepper_in_file(self):
+        d = good()
+        d["steppers"] = {"stepper_z": d["steppers"]["stepper_x"]}
+        with self.assertRaises(PE):
+            profiles.parse(d, NAMES, HS)
+
+    def test_present_flag(self):
+        st, _ = profiles.parse(good(), NAMES, HS)
+        self.assertTrue(st["stepper_x"]["present"])
+        self.assertFalse(st["stepper_y"]["present"])
+
+
+class RoundTrip(unittest.TestCase):
+    def test_build_write_read(self):
+        st, _ = profiles.parse(good(), NAMES, HS)
+        tables = {n: st[n]["tables"] for n in NAMES}
+        prov = {"stepper_x": {"fingerprint": {"mres": 2},
+                              "calibrated": "2026-12-03 10:00:00"},
+                "stepper_y": None}
+        data = profiles.build(NAMES, HS, tables, prov, {"calibration": "s"})
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "sub", "profile.json")
+            profiles.write_atomic(path, data)
+            back = profiles.read(path)
+        st2, _ = profiles.parse(back, NAMES, HS)
+        self.assertEqual(st2["stepper_x"]["tables"], tables["stepper_x"])
+        self.assertEqual(st2["stepper_x"]["fingerprint"], {"mres": 2})
+        self.assertIsNone(st2["stepper_y"]["fingerprint"])
+
+    def test_write_rejects_nan(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(PE):
+                profiles.write_atomic(os.path.join(d, "p.json"),
+                                      {"x": math.nan})
+            self.assertEqual(os.listdir(d), [])
+
+    def test_read_errors(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "p.json")
+            with open(p, "w") as f:
+                f.write("{broken")
+            with self.assertRaises(PE):
+                profiles.read(p)
+            with self.assertRaises(PE):
+                profiles.read(os.path.join(d, "missing.json"))
+
+
+class Fingerprint(unittest.TestCase):
+    def test_diff(self):
+        saved = {"mres": 2, "run_current": 1.29}
+        self.assertEqual(profiles.fingerprint_diff(
+            saved, {"mres": 2, "run_current": 1.30, "shaft": 1}), [])
+        self.assertEqual(profiles.fingerprint_diff(
+            saved, {"mres": 3, "run_current": 1.29}), ["mres 2->3"])
+        self.assertEqual(len(profiles.fingerprint_diff(
+            saved, {"mres": 2, "run_current": 1.0})), 1)
+        # no wave table recorded = the stock table
+        self.assertEqual(profiles.fingerprint_diff(
+            {"mres": 2}, {"mres": 2, "wavetable": "default"}), [])
+        self.assertEqual(len(profiles.fingerprint_diff(
+            {"mres": 2}, {"mres": 2, "wavetable": "custom-1234abcd"})), 1)
+        # a key the calibrating version recorded but cannot be read now
+        self.assertEqual(profiles.fingerprint_diff(
+            {"shaft": 0}, {}), ["shaft 0->None"])
+        # a non-numeric current is a difference, not a crash
+        self.assertEqual(len(profiles.fingerprint_diff(
+            {"run_current": "1.2"}, {"run_current": 1.2})), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

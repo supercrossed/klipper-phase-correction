@@ -1,0 +1,132 @@
+# Configuration reference
+
+Only `steppers` is normally needed. Everything else has defaults derived from
+the hardware.
+
+```ini
+[phase_correction]
+steppers: stepper_x, stepper_y
+#   Motion steppers to correct. Each needs a Trinamic driver with register
+#   access. Default: stepper_x, stepper_y
+
+#accel_chip:
+#   Accelerometer for calibration. Default: from [resonance_tester],
+#   chosen per motor axis (see hardware.md).
+
+#harmonics: 1, 2, 4, 8
+#   Harmonics of the electrical period to correct (H4 = 4 cycles per
+#   electrical period = one per full step), at most 8 distinct values,
+#   each 1..16. On the tested hardware 3 and 6 gave nothing measurable.
+
+#auto_enable: True
+#   Enable at startup when a profile exists. Motors whose fingerprint does
+#   not match the current driver setup stay uncorrected.
+
+#results_dir: <directory of printer.cfg>/phase_correction
+#   Where reports (JSON, PNG for calibration/verification) are written.
+#   Old reports are not deleted (50-270 kB each); remove them by hand. The
+#   web panel only finds reports inside the config directory.
+#profile: <results_dir>/profile.json
+#   Calibration profile (tables + driver fingerprint). Overwritten by every
+#   calibration and by PHASE_CORRECTION_SAVE.
+
+# --- calibration motion (all can be overridden per command) ---------------
+#calibration_center:
+#   X, Y of the calibration moves. Default: the first [resonance_tester]
+#   probe point, else the middle of the axis limits.
+#calibration_z_height:
+#   Z during calibration. Default: [resonance_tester] probe point Z,
+#   else 20.
+#calibration_speeds:
+#   Motor speeds (mm/s, comma separated, at most 15). Default: electrical
+#   frequencies 25..350 Hz x electrical period, 12 points (= 20..280 mm/s
+#   for 1.8 deg motors with rotation_distance 40).
+#verify_speeds:
+#   Same for PHASE_CORRECTION_VERIFY. Default: 25..350 Hz, 8 points
+#   (20, 30, 40, 64, 100, 140, 200, 280 mm/s).
+#calibration_max_speed: 250
+#   Toolhead speed limit (mm/s, above 10) of calibration and verification;
+#   faster speeds are skipped. The printer's max_velocity also applies. The
+#   speeds above are motor speeds: on CoreXY the toolhead runs at motor
+#   speed x 0.71 while one motor runs. See calibration.md "Choosing the
+#   speeds"; above the highest calibrated speed the correction fades out.
+#calibration_accel: 4000
+#   Acceleration of the measuring moves, in motor mm/s^2, capped by the
+#   printer's max_accel.
+#calibration_travel_speed: 150
+#   Speed of positioning moves (mm/s).
+#calibration_margin: 10
+#   Distance (mm) kept from the axis limits. Config only (no command
+#   parameter).
+#calibration_model: table
+#   How measured points become tables: table (one point per speed) or
+#   static (H1/H2 constant per direction, H4/H8 tables). On the test
+#   printer static was slightly worse. See calibration.md.
+
+# --- runtime behaviour (advanced; defaults scale with the motor) -----------
+#speed_min:
+#speed_full:
+#   The correction fades in between these motor speeds (mm/s). Below
+#   speed_min it is exactly zero (standstill, slow probing). speed_full
+#   must be above speed_min. Faster homing moves are corrected like any
+#   move: a repeatable trigger offset of at most the stored correction
+#   (5-9 um on the test printer, never more than 25 um at a 0.8 mm period).
+#   Default: 2.5 Hz and 12.5 Hz electrical (2 and 10 mm/s at a 0.8 mm
+#   electrical period).
+#blend_band:
+#   Speed band (mm/s) around zero where the positive and negative direction
+#   tables are blended. Default: 12.5 Hz electrical (10 mm/s).
+#fade_start:
+#fade_end:
+#   The correction fades out between these motor speeds. Default: 1.05x
+#   and 1.25x the highest calibrated speed of that motor. Give both, or
+#   set both to 0 to disable the fade-out.
+#compression_error: 0.000002
+#   Step compression tolerance (s) of corrected steppers while the
+#   correction is attached, 0.0000005..0.000025 (stock Klipper: 0.000025).
+#   The correction moves each step by (shift / speed): about 60 us at
+#   20 mm/s but only 4-5 us at 280 mm/s, less than the stock tolerance,
+#   which would flatten it at high speed. The finer tolerance makes the
+#   host send about 10x more step data for these motors. Raise it only if
+#   a slow MCU reports "Timer too close".
+
+#debug: False
+#   Enables PHASE_CORRECTION_SET / _TABLE / _REF (manual tables, batch
+#   tests); see below.
+```
+
+## Debug commands (`debug: True`)
+
+For tests only; they change the live tables without a calibration and are
+refused while printing.
+
+| Command | |
+|---|---|
+| `PHASE_CORRECTION_SET STEPPER= H= [DIR=POS\|NEG\|BOTH] MAG=<rad> [PHA=<rad>]` | one constant (speed-independent) correction for one harmonic; `MAG=0` clears it |
+| `PHASE_CORRECTION_TABLE STEPPER= H= [DIR=] SPEEDS=.. MAGS=.. PHAS=..` or `... CLEAR=1` | a full speed table for one harmonic |
+| `PHASE_CORRECTION_REF STEPPER= MSCNT=0..1023` | replace the hardware angle reference by a fixed one (batch mode without drivers) |
+| `PHASE_CORRECTION_DIRECT_TEST STEPPER= CONFIRM=1 [CURRENT=0.5]` | Experimental, TMC5160 only, **moves one motor**: bench test of the driver's direct mode (coil currents written over SPI, `XTARGET`). Research for a future MCU-side current control, not a feature. `CURRENT` 0.2–0.7 A RMS with IHOLD = IRUN, at standstill; checks the coil mapping, entry/exit without a jump and that MSCNT keeps counting STEP pulses. Report `direct-<date>.json`. Afterwards run `G28` before printing; the configured run/hold currents are restored. If it stops with an error, restart Klipper (`FIRMWARE_RESTART`) and home before using the printer. |
+
+## Example: Voron Trident (tested)
+
+```ini
+[phase_correction]
+steppers: stepper_x, stepper_y
+
+[resonance_tester]
+accel_chip: adxl345
+probe_points: 150, 150, 20
+```
+
+## Example: bed-slinger (cartesian, untested)
+
+```ini
+[phase_correction]
+steppers: stepper_x, stepper_y
+calibration_max_speed: 200
+
+[resonance_tester]
+accel_chip_x: adxl345 toolhead
+accel_chip_y: adxl345 bed
+probe_points: 110, 110, 20
+```

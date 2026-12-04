@@ -1,0 +1,566 @@
+# Phase correction measurements: motion planning, accelerometer capture,
+# lock-in and the shared Runner used by calibration and verification.
+#
+# Motion planning is generic (like Klippain Shake&Tune): the bed centre comes
+# from [resonance_tester] probe_points or the axis limits, the move length is
+# fitted into the bed, the motor direction is solved from the kinematics and
+# the accelerometer is chosen per axis from [resonance_tester].
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import json
+import logging
+import math
+import os
+import time
+
+import numpy as np
+
+from .actuators import has_field
+from .plots import plot
+from .speeds import MAX_SPEEDS, default_speeds
+
+# noise floor of the lock-in: the same demodulation at orders between the
+# motor harmonics, where the motor itself puts nothing
+NOISE_ORDERS = (1.5, 2.5, 3.5, 5.5, 7.5)
+FMAX_FRACTION = 0.375  # usable accelerometer band (1200 Hz @ 3200 Hz ODR)
+FMAX_DEFAULT = 1200.0
+CRUISE_S = 1.0         # s of cruise wanted
+MIN_PERIODS = 30       # electrical periods of cruise wanted
+MIN_PERIODS_HARD = 15  # below this the speed is skipped
+MIN_CRUISE_TIME = 0.08  # s
+CRUISE_MAX = 300.0     # motor mm
+SETTLE = 0.2           # s standstill around a stroke (ringing decays)
+SPEC_EDGES = np.geomspace(15.0, 1500.0, 101)  # log bins of saved spectra
+ACCEL_OBJECTS = ("adxl345", "lis2dw", "lis3dh", "mpu9250", "icm20948",
+                 "beacon")
+VEL_HALF_WINDOW = 0.005  # s, speed estimate for the cruise detection
+CS_POLL = 0.025       # s between DRV_STATUS reads while a cruise runs
+
+
+# report format: 3 is the first public one.  Readers check it: a verify
+# report needs exactly 3; calibration reports are unchanged since 2
+REPORT_SCHEMA = 3
+
+
+# probe fits of the calibrations: a point is usable when the probe response
+# |G| * probe stands SNR_PROBE x above the lock-in noise and the fit residual
+# stays below FIT_RMS_MAX x that response
+SNR_PROBE = 4.0
+FIT_RMS_MAX = 0.5
+
+
+def fit_line(xs, zs):
+    """Least squares z = a + G*x over probe offsets x (real or complex),
+    complex z: (a, G, rms residual)."""
+    A = np.array([[1.0, x] for x in xs], dtype=complex)
+    b = np.array(zs, dtype=complex)
+    (a, G), *_ = np.linalg.lstsq(A, b, rcond=None)
+    rms = float(np.sqrt(np.mean(np.abs(b - A @ np.array([a, G])) ** 2)))
+    return a, G, rms
+
+
+def _finite_json(x):
+    """Plain JSON values: numpy scalars/arrays converted, non-finite floats
+    -> null (browsers cannot parse bare NaN)."""
+    if isinstance(x, (np.generic, np.ndarray)):
+        x = x.tolist()
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {(k.item() if isinstance(k, np.generic) else k):
+                _finite_json(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_finite_json(v) for v in x]
+    return x
+
+
+def _json_fallback(x):
+    # anything else is a bug in the report data; keep the measurement
+    logging.warning("phase_correction: report value %r (%s) written as a "
+                    "string", x, type(x).__name__)
+    return str(x)
+
+
+def parse_speeds(gcmd, key, cfg_value):
+    """Speeds from SPEEDS= or the config: finite, > 0, distinct."""
+    raw = gcmd.get(key, None)
+    if raw is None:
+        vals = cfg_value
+        if vals is None:
+            return None
+    else:
+        try:
+            vals = [float(x) for x in raw.split(",") if x.strip()]
+        except ValueError:
+            raise gcmd.error("%s: comma separated speeds in mm/s" % key)
+    if not vals:
+        raise gcmd.error("%s: no speeds given" % key)
+    if any(not math.isfinite(v) or v <= 0.0 for v in vals):
+        raise gcmd.error("%s: speeds must be positive numbers" % key)
+    vals = sorted(set(vals))
+    if len(vals) > MAX_SPEEDS:
+        raise gcmd.error("%s: at most %d speeds" % (key, MAX_SPEEDS))
+    return vals
+
+
+class CaptureData:
+    def __init__(self, t, acc, theta, pos):
+        self.t, self.acc, self.theta, self.pos = t, acc, theta, pos
+        self.fs = 1.0 / np.median(np.diff(t))
+
+    def velocity(self, half_window):
+        """Motor speed from the step position, +-half_window seconds."""
+        t, pos = self.t, self.pos
+        n = max(2, int(half_window * self.fs))
+        idx = np.arange(len(t))
+        i0 = np.clip(idx - n, 0, len(t) - 1)
+        i1 = np.clip(idx + n, 0, len(t) - 1)
+        dt = np.maximum(t[i1] - t[i0], 1e-6)
+        return (pos[i1] - pos[i0]) / dt
+
+
+def motor_vector(kin, name, center):
+    """Toolhead displacement (x, y, z) per 1 mm of motor 'name' with all
+    other motion steppers fixed.  Generic for linear kinematics: solved
+    from the steppers' own position functions.  ValueError if the motor
+    cannot be measured on its own."""
+    steppers = [s for s in kin.get_steppers() if s.get_trapq() is not None]
+    c = np.asarray(center, dtype=float)
+
+    def grad(s, at):
+        p0 = s.calc_position_from_coord(list(at))
+        return [s.calc_position_from_coord(
+            list(at + np.eye(3)[i])) - p0 for i in range(3)]
+    rows, targets = [], []
+    for s in steppers:
+        g = np.array(grad(s, c))
+        g2 = np.array(grad(s, c + np.array([7.0, -5.0, 0.0])))
+        if np.max(np.abs(g - g2)) > 1e-6:
+            raise ValueError("non-linear kinematics (%s) are not supported "
+                             "by the phase correction calibration"
+                             % s.get_name())
+        if np.max(np.abs(g)) < 1e-12:
+            continue
+        rows.append(g)
+        targets.append(1.0 if s.get_name() == name else 0.0)
+    target_row = [r for r, t in zip(rows, targets) if t]
+    if not target_row:
+        raise ValueError("%s is not a motion stepper" % name)
+    # steppers mechanically identical to the target (AWD) move with it
+    for i, r in enumerate(rows):
+        if np.allclose(r, target_row[0]):
+            targets[i] = 1.0
+    G = np.array(rows)
+    e = np.array(targets)
+    u, *_ = np.linalg.lstsq(G, e, rcond=None)
+    if np.max(np.abs(G @ u - e)) > 1e-6:
+        raise ValueError("%s cannot move on its own with this kinematics"
+                         % name)
+    if abs(u[2]) > 1e-6:
+        raise ValueError("%s moves Z (CoreXZ-like); only motors moving in "
+                         "the XY plane can be calibrated" % name)
+    return u
+
+
+def displacement_um(z, h, v, period):
+    f = h * v / period
+    return 1000.0 * abs(z) / (2 * math.pi * f) ** 2
+
+
+class Motor:
+    """Per-motor calibration geometry."""
+
+    def __init__(self, name, ps_stepper, u, chip_name, chip):
+        self.name = name
+        self.st = ps_stepper
+        self.u = u                       # toolhead xyz per motor mm
+        self.un = float(np.linalg.norm(u))
+        self.chip_name = chip_name
+        self.chip = chip
+        self.period = ps_stepper.period()
+        self.fs = None
+
+    def fmax(self):
+        return FMAX_FRACTION * self.fs if self.fs else FMAX_DEFAULT
+
+    def measurable(self, h, v):
+        return h * v / self.period <= self.fmax()
+
+
+class Runner:
+    """Shared motion + capture helpers."""
+
+    def __init__(self, pc, gcmd):
+        self.pc = pc
+        self.gcmd = gcmd
+        self.printer = pc.printer
+        self.toolhead = pc.toolhead
+        self.cfg = pc.cal_cfg
+        pc.check_not_printing(gcmd)
+        if pc.calibrating is not None:
+            raise gcmd.error("phase correction measurement already running")
+        self.names = pc.get_names(gcmd)
+        self.session = time.strftime("%Y%m%d-%H%M%S")
+        self.max_speed = gcmd.get_float("MAX_SPEED", self.cfg["max_speed"],
+                                        above=10.0)
+        self.accel = gcmd.get_float("ACCEL", self.cfg["accel"], above=0.0)
+        self.travel_speed = gcmd.get_float(
+            "TRAVEL_SPEED", self.cfg["travel_speed"], above=0.0)
+        # (stepper, speed) -> lowest CS_ACTUAL seen in a cruise (CoolStep)
+        self.cs_min = {}
+
+    def info(self, msg):
+        self.gcmd.respond_info(msg)   # also lands in klippy.log
+
+    # live progress ---------------------------------------------------------
+    def progress_start(self, mode, total):
+        self.p_mode, self.p_total, self.p_done = mode, total, 0
+        self.p_t0 = time.time()
+        self.pc.clear_recent()
+
+    def progress(self, stepper, speed, sgn, **extra):
+        el = time.time() - self.p_t0
+        eta = (el / self.p_done * (self.p_total - self.p_done)
+               if self.p_done else None)
+        self.pc.set_progress(mode=self.p_mode, stepper=stepper,
+                             index=self.p_done + 1, total=self.p_total,
+                             speed=speed, dir=sgn, elapsed=round(el, 1),
+                             eta=None if eta is None else round(eta, 1),
+                             **extra)
+
+    def progress_step(self, item):
+        self.p_done += 1
+        self.pc.push_recent(item)
+
+    def now(self):
+        return self.printer.get_reactor().monotonic()
+
+    # setup -----------------------------------------------------------------
+    def check_ready(self):
+        st = self.toolhead.get_status(self.now())
+        if any(a not in st["homed_axes"] for a in "xyz"):
+            raise self.gcmd.error("home all axes first (G28)")
+        self.pc.check_not_printing(self.gcmd)
+        # the machine's own limits: never exceed them, restore them after
+        self.orig_limits = (st["max_accel"], st["minimum_cruise_ratio"])
+        self.machine_accel = float(st["max_accel"])
+        self.machine_velocity = float(st["max_velocity"])
+        self.pc.idle()
+        self.pc.measure_fine_all()
+        for n in self.names:
+            if self.pc.steppers[n].reference() is None:
+                raise self.gcmd.error("%s: no electrical angle reference "
+                                      "(motor not enabled?)" % n)
+        self.limits = ([float(x) for x in st["axis_minimum"][:3]],
+                       [float(x) for x in st["axis_maximum"][:3]])
+        self.center, self.z = self._center_z()
+        self.motors = {}
+        for n in self.names:
+            u = self._motor_vector(n)
+            axis = "".join(a for i, a in enumerate("xy") if abs(u[i]) > 1e-9)
+            chip_name = self._accel_chip(axis)
+            chip = self.printer.lookup_object(chip_name, None)
+            if chip is None or not hasattr(chip, "start_internal_client"):
+                raise self.gcmd.error("accelerometer '%s' not found"
+                                      % chip_name)
+            m = Motor(n, self.pc.steppers[n], u, chip_name, chip)
+            # requested accel is in motor mm/s^2; cap the toolhead accel of
+            # the cruise at the machine's max_accel
+            m.accel = min(self.accel, self.machine_accel / m.un)
+            self.motors[n] = m
+            self.info("%s: moves toolhead (%.3f, %.3f) per motor mm, "
+                      "accelerometer [%s], electrical period %.3f mm%s"
+                      % (n, u[0], u[1], chip_name, m.period,
+                         ", accel limited to %.0f mm/s^2 by max_accel"
+                         % (m.accel * m.un) if m.accel < self.accel else ""))
+
+    def _center_z(self):
+        lo, hi = self.limits
+        rt = self.printer.lookup_object("resonance_tester", None)
+        point = None
+        if rt is not None and getattr(rt, "probe_points", None):
+            p = list(rt.probe_points[0])
+            if not all(x == -1 for x in p):
+                point = p
+        cx = self.gcmd.get_float("CENTER_X", None)
+        cy = self.gcmd.get_float("CENTER_Y", None)
+        if (cx is None) != (cy is None):
+            raise self.gcmd.error("give both CENTER_X and CENTER_Y")
+        if cx is None:
+            if self.cfg["center"] is not None:
+                cx, cy = self.cfg["center"]
+            elif point is not None:
+                cx, cy = point[0], point[1]
+            else:
+                cx, cy = (lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0
+        z = self.gcmd.get_float("Z_HEIGHT", None)
+        if z is None:
+            z = self.cfg["z_height"]
+        if z is None:
+            z = point[2] if point is not None else 20.0
+        if not lo[2] <= z <= hi[2]:
+            raise self.gcmd.error("Z_HEIGHT %.1f outside the Z range" % z)
+        margin = self.cfg["margin"]
+        for i, (a, c) in enumerate((("X", cx), ("Y", cy))):
+            if not lo[i] + margin <= c <= hi[i] - margin:
+                raise self.gcmd.error(
+                    "calibration centre %s=%.1f is outside %.1f..%.1f (axis "
+                    "limits minus calibration_margin)" % (
+                        a, c, lo[i] + margin, hi[i] - margin))
+        return np.array([cx, cy, z]), z
+
+    def _accel_chip(self, axis):
+        name = self.gcmd.get("ACCEL_CHIP", None) or self.pc.accel_chip
+        if name:
+            return name
+        rt = self.printer.lookup_object("resonance_tester", None)
+        if rt is not None:
+            for chip_axis, chip_name in getattr(rt, "accel_chip_names", []):
+                if chip_axis == "xy" or chip_axis == axis or (
+                        len(axis) == 1 and axis in chip_axis):
+                    return chip_name
+        for oname in ACCEL_OBJECTS:
+            if self.printer.lookup_object(oname, None) is not None:
+                return oname
+        raise self.gcmd.error("no accelerometer found - set accel_chip in "
+                              "[phase_correction] or ACCEL_CHIP=")
+
+    def _motor_vector(self, name):
+        try:
+            return motor_vector(self.toolhead.get_kinematics(), name,
+                                self.center)
+        except ValueError as e:
+            raise self.gcmd.error(str(e))
+
+    # motion ------------------------------------------------------------------
+    def plan(self, m, v):
+        """Motor travel (mm) of one cruise at v, or (None, reason)."""
+        vlim = min(self.max_speed, self.machine_velocity)
+        if v * m.un > vlim:
+            return None, "toolhead speed %.0f > %s %.0f" % (
+                v * m.un, "MAX_SPEED" if vlim == self.max_speed
+                else "max_velocity", vlim)
+        lo, hi = self.limits
+        margin = self.cfg["margin"]
+        half = float("inf")
+        for i in (0, 1):
+            if abs(m.u[i]) > 1e-9:
+                room = min(self.center[i] - lo[i], hi[i] - self.center[i])
+                half = min(half, (room - margin) / abs(m.u[i]))
+        ramp = v * v / m.accel
+        cruise = min(max(CRUISE_S * v, MIN_PERIODS * m.period), CRUISE_MAX,
+                     2.0 * half - ramp)
+        if cruise < MIN_PERIODS_HARD * m.period or \
+                cruise / v < MIN_CRUISE_TIME:
+            return None, "not enough travel on this bed (raise ACCEL)"
+        return ramp + cruise, None
+
+    def begin(self):
+        self.travel_accel = min(5000.0, self.machine_accel)
+        self.toolhead.set_max_velocities(None, self.travel_accel, None, 0.0)
+        self.toolhead.manual_move([None, None, self.z], 10.0)
+        self.toolhead.manual_move([float(self.center[0]),
+                                   float(self.center[1]), None],
+                                  self.travel_speed)
+
+    def end(self):
+        try:
+            self.toolhead.wait_moves()
+        finally:
+            self.toolhead.set_max_velocities(None, self.orig_limits[0], None,
+                                             self.orig_limits[1])
+
+    @staticmethod
+    def cleanup(steps, raising):
+        """Run every cleanup step even if an earlier one fails.  raising:
+        re-raise the first failure (False while the measurement's own
+        error propagates, which is the one the user should see)."""
+        first = None
+        for step in steps:
+            try:
+                step()
+            except Exception as e:
+                logging.exception("phase_correction: cleanup step failed")
+                if first is None:
+                    first = e
+        if first is not None and raising:
+            raise first
+
+    def cruise(self, m, v, sgn, delta):
+        """Constant speed cruise of motor m at v (motor mm/s)."""
+        u = m.u[:2]
+        un = m.un
+        c = self.center[:2]
+        s0 = c - u * sgn * delta / 2.0
+        s1 = c + u * sgn * delta / 2.0
+        th = self.toolhead
+        th.manual_move([float(s0[0]), float(s0[1]), None], self.travel_speed)
+        th.dwell(SETTLE)
+        th.wait_moves()
+        tx0 = self.tx_bytes(m)
+        client = m.chip.start_internal_client()
+        cs, stop_cs = self.poll_current(m)
+        try:
+            try:
+                th.dwell(SETTLE)
+                th.set_max_velocities(None, m.accel * un, None, None)
+                th.manual_move([float(s1[0]), float(s1[1]), None], v * un)
+                th.dwell(SETTLE)
+            finally:
+                client.finish_measurements()
+                th.set_max_velocities(None, self.travel_accel, None, None)
+            th.wait_moves()
+        finally:
+            stop_cs()
+        tx1 = self.tx_bytes(m)
+        samples = client.get_samples()
+        if not samples or len(samples) < 50:
+            raise self.gcmd.error("no accelerometer samples from [%s]"
+                                  % m.chip_name)
+        arr = np.array([(s[0], s[1], s[2], s[3]) for s in samples])
+        arr = arr[np.argsort(arr[:, 0], kind="stable")]
+        t = arr[:, 0]
+        stepper = m.st.stepper
+        mcu = np.array([stepper.get_past_mcu_position(x) for x in t],
+                       dtype=float)
+        ref = m.st.reference()
+        sign = m.st.dir_sign()
+        theta = ref[1] + sign * 2.0 * math.pi * (mcu - ref[0]) / \
+            m.st.phases()
+        pos = (mcu - mcu[0]) * stepper.get_step_dist()
+        acc = (arr[:, 1] * u[0] + arr[:, 2] * u[1]) / np.linalg.norm(u)
+        cap = CaptureData(t, acc, theta, pos)
+        cap.cs = cs
+        cap.tx_bytes = (tx1 - tx0) if tx0 is not None and tx1 is not None \
+            else None
+        m.fs = cap.fs
+        return cap
+
+    def poll_current(self, m):
+        """Read the driver's actual current scale (CS_ACTUAL, lowered by
+        CoolStep) while the motor moves: ([(print_time, cs)], stop)."""
+        out = []
+        tmc = m.st.tmc
+        if not has_field(tmc, "cs_actual"):
+            return out, lambda: None
+        reactor = self.printer.get_reactor()
+        mcu = m.st.stepper.get_mcu()
+
+        def poll(eventtime):
+            try:
+                val = tmc.mcu_tmc.get_register("DRV_STATUS")
+            except self.printer.command_error:
+                return reactor.NEVER
+            now = reactor.monotonic()
+            out.append((mcu.estimated_print_time(now),
+                        tmc.fields.get_field("cs_actual", val)))
+            return now + CS_POLL
+        timer = reactor.register_timer(poll, reactor.NOW)
+        return out, lambda: reactor.unregister_timer(timer)
+
+    def current_scale(self, m, v, cap, idx):
+        """[lowest, median] CS_ACTUAL inside the cruise window (None if not
+        read); remembers the lowest per stepper and speed."""
+        t0, t1 = cap.t[idx[0]], cap.t[idx[-1]]
+        xs = sorted(c for t, c in getattr(cap, "cs", []) if t0 <= t <= t1)
+        if not xs:
+            return None
+        key = (m.name, v)
+        self.cs_min[key] = min(self.cs_min.get(key, xs[0]), xs[0])
+        return [xs[0], xs[len(xs) // 2]]
+
+    def current_note(self):
+        """Console note if CoolStep lowered a motor's current below IRUN
+        during the measurement, else None."""
+        low = []
+        for n in self.names:
+            tmc = self.pc.steppers[n].tmc
+            if not has_field(tmc, "irun"):
+                continue
+            irun = tmc.fields.get_field("irun")
+            pts = sorted((v, c) for (s, v), c in self.cs_min.items()
+                         if s == n and c < irun)
+            if pts:
+                low.append("%s %s (of %d)" % (n, ", ".join(
+                    "%d at %g mm/s" % (c, v) for v, c in pts), irun))
+        if not low:
+            return None
+        return ("note: CoolStep lowered the coil current while measuring: "
+                "CS_ACTUAL %s. The motor error changes with the current; "
+                "see docs/troubleshooting.md (CoolStep)" % "; ".join(low))
+
+    def tx_bytes(self, m):
+        """Bytes sent to the motor's MCU so far, from the MCU's serial
+        statistics text - the cost of the correction in host->MCU traffic
+        (queue_step messages).  None if the text has no bytes_write."""
+        mcu = m.st.stepper.get_mcu()
+        txt = mcu.stats(self.printer.get_reactor().monotonic())[1]
+        for part in txt.split():
+            if part.startswith("bytes_write="):
+                try:
+                    return int(part.split("=", 1)[1])
+                except ValueError:
+                    return None
+        return None
+
+    def lockin(self, m, cap, v, hs):
+        # cruise = samples at the commanded speed.  The speed comes from the
+        # step position, averaged over at least half an electrical period:
+        # at low speed a short window sees few steps (quantization) and the
+        # correction's own velocity ripple, and no sample would pass
+        vel = cap.velocity(max(VEL_HALF_WINDOW, 0.5 * m.period / v))
+        ok = np.flatnonzero(np.abs(np.abs(vel) - v) < 0.02 * v)
+        if len(ok) < 40:
+            raise self.gcmd.error("cruise too short (%d samples)" % len(ok))
+        k = int(0.1 * len(ok))
+        idx = ok[k: len(ok) - k]
+        cap.cs_scale = self.current_scale(m, v, cap, idx)
+        a = cap.acc[idx]
+        th = cap.theta[idx]
+        out = {h: 2.0 * np.mean(a * np.exp(-1j * h * th)) for h in hs}
+        fe = v / m.period
+        noise = [abs(2.0 * np.mean(a * np.exp(-1j * q * th)))
+                 for q in NOISE_ORDERS if q * fe <= m.fmax()] or [0.0]
+        return out, float(np.sqrt(np.mean(np.square(noise)))), idx
+
+    def speeds_for(self, m, given, default_fe):
+        if given:
+            speeds = sorted(given)
+        else:
+            speeds = default_speeds(m.period, default_fe)
+        out = []
+        for v in speeds:
+            delta, why = self.plan(m, v)
+            if delta is None:
+                self.info("%s: skipping %.0f mm/s - %s" % (m.name, v, why))
+                continue
+            out.append((v, delta))
+        if not out:
+            raise self.gcmd.error("%s: no usable calibration speed" % m.name)
+        return out
+
+    def write_json(self, prefix, data):
+        try:
+            os.makedirs(self.pc.results_dir, exist_ok=True)
+        except OSError as e:
+            raise self.gcmd.error("cannot create %s: %s"
+                                  % (self.pc.results_dir, e))
+        path = os.path.join(self.pc.results_dir,
+                            "%s-%s.json" % (prefix, self.session))
+        data = dict(data, schema=REPORT_SCHEMA)
+        data.setdefault("type", prefix)
+        data.setdefault("session", self.session)
+        data.setdefault("meta", self.pc.meta())
+        tmp = path + ".tmp"
+        try:
+            with open(tmp, "w") as f:
+                json.dump(_finite_json(data), f, indent=1,
+                          default=_json_fallback,
+                          allow_nan=False)
+            os.replace(tmp, path)
+        except OSError as e:
+            raise self.gcmd.error("cannot write report %s: %s" % (path, e))
+        self.pc.last_report = os.path.basename(path)
+        plot(path)
+        return path
+

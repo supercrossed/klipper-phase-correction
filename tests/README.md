@@ -1,0 +1,101 @@
+# Offline tests
+
+## Unit tests
+
+```bash
+python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
+No Klipper and no numpy needed. They cover the profile parser and limits,
+the report metrics, the calibration models, the microstep table encoder and
+the run-time table writer (with a mocked driver).
+
+## Stock equivalence and Kalico vs Klipper
+
+`run_platform.sh` runs Klipper in batch mode (`klippy.py -o`, no hardware)
+and decodes the generated MCU step streams. Each test G-code runs on two
+firmware trees, for example stock Kalico and mainline Klipper, four times:
+
+* **on**: the plugin with the correction enabled (debug tables and a fixed
+  angle reference, `PHASE_CORRECTION_TABLE` / `REF`);
+* **zero**: the same with all table magnitudes 0. The correction attaches,
+  flushes and compresses the step stream exactly like "on", only without a
+  shift, so on − zero is the correction alone;
+* **off**: the same G-code with ENABLE replaced by DISABLE;
+* **stock**: a config without `[phase_correction]`, the plugin commands
+  replaced by `M400`.
+
+| test | G-code |
+|---|---|
+| `stock` | moves only, no correction commands |
+| `skp` | correction + `SET_KINEMATIC_POSITION` mid-run |
+| `is` | correction + `SET_INPUT_SHAPER` changes and shaping off |
+| `dis` | `DISABLE`/`ENABLE` between moves |
+| `fm` | `FORCE_MOVE` between moves (not run by default) |
+
+It fails when, on either tree:
+
+* **off is not bit-identical to stock** (step clocks and directions);
+* on and zero differ in step count or net travel;
+* the correction has no effect (the plugin refused to attach, a layout
+  check failed) or, in the `stock` test, any effect;
+* the on − zero step-time delta differs between the trees by more than
+  10 %.
+
+Why "zero" and not "off" as the reference for the correction: mainline
+Klipper's step generation depends slightly on where it is flushed (a
+correction switched on or off flushes it). The result differs by a few
+step pairs at standstill and by nanoseconds, the net travel is the same;
+Kalico is not affected. With "zero" both runs flush at the same points.
+
+The plugin must be linked into both trees (`install.sh` with
+`KLIPPER_PATH=`). `h723.dict` (the MCU data dictionary) and `batch.cfg` (a
+CoreXY batch-mode config without hardware) are included.
+
+```bash
+A=~/kalico-pc-test B=~/klipper-mainline tests/run_platform.sh [tests...]
+```
+
+Klipper's batch mode occasionally exits before a large serial output file is
+completely written; the dense step stream of the corrected steppers (~85k
+messages) makes this more likely. The run then misses its last moves, which
+looks like lost steps. It is a race in batch mode only: the same run repeated
+is complete, and on a real printer the MCU flow control is different.
+`run_platform.sh` detects a truncated file (the motor-off commands sent at
+exit are missing) and retries. The test G-code also ends with a 3 s dwell.
+
+Record: before the plugin, the private firmware-fork prototype was the
+reference; on 2026-11-30 the plugin's step streams matched it exactly in
+all five tests (except the FORCE_MOVE steps, which the plugin deliberately
+does not correct).
+
+Result on 2026-12-04, Kalico 122c70c and Klipper e6c3e65, all five
+tests: off bit-identical to stock on both trees; on − zero delta rms
+9.0–13.2 µs, the trees within 0.2 % of each other; step counts and net
+travel unchanged. The decoded step streams of v0.8.0 are identical to
+those of v0.7.2.
+
+## Nightly check against upstream
+
+The plugin depends on internal C structures and Python APIs of the
+Klipper/Kalico host code, so an upstream change can break it silently.
+`nightly.sh` updates Klipper `master` and Kalico `main` in a cache directory
+(`~/.cache/phase-correction-nightly`), links its own copy of the plugin into
+each (the printer's installation is not touched), and runs the unit tests
+(`tests/test_*.py`) and `run_platform.sh` on both. The cache checkouts are hard-reset
+and cleaned on every run: an overridden `CACHE=` must be a disposable
+directory whose name contains `nightly`. `run_platform.sh` fails on the conditions
+listed above.
+
+```bash
+tests/nightly.sh                  # now
+# cron, skipped while printing, low priority:
+30 3 * * * $HOME/klipper-phase-correction/tests/nightly.sh --cron
+```
+
+Result: `last.txt` (date, OK/FAIL, upstream commits), `history.txt` and,
+with `--cron`, `last.log` in the cache directory (a manual run logs to the
+terminal). Exit code 0 = OK, 1 = FAIL, 2 = skipped (printer busy).
+`NOTIFY_CMD` is called with the result line when the result changes.
+`NO_PRINTER=1` skips the "printer busy" check on a host without Moonraker;
+`PY=` selects the Python interpreter.

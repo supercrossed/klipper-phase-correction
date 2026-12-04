@@ -1,0 +1,132 @@
+# How it works
+
+## The motor error
+
+A hybrid stepper with a microstepping driver should turn by exactly the
+commanded electrical angle θ. In practice the rotor angle differs by a
+periodic error e(θ):
+
+* **detent torque** and magnetic non-linearity: mostly 4th-harmonic per
+  full step, i.e. H4 of the electrical cycle;
+* **current-waveform errors** from the driver's sine table, chopper and
+  back-EMF: H1, H2, H4;
+* **load angle**: the rotor lags with speed and load, so the error's phase
+  and size change with speed.
+
+On the belt this is a µm-level ripple. Its frequency is h·v/P, where P is
+the electrical period: 4 full steps, 0.8 mm for a 1.8° motor with 40 mm
+rotation distance. At 40 mm/s, H1 is 50 Hz. That is where many frames
+resonate, so a small motor error is amplified into several µm of toolhead
+vibration and visible bands on walls.
+
+Units used throughout: H*h* has *h* cycles per electrical period (H4 = one
+per full step). Corrections are electrical angle in radians:
+1 rad = P/2π of belt = 127 µm at P = 0.8 mm, so 10 mrad = 0.57° = 1.3 µm.
+Vibration values (µm) are the amplitude of the toolhead displacement along
+the motor's direction of travel, measured at the accelerometer
+(acceleration divided by (2πf)²); "RSS" sums harmonics or speeds as root
+sum of squares.
+
+## Prusa's phase stepping
+
+Prusa's Buddy firmware (XL, CORE One) drives the TMC2130 coils directly
+in XDIRECT mode. It adds a correction to the commanded angle:
+
+    θ' = θ + Σ_h mag_h · sin(h·θ + pha_h)          (per direction)
+
+The correction is calibrated with the accelerometer:
+
+1. A speed sweep finds the speed where each harmonic is strongest.
+2. A phase and magnitude search finds the values that minimise it.
+
+Prusa calibrates harmonics 2 and 4, with one (mag, pha) pair per direction,
+speed-independent.
+
+## This plugin
+
+Normal Klipper motion uses STEP/DIR: the driver generates the coil
+waveform, and the host controls **STEP timing**. Shifting
+the motor position by `shift/k` mm, where k = 2π/P, moves the electrical
+angle by `shift` radians. So the same correction is applied as a position
+shift:
+
+    position(t) = kinematics(t) + gain(|v|) · Σ_h mag_h,dir(|v|) · sin(h·θ + pha_h,dir(|v|)) / k
+    θ           = θ0 + k · (motor position − origin)
+
+Differences from Prusa:
+
+* **No coil current control.** The driver still generates the currents
+  from its own sine table (MSLUT); only the timing of the STEP pulses
+  changes. The corrected angle is therefore quantized to microsteps
+  (1.4° electrical at 64 µsteps; stored corrections are 0.1–2° on the test
+  printer): the
+  correction moves the moment each microstep is taken, and the motor's
+  inductance and inertia smooth the result. The current amplitude cannot
+  be shaped. Strictly speaking this is step-timing phase correction, not
+  phase stepping.
+* **Speed tables.** Driving through the driver's own current loop
+  (STEP/DIR) has speed-dependent lag, so mag and pha are tables over speed,
+  up to 16 points per direction and harmonic, linearly interpolated.
+* **More harmonics.** The default is 1, 2, 4, 8. H1 and H2 dominate on the
+  tested Trident, each where it crosses the ~50 Hz frame resonance (H1 at
+  40 mm/s, H2 at 20 mm/s).
+* **Influence-coefficient calibration** instead of a 1D search. Four runs
+  per speed and direction identify every harmonic at once, with SNR
+  gating; one to four more measure and refine the result. It is faster
+  and self-checking.
+* **Zero at low speed.** The correction fades in from 2 to 10 mm/s
+  (2.5–12.5 Hz electrical). At standstill the shift is exactly zero, so
+  `SET_KINEMATIC_POSITION` and enable/disable never cause a position jump,
+  and slow probing is unaffected. A fast homing move is corrected like any
+  move: the endstop triggers up to the size of the stored correction
+  earlier or later (5–9 µm on the test printer), the same every time.
+  Direction tables are blended within ±10 mm/s.
+
+## Architecture: why no firmware fork is needed
+
+Kalico and Klipper (v0.14+) generate steps in C. Each stepper's `syncemitter` holds a
+`stepper_kinematics` object, whose `calc_position_cb` gives the motor
+position at time t. The input shaper already works by wrapping that object.
+
+The plugin:
+
+1. **Compiles `phase_sk.c`** against the installed firmware headers. It
+   provides a wrapper `stepper_kinematics` that calls the real one, input
+   shaper included, and adds the shift.
+2. **Installs the wrapper only in the C syncemitter.** Python, homing,
+   `FORCE_MOVE` and the input shaper keep seeing the stock objects.
+3. **Registers a `motion_queuing` flush callback.** It runs immediately
+   before every step generation and does three things:
+   * re-attaches the wrapper if anything replaced the stepper kinematics
+     (input shaper changes, `FORCE_MOVE`);
+   * mirrors the fields Python may have changed;
+   * recomputes the angle origin from the current MCU position mapping,
+     which homing and `SET_KINEMATIC_POSITION` change.
+4. **Sets the step compression tolerance** of corrected steppers to 2 µs.
+   It is restored to 25 µs when disabled.
+5. **Takes the electrical angle** from the firmware's TMC phase tracking
+   (`get_phase_offset`). That tracking resolves whole microsteps; the
+   plugin adds one MSCNT read for the sub-microstep remainder.
+
+When disabled, or with no calibration, the wrapper is detached and the step
+output is bit-identical to stock. The offline tests compare MCU step streams
+in batch mode (`tests/run_platform.sh`). One footnote for mainline
+Klipper: switching the correction off or on flushes the step generation,
+and Klipper's later step times can then differ from a run without that
+flush by nanoseconds (a few extra step pairs at standstill, the same
+travel); Kalico is not affected.
+
+## Safety properties
+
+* The shift is bounded: Σ mag ≤ 0.195 rad (Prusa's range; 25 µm of belt at
+  a 0.8 mm period) and Σ h·mag ≤ 0.9 keeps the corrected angle monotonic.
+  Calibrated profiles on the test printer use 5–9 µm.
+* The profile fingerprint (driver type, microsteps, interpolation, current,
+  chopper and CoolStep fields, microstep table, step distance, direction)
+  blocks auto-enable for a motor after a driver setup change. It cannot
+  detect a different motor with the same settings.
+* An unknown angle reference, for example before the first motor enable,
+  means no correction.
+* The wrapper struct layout is checked when the wrapper attaches; a
+  mismatch disables the correction. The helper is rebuilt when the
+  firmware headers change.

@@ -1,0 +1,144 @@
+# Installation and updates
+
+Nothing is flashed: the MCU firmware stays as it is. Below, "firmware" means
+the Klipper/Kalico host software (klippy).
+
+## Requirements
+
+* **Kalico v2026.11.00+** or **Klipper v0.14.0+**. Both have the
+  `motion_queuing`/`syncemitter` step generator the plugin attaches to. On
+  older versions Klipper stops at start with "phase_correction: unsupported
+  firmware"; see [hardware.md](hardware.md#firmware).
+* Trinamic drivers with register access (SPI or UART) on the corrected
+  motors, and an accelerometer configured in Klipper.
+* `gcc` on the host. It is already there if Klipper builds its own C helper.
+* `numpy` in the klippy virtualenv, needed for the measurements
+  (calibration, verification, MSLUT calibration). It is the same requirement
+  as Klipper's `SHAPER_CALIBRATE`. If it is missing:
+  `~/klippy-env/bin/pip install numpy` (the virtualenv may have another
+  path on your system; `install.sh` asks Moonraker for the real one).
+* `matplotlib` is optional and draws the PNG graphs of calibration and
+  verification reports: `~/klippy-env/bin/pip install matplotlib`.
+* No other plugins are needed. Shake&Tune, TMC autotune and the rest are
+  optional and independent.
+
+## Install
+
+```bash
+cd ~ && git clone https://github.com/tetsu97/klipper-phase-correction.git && ./klipper-phase-correction/install.sh
+```
+
+Add `--panel` at the end to install the [web panel](web_panel.md) in the
+same step. `install.sh` (run it as the normal user, not root) does this:
+
+1. Checks `gcc` (required) and `numpy` (warns if missing and prints the
+   `pip install` command for Klipper's virtualenv).
+2. Links `phase_correction/` into `klippy/plugins/` on Kalico, or into
+   `klippy/extras/` on Klipper. Like Shake&Tune, it is a single symlink; no
+   tracked Klipper file changes. An existing file, directory or foreign
+   link with that name is never replaced; the script stops and tells you.
+3. Deletes any stale compiled helper. It does **not** restart Klipper.
+4. Adds the `[update_manager phase_correction]` entry to `moonraker.conf`
+   (found through Moonraker; `MOONRAKER_CONF=` overrides it), between
+   marker comments and with a backup of the file, then restarts Moonraker
+   over its API. The entry uses this checkout's path and git remote. If the
+   section already exists, nothing changes. `--no-moonraker` skips this step.
+
+The C helper (`phase_sk-<hash>.so`) is compiled in the plugin directory on
+the first start, in about 2 s, so the user Klipper runs as needs write access
+there. A new one is built automatically when `phase_sk.c` or the
+firmware's headers change, for example after a firmware update.
+
+Use `KLIPPER_PATH=/path/to/klipper ./install.sh` for a non-default location.
+
+Then add the section to `printer.cfg`, at least:
+
+```ini
+[phase_correction]
+steppers: stepper_x, stepper_y
+```
+
+and restart Klipper once, while the printer is idle (`RESTART`, or the
+restart button Mainsail shows after a config change).
+`PHASE_CORRECTION_STATUS` confirms that the section is loaded. See
+[configuration.md](configuration.md) for all options, then follow
+[calibration.md](calibration.md).
+
+## Web panel (optional)
+
+```bash
+~/klipper-phase-correction/web/install-panel.sh
+```
+
+See [web_panel.md](web_panel.md), also for the provisional Mainsail build
+with a dashboard panel.
+
+## Updates
+
+### With Moonraker
+
+`install.sh` adds the entry for you. To add it by hand instead (or with
+`--no-moonraker`), put this in `moonraker.conf` and restart Moonraker. The
+same snippet is in `moonraker-update.conf`. Adapt `path` if your checkout is
+elsewhere, and `managed_services` if your Klipper service has another name.
+
+```ini
+[update_manager phase_correction]
+type: git_repo
+path: ~/klipper-phase-correction
+origin: https://github.com/tetsu97/klipper-phase-correction.git
+primary_branch: main
+channel: dev
+managed_services: klipper
+info_tags:
+  desc=Phase correction (Klipper plugin)
+```
+
+`channel: dev` is the default for git repositories in current Moonraker; it
+is written out because a `stable` or `beta` channel only follows tagged
+releases.
+
+The plugin then appears in Mainsail's update list. Update while the printer
+is idle: Moonraker restarts Klipper afterwards. Moonraker looks for new
+versions by itself only every few weeks (`refresh_interval`); press the
+refresh button in the update manager to look now. If no update shows up,
+see [troubleshooting](troubleshooting.md#updates) (`install.sh --check`).
+
+### By hand
+
+```bash
+cd ~/klipper-phase-correction && git pull
+sudo systemctl restart klipper
+```
+
+Restart the Klipper **service**: the `RESTART` command does not reload the
+plugin's Python code. `install.sh` does not need to be run again. The
+calibration stays valid unless the changelog says otherwise.
+
+## Uninstall
+
+1. Remove the `[phase_correction]` section from `printer.cfg`.
+2. If you put `driver_MSLUT*`, `driver_W*`, `driver_X*` or
+   `driver_START_SIN*` lines from `PHASE_CORRECTION_CALIBRATE_LUT` into a
+   `[tmc...]` section, remove them too: they are driver settings and keep
+   acting without the plugin.
+3. Remove the panels and the link, **before** deleting the checkout (the
+   scripts live in it):
+
+   ```bash
+   ~/klipper-phase-correction/web/install-mainsail-panel.sh -u   # if installed: stock Mainsail back
+   ~/klipper-phase-correction/web/install-panel.sh -u            # if installed
+   ~/klipper-phase-correction/install.sh -u   # link + the update entry it added
+   ```
+
+   `install.sh -u` removes the `[update_manager phase_correction]` entry
+   only if `install.sh` added it (marker comments); an entry you added by
+   hand stays, and the script tells you so.
+4. Restart Klipper (and Moonraker if you removed an entry by hand).
+5. Optional: delete `~/klipper-phase-correction`, the nightly test cron line
+   and `~/.cache/phase-correction-nightly` if you set them up, and the
+   backups `*.bak-phase-correction-*` next to your nginx site file and
+   `moonraker.conf`.
+
+Reports and the profile in `phase_correction/` next to `printer.cfg` are kept;
+delete them by hand if you no longer need them.

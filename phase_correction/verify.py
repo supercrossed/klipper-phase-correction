@@ -1,0 +1,468 @@
+# Phase correction verification: randomised, interleaved runs of two or more
+# "arms" (correction states), paired log ratios against the first arm with
+# repeats as blocks.  Default arms: off, on.
+#   off          correction disabled
+#   on           the loaded tables
+#   h1+h2        the loaded tables restricted to these harmonics (ablation)
+#   zero         a negligible (1e-5 rad) correction: only the wrapper and its
+#                finer step compression, no correction (compression check)
+#   file:NAME    tables of another profile file (e.g. from REFIT OUT=)
+#   lut:h4=E[+h8=E]  correction off, the driver's microstep table is
+#                Klipper's default table plus a static angle offset E rad
+#                (sine phase) - the MSLUT experiment; the original table
+#                (default or custom) is restored afterwards
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import logging
+import math
+import random
+
+import numpy as np
+
+from . import profiles
+from . import mslut
+from . import metrics
+from .actuators import LutActuator, capabilities
+from .measure import (
+    FMAX_FRACTION,
+    Runner,
+    SPEC_EDGES,
+    displacement_um,
+    parse_speeds)
+from .speeds import VER_FE, VER_SEC_PER_RUN
+
+HANN_ENBW = 1.5        # noise bandwidth of the Hann window in FFT bins
+BAND_HZ = (20.0, 1400.0)   # "all vibration": accelerometer band
+MAX_ARMS = 5
+ZERO_MAG = 1e-5        # rad, "zero" arm: wrapper attached, no correction
+
+
+class Verification(Runner):
+    def __init__(self, pc, gcmd):
+        Runner.__init__(self, pc, gcmd)
+        self.given_speeds = parse_speeds(gcmd, "SPEEDS",
+                                         self.cfg["verify_speeds"])
+        self.repeats = gcmd.get_int("REPEATS", 3, minval=2, maxval=10)
+        self.arms = [a.strip().lower() for a in
+                     gcmd.get("ARMS", "off,on").split(",") if a.strip()]
+        if len(self.arms) < 2 or len(set(self.arms)) != len(self.arms) \
+                or len(self.arms) > MAX_ARMS:
+            raise gcmd.error("ARMS: 2..%d distinct arms" % MAX_ARMS)
+        self.luts = {}     # arm -> {h: eps} for "lut:" arms
+        for arm in self.arms:
+            if arm.startswith("lut:"):
+                self.luts[arm] = self.parse_lut(arm, gcmd)
+        self.lut_act = None
+
+    @staticmethod
+    def parse_lut(arm, gcmd):
+        eps = {}
+        try:
+            for part in arm[4:].split("+"):
+                k, v = part.split("=")
+                eps[int(k.strip().lstrip("h"))] = float(v)
+        except ValueError:
+            raise gcmd.error("ARMS %s: use lut:h4=0.008[+h8=-0.002]" % arm)
+        for h, e in eps.items():
+            if h not in mslut.LUT_HARMONICS:
+                raise gcmd.error("ARMS %s: the driver table can only carry "
+                                 "H4/H8" % arm)
+            if not abs(e) <= mslut.LUT_MAX:
+                raise gcmd.error("ARMS %s: |offset| <= %g rad"
+                                 % (arm, mslut.LUT_MAX))
+        return eps
+
+    def arm_tables(self, arm, name):
+        """Tables {d: {h: [...]}} of an arm for one stepper, None = off."""
+        pc = self.pc
+        if arm == "off" or arm.startswith("lut:"):
+            return None
+        cur = pc.store.tables[name]
+        if arm == "on":
+            return {d: {h: list(cur[d][h]) for h in pc.harmonics}
+                    for d in (0, 1)}
+        if arm == "zero":
+            return {d: {h: [(0.0, ZERO_MAG, 0.0)] for h in pc.harmonics}
+                    for d in (0, 1)}
+        if arm.startswith("h"):
+            try:
+                keep = set(int(x.lstrip("h")) for x in arm.split("+"))
+            except ValueError:
+                raise self.gcmd.error("ARMS: bad arm %r (e.g. h1+h2)" % arm)
+            if not keep <= set(pc.harmonics):
+                raise self.gcmd.error("ARMS %s: harmonics must be in %s"
+                                      % (arm, pc.harmonics))
+            t = {d: {h: (list(cur[d][h]) if h in keep else [])
+                     for h in pc.harmonics} for d in (0, 1)}
+            if not profiles.has_tables(t):
+                raise self.gcmd.error("ARMS %s: %s has no table for these "
+                                      "harmonics" % (arm, name))
+            return t
+        if arm.startswith("file:"):
+            path = pc.resolve_file(arm[5:])
+            try:
+                parsed, _ = profiles.parse(profiles.read(path), pc.names,
+                                           pc.harmonics)
+            except profiles.ProfileError as e:
+                raise self.gcmd.error("ARMS %s: %s" % (arm, e))
+            t = parsed[name]["tables"]
+            if not profiles.has_tables(t):
+                raise self.gcmd.error("ARMS %s: no tables for %s"
+                                      % (arm, name))
+            fp = parsed[name]["fingerprint"]
+            diff = profiles.fingerprint_diff(
+                fp, pc.steppers[name].fingerprint()) if fp else \
+                ["no fingerprint"]
+            if diff and not self.gcmd.get_int("FORCE", 0):
+                raise self.gcmd.error(
+                    "ARMS %s: %s was calibrated on another driver setup "
+                    "(%s); FORCE=1 to verify it anyway"
+                    % (arm, name, ", ".join(diff)))
+            return t
+        raise self.gcmd.error("ARMS: unknown arm %r (off, on, h1+h2, zero, "
+                              "file:NAME, lut:h4=E)" % arm)
+
+    @staticmethod
+    def disp_spectrum(cap, idx):
+        """Displacement amplitude spectrum [um] of the cruise part: a sine
+        of peak amplitude X shows as a line of height X.  The lock-in's
+        cruise samples may have gaps (speed ripple outside the tolerance);
+        an FFT needs evenly spaced samples, so it takes the whole span from
+        the first to the last of them."""
+        a = cap.acc[idx[0]:idx[-1] + 1]
+        a = a - a.mean()
+        n = len(a)
+        w = np.hanning(n)
+        A = np.fft.rfft(a * w) / (np.sum(w) / 2)
+        f = np.fft.rfftfreq(n, 1.0 / cap.fs)
+        sel = (f >= SPEC_EDGES[0]) & (f <= cap.fs * FMAX_FRACTION)
+        f = f[sel]
+        return f, np.abs(A[sel]) / (2 * np.pi * f) ** 2 * 1000.0
+
+    @staticmethod
+    def band_disp_um(f, disp, lo=BAND_HZ[0], hi=BAND_HZ[1]):
+        """RMS displacement in the band: line amplitudes -> power (/2),
+        corrected for the window's noise bandwidth (a line spreads over
+        HANN_ENBW bins of power)."""
+        sel = (f >= lo) & (f <= hi)
+        return float(np.sqrt(np.sum(disp[sel] ** 2) / 2 / HANN_ENBW))
+
+    @staticmethod
+    def binned(f, disp):
+        """Mean square line amplitude per log bin (None: no FFT line)."""
+        out = []
+        for lo, hi in zip(SPEC_EDGES[:-1], SPEC_EDGES[1:]):
+            sel = (f >= lo) & (f < hi)
+            out.append(float(np.mean(disp[sel] ** 2)) if sel.any() else None)
+        return out
+
+    def set_arm(self, arm, arm_tabs):
+        """Switch every verified stepper to an arm at a flushed standstill
+        (the enable switch is global, so all of them follow the same arm)."""
+        pc = self.pc
+        if self.lut_act is not None:
+            eps = self.luts.get(arm, {})
+            pc.idle()
+            for n in self.names:
+                self.lut_act.apply_offset(n, eps)
+        if arm == "off" or arm.startswith("lut:"):
+            if pc.enabled:
+                pc.set_enabled(False)
+            return
+        pc.idle()
+        for n in self.names:
+            pc.store.replace(n, arm_tabs[(arm, n)])
+        if not pc.enabled:
+            pc.set_enabled(True)
+
+    def compare(self, rows, name, speeds, metric, ref, arm):
+        """Paired change of arm against ref per speed + overall."""
+        allr, cells = [], []
+        pairs = self.pairs(rows, name, metric, ref, arm)
+        for v in speeds:
+            # repeat = block: average the two directions' log ratios
+            # within a repeat, t interval over repeats
+            per_rep = {k: [math.log(y / x) for x, y in p]
+                       for (k, sv), p in pairs.items() if sv == v}
+            off_v = [x for (k, sv), p in pairs.items() if sv == v
+                     for x, _ in p]
+            on_v = [y for (k, sv), p in pairs.items() if sv == v
+                    for _, y in p]
+            lr = [float(np.mean(x)) for _, x in sorted(per_rep.items())]
+            allr += lr
+            cell = {"speed": v, "pairs": sum(len(x) for x in
+                                             per_rep.values()),
+                    "blocks": len(lr),
+                    "off_um": float(np.mean(off_v)) if off_v else None,
+                    "on_um": float(np.mean(on_v)) if on_v else None,
+                    "change": None, "ci": [None, None]}
+            cell["change"], cell["ci"] = metrics.log_ratio_ci(lr)
+            cells.append(cell)
+        # overall ("typical speed"): geometric mean over speeds and repeats
+        # (equal weight per speed and repeat block)
+        overall = math.exp(float(np.mean(allr))) - 1 if allr else None
+        out = {"cells": cells, "overall": overall}
+        # total (the headline): vibration averaged over log speed, per
+        # repeat block, then mean + t interval of the log ratio; worst/best
+        # speed for the range next to it
+        s = metrics.summarize(cells)
+        if s is not None:
+            out["worst"], out["best"] = s["worst"], s["best"]
+        out["total"] = self.total(rows, name, speeds, metric, ref, arm)
+        return out
+
+    @staticmethod
+    def pairs(rows, name, metric, ref, arm):
+        """{(rep, speed): [(ref value, arm value)]}: both arms measured in
+        the same repeat, speed and direction, both positive - the pairs
+        compare() and total() use."""
+        val = {}
+        for r in rows:
+            if r["stepper"] == name and r["arm"] in (ref, arm):
+                val[(r["rep"], r["speed"], r["dir"], r["arm"])] = r[metric]
+        out = {}
+        for (k, v, sgn, a), x in val.items():
+            if a != ref:
+                continue
+            y = val.get((k, v, sgn, arm))
+            if y is not None and x > 0 and y > 0:
+                out.setdefault((k, v), []).append((x, y))
+        return out
+
+    @classmethod
+    def total(cls, rows, name, speeds, metric, ref, arm):
+        lr, offs, ons = [], [], []
+        pairs = cls.pairs(rows, name, metric, ref, arm)
+        for k in sorted({k for k, _ in pairs}):
+            sp = [v for v in speeds if (k, v) in pairs]
+            off = metrics.log_avg(sp, [float(np.mean(
+                [x for x, _ in pairs[(k, v)]])) for v in sp])
+            on = metrics.log_avg(sp, [float(np.mean(
+                [y for _, y in pairs[(k, v)]])) for v in sp])
+            if off and on and off > 0 and on > 0:
+                lr.append(math.log(on / off))
+                offs.append(off)
+                ons.append(on)
+        out = {"change": None, "ci": [None, None], "off_um": None,
+               "on_um": None}
+        if not lr:
+            return out
+        out["change"], out["ci"] = metrics.log_ratio_ci(lr)
+        out.update(off_um=float(np.mean(offs)), on_um=float(np.mean(ons)))
+        return out
+
+    def run(self):
+        self.check_ready()
+        plans, arm_tabs = self.prepare()
+        rows, spec = self.measure_arms(plans, arm_tabs)
+        self.finish(plans, rows, spec)
+
+    def prepare(self):
+        """Checks and plan: ({stepper: [(speed, delta)]}, {(arm, stepper):
+        tables or None})."""
+        pc = self.pc
+        pc.check_profile()
+        arms = self.arms
+        for n in self.names:
+            if not pc.store.has(n):
+                raise self.gcmd.error("%s has no calibration to verify "
+                                      "(use STEPPER=)" % n)
+            if not pc.admitted(n):
+                raise self.gcmd.error(
+                    "%s: profile does not match the driver setup (%s) - "
+                    "recalibrate or PHASE_CORRECTION_ENABLE FORCE=1 first"
+                    % (n, ", ".join(pc.profile_problems.get(n, []))))
+            if pc.steppers[n].reference() is None:
+                raise self.gcmd.error("%s: no valid electrical angle" % n)
+        arm_tabs = {(a, n): self.arm_tables(a, n)
+                    for a in arms for n in self.names}
+        for (a, n), t in arm_tabs.items():
+            if t is not None:
+                try:
+                    profiles.check_limits(t, pc.harmonics, "%s %s" % (a, n))
+                except profiles.ProfileError as e:
+                    raise self.gcmd.error(str(e))
+        if self.luts:
+            for n in self.names:
+                why = capabilities(pc.steppers[n]).get("lut_static")
+                if why is not True:
+                    raise self.gcmd.error("ARMS lut: %s: %s" % (n, why))
+            self.lut_act = LutActuator(pc, self.names)
+            for n in self.names:
+                for arm, eps in self.luts.items():
+                    try:
+                        mslut.table(eps)
+                    except ValueError as e:
+                        raise self.gcmd.error("ARMS %s: %s" % (arm, e))
+        plans = {n: self.speeds_for(self.motors[n], self.given_speeds,
+                                    VER_FE) for n in self.names}
+        return plans, arm_tabs
+
+    def measure_arms(self, plans, arm_tabs):
+        """All runs, arms and cells in random order; the tables and the
+        on/off state are restored afterwards.  -> (rows, spectrum sums)"""
+        pc = self.pc
+        arms, ref = self.arms, self.arms[0]
+        was_enabled = pc.enabled
+        saved = pc.store.snapshot(self.names)
+        rng = random.Random()
+        rows = []
+        n_runs = sum(len(p) for p in plans.values()) * 2 * len(arms) \
+            * self.repeats
+        self.info("phase correction verification: arms %s (vs %s), %d runs, "
+                  "about %.0f min" % (", ".join(arms[1:]), ref, n_runs,
+                                      n_runs * VER_SEC_PER_RUN / 60.0))
+        spec = {}    # (name, speed, arm) -> (sums, counts) per bin
+        self.progress_start("verification", n_runs)
+        ok = False
+        try:
+            self.begin()
+            for name in self.names:
+                m = self.motors[name]
+                hs = list(pc.harmonics)
+                for rep in range(self.repeats):
+                    cells = [(v, dl, s) for v, dl in plans[name]
+                             for s in (1, -1)]
+                    rng.shuffle(cells)
+                    for v, delta, sgn in cells:
+                        order = list(arms)
+                        rng.shuffle(order)
+                        for arm in order:
+                            self.set_arm(arm, arm_tabs)
+                            on = arm != "off"
+                            self.progress(name, v, sgn, on=on, arm=arm,
+                                          repeat=rep + 1,
+                                          repeats=self.repeats,
+                                          speeds=[p[0] for p in
+                                                  plans[name]])
+                            cap = self.cruise(m, v, sgn, delta)
+                            z, nz, idx = self.lockin(m, cap, v, hs)
+                            dh = {h: (displacement_um(z[h], h, v, m.period)
+                                      if m.measurable(h, v) else 0.0)
+                                  for h in hs}
+                            f, disp = self.disp_spectrum(cap, idx)
+                            row = {
+                                "stepper": name, "rep": rep, "speed": v,
+                                "dir": sgn, "arm": arm,
+                                "disp_h": dh,
+                                "disp_harm": math.sqrt(sum(
+                                    x * x for x in dh.values())),
+                                "disp_band": self.band_disp_um(f, disp),
+                                "band_hz": [BAND_HZ[0], round(min(
+                                    BAND_HZ[1], cap.fs * FMAX_FRACTION), 1)],
+                                # harmonics above the accelerometer's band:
+                                # stored as 0 in disp_h, not measured
+                                "out_of_band": [h for h in hs
+                                                if not m.measurable(h, v)],
+                                "tx_bytes": cap.tx_bytes,
+                                # [lowest, median] CS_ACTUAL in the cruise
+                                "cs_actual": cap.cs_scale}
+                            rows.append(row)
+                            sums, cnt = spec.setdefault(
+                                (name, v, arm),
+                                ([0.0] * (len(SPEC_EDGES) - 1),
+                                 [0] * (len(SPEC_EDGES) - 1)))
+                            for i, x in enumerate(self.binned(f, disp)):
+                                if x is not None:
+                                    sums[i] += x
+                                    cnt[i] += 1
+                            self.progress_step({
+                                "m": "ver", "s": name, "v": v, "d": sgn,
+                                "on": on, "arm": arm, "r": rep,
+                                "harm": round(row["disp_harm"], 3),
+                                "band": round(row["disp_band"], 3)})
+                    self.info("%s repeat %d/%d done" % (name, rep + 1,
+                                                        self.repeats))
+            ok = True
+        finally:
+            def restore():
+                for n in self.names:
+                    if self.lut_act is not None:
+                        try:
+                            self.lut_act.restore(n)
+                        except Exception:
+                            logging.exception("phase_correction: restore "
+                                              "MSLUT %s", n)
+                            pc.fatal("could not restore the microstep table "
+                                     "of %s after verification - restart "
+                                     "Klipper" % n)
+                    try:
+                        pc.store.restore({n: saved[n]})
+                    except Exception:
+                        logging.exception("phase_correction: restore %s", n)
+                        pc.fatal("could not restore the tables of %s after "
+                                 "verification - restart Klipper" % n)
+            self.cleanup([pc.idle, restore,
+                          lambda: pc.set_enabled(was_enabled), self.end], ok)
+        return rows, spec
+
+    def finish(self, plans, rows, spec):
+        """Paired comparison of every arm against the reference arm,
+        report and summary."""
+        pc = self.pc
+        arms, ref = self.arms, self.arms[0]
+
+        def pct(x):
+            return "%+.0f%%" % (100 * x) if x is not None else "n/a"
+        lines = []
+        by_arm = {}       # every arm vs ref
+        for name in self.names:
+            speeds = [v for v, _ in plans[name]]
+            for arm in arms[1:]:
+                res = {metric: self.compare(rows, name, speeds, metric, ref,
+                                            arm)
+                       for metric in ("disp_harm", "disp_band")}
+                by_arm.setdefault(arm, {})[name] = res
+                head = "%s: %s" % (name, "" if arms == ["off", "on"]
+                                   else "%s vs %s: " % (arm, ref))
+                th, tb = res["disp_harm"]["total"], res["disp_band"]["total"]
+                if th["change"] is not None and "worst" in res["disp_harm"]:
+                    w, bst = res["disp_harm"]["worst"], res["disp_harm"]["best"]
+                    lines.append(
+                        "%smotor vibration %s (average over %g-%g mm/s "
+                        "%.2f -> %.2f um; per speed %s .. %s, weakest %g "
+                        "mm/s; typical speed %s), all vibration >=20 Hz %s"
+                        % (head, pct(th["change"]), speeds[0], speeds[-1],
+                           th["off_um"], th["on_um"], pct(w["change"]),
+                           pct(bst["change"]), w["speed"],
+                           pct(res["disp_harm"]["overall"]),
+                           pct(tb["change"])))
+                else:
+                    lines.append("%sno valid pairs" % head)
+                for c in res["disp_harm"]["cells"]:
+                    if c["change"] is None:
+                        lines.append("  %5.0f mm/s: no valid pairs"
+                                     % c["speed"])
+                        continue
+                    lines.append("  %5.0f mm/s: %.2f -> %.2f um (%s [%s, %s])"
+                                 % (c["speed"], c["off_um"], c["on_um"],
+                                    pct(c["change"]), pct(c["ci"][0]),
+                                    pct(c["ci"][1])))
+        spectra = {}
+        for name in self.names:
+            speeds = [v for v, _ in plans[name]]
+            per_arm = {}
+            for arm in arms:
+                per_arm[arm] = []
+                for v in speeds:
+                    sums, cnt = spec.get((name, v, arm), ([], []))
+                    per_arm[arm].append(
+                        [round(math.sqrt(x / c), 5) if c else None
+                         for x, c in zip(sums, cnt)])
+            spectra[name] = {
+                "edges": [round(float(e), 2) for e in SPEC_EDGES],
+                "speeds": speeds, "period_mm": self.motors[name].period,
+                "harmonics": list(pc.harmonics),
+                "arms": per_arm}
+        try:
+            path = self.write_json("verify", {
+                "rows": rows, "spectra": spectra,
+                "repeats": self.repeats, "arms": arms, "reference": ref,
+                "by_arm": by_arm})
+            lines.append("report %s (+ .png)" % path)
+        except self.printer.command_error as e:
+            lines.append("report NOT WRITTEN (%s)" % e)
+        note = self.current_note()
+        if note:
+            lines.append(note)
+        self.info("\n".join(lines))
