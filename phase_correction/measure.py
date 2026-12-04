@@ -732,7 +732,10 @@ class Runner:
             raw_path = os.path.join(self.pc.results_dir, "raw-%s-%s.npz"
                                     % (prefix, self.session))
             try:
-                self.raw.write(raw_path, prefix, self.session, data["meta"])
+                # in a thread: compressing it in the reactor stalls klippy
+                # for seconds (MCU clock sync lost -> "Timer too close")
+                self.raw.write(raw_path, prefix, self.session, data["meta"],
+                               background=True)
                 data["raw"] = {"file": os.path.basename(raw_path),
                                "strokes": len(self.raw.cruises),
                                "truncated": self.raw.truncated}

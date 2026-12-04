@@ -146,6 +146,31 @@ class Raw(unittest.TestCase):
         self.assertAlmostEqual(float(data[2]["acc"][0, 1]), 2.0)
         self.assertAlmostEqual(float(data[1]["theta"][0]), 3.0)
 
+    def test_background_write(self):
+        # written in a thread (the reactor must not stall); same file
+        st = raw.RawStore()
+        t = np.arange(1000) / FS
+        st.add({"stepper": "stepper_x", "speed": 40.0, "dir": 1}, t,
+               np.ones((1000, 3)), t, t)
+        with tempfile.TemporaryDirectory() as d:
+            path = st.write(os.path.join(d, "raw-calibration-x.npz"),
+                            "calibration", "x", {}, background=True)
+            st.thread.join(30)
+            self.assertFalse(st.thread.is_alive())
+            self.assertFalse(os.path.exists(path + ".tmp"))
+            index, data = raw.load(path)
+        self.assertEqual(index["type"], "calibration")
+        self.assertEqual(len(data[0]["t"]), 1000)
+
+    def test_background_write_error_logged(self):
+        st = raw.RawStore()
+        t = np.arange(10) / FS
+        st.add({"stepper": "stepper_x"}, t, np.ones((10, 3)), t, t)
+        with self.assertLogs(level="ERROR"):
+            st.write("/nonexistent-dir/raw.npz", "verify", "x", {},
+                     background=True)
+            st.thread.join(30)
+
 
 if __name__ == "__main__":
     unittest.main()

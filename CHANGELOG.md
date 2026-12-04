@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.11.3 (2026-12-05)
 
+* **Fix**: `RAW=1` / `keep_raw` could shut the printer down with "Timer
+  too close" at the end of a full calibration: compressing the raw data
+  (~50 MB, ~8 s on a Pi CM4) blocked klippy long enough to lose the MCU
+  clock sync on a 520 MHz MCU. The raw file is now written in a background
+  thread.
 * Web panel: when the axes are not homed, the overview now says so even
   with a calibrated and verified profile (Calibrate, Verify and Live were
   greyed out with the reason only in their tooltips).
