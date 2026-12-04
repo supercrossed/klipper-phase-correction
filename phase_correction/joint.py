@@ -35,7 +35,9 @@ def fit_response(runs):
     runs: [({key: c}, a)] with the correction of every turning motor's
     unknown (key) and the 3-axis lock-in a.  Each key needs at least two
     probe values besides its held value.
-    -> {"a0": C^3, "B": {key: C^3}, "Bm": {key: C^3}, "rms": float}"""
+    -> {"a0": C^3 the response without any correction (the intercept;
+    corrections are absolute), "B": {key: C^3}, "Bm": {key: C^3},
+    "rms": float, "held": {key: c} of the first run}"""
     keys = sorted({k for cs, _ in runs for k in cs}, key=repr)
     X = np.array([[1.0] + [v for k in keys for v in (cs.get(k, 0j),
                                                      np.conj(cs.get(k, 0j)))]
@@ -59,7 +61,7 @@ def solve(tests, current=None, ridge=RIDGE, ties=()):
     """Corrections of all unknowns over all tests.
 
     tests: [{"a0", "B", "Bm", "held", optional "w"}] from fit_response()
-    (a0 is the reading with the held corrections).  current: {key: c}
+    (a0 is the response without correction).  current: {key: c}
     the solution is pulled toward (default: held values).  ties: [(key,
     key)] pulled toward the same value (motors of one AWD belt with the
     same sense: equal tables in their own frames, the split the tests
@@ -75,9 +77,6 @@ def solve(tests, current=None, ridge=RIDGE, ties=()):
         base = np.asarray(t["a0"], dtype=complex).copy()
         for k, B in t["B"].items():
             Bm = t["Bm"][k]
-            h = t["held"].get(k, 0j)
-            # a0 was read with c = h: a = base + B (c - h) + Bm conj(c - h)
-            base -= B * h + Bm * np.conj(h)
             j = 2 * idx[k]
             M[:, j] = B + Bm                 # real part of c
             M[:, j + 1] = 1j * (B - Bm)      # imaginary part of c
@@ -128,7 +127,7 @@ def solve(tests, current=None, ridge=RIDGE, ties=()):
     for t in tests:
         r = np.asarray(t["a0"], dtype=complex).copy()
         for k, B in t["B"].items():
-            d = out[k] - t["held"].get(k, 0j)
-            r += B * d + t["Bm"][k] * np.conj(d)
+            c = out[k]
+            r += B * c + t["Bm"][k] * np.conj(c)
         pred.append(r)
     return out, pred, weak

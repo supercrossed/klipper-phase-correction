@@ -317,6 +317,9 @@ class Runner:
         pc.check_not_printing(gcmd)
         if pc.calibrating is not None:
             raise gcmd.error("phase correction measurement already running")
+        # every cruise of a calibration with its 3-axis lock-in (report
+        # "runs"): replay / analysis of the measuring method offline
+        self.run_log = []
         self.names = pc.get_names(gcmd)
         # motor groups among them: one measurement per group, by its leader
         self.groups = [list(g) for g in pc.groups if g[0] in self.names]
@@ -756,6 +759,28 @@ class Runner:
             xyz * np.exp(-1j * q * th)[:, None], axis=0)) ** 2)) / 3.0
             for q in NOISE_ORDERS if q * fe <= m.fmax()] or [0.0]
         return out, float(np.sqrt(np.mean(noise))), idx
+
+    def log_run(self, m, v, sgn, cap, idx, cs, nz, kind=None, **extra):
+        """Keep one cruise: corrections per stepper {name: {h: c}}, the
+        3-axis lock-in of every measurable harmonic, noise, timing."""
+        hs = [h for h in self.pc.harmonics if m.measurable(h, v)]
+        xyz = np.asarray(cap.xyz, dtype=float)[idx]
+        th = cap.theta[idx]
+        z3 = {str(h): [[round(float(x.real), 6), round(float(x.imag), 6)]
+                       for x in 2.0 * np.mean(
+                           xyz * np.exp(-1j * h * th)[:, None], axis=0)]
+              for h in hs}
+        t = cap.t
+        entry = {"stepper": m.name, "speed": v, "dir": sgn, "kind": kind,
+                 "cs": {s: {str(h): [round(c.real, 7), round(c.imag, 7)]
+                            for h, c in c2.items()} for s, c2 in cs.items()},
+                 "z3": z3, "noise": nz, "u": [float(x) for x in m.u],
+                 "samples": int(len(idx)), "fs": cap.fs,
+                 "t_capture": [float(t[0]), float(t[-1])],
+                 "t_cruise": [float(t[idx[0]]), float(t[idx[-1]])],
+                 "wall": time.time()}
+        entry.update(extra)
+        self.run_log.append(entry)
 
     def axes_report(self):
         """{stepper: axes_verdict()} for the report."""

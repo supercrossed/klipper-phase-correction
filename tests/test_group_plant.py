@@ -90,6 +90,7 @@ def make_cal(pc, plant, leader, member):
     cal = calibrate.Calibration.__new__(calibrate.Calibration)
     cal.pc, cal.hs, cal.axes3d = pc, list(HS), False
     cal.cruise = lambda m, v, sgn, delta, tag=None: None
+    cal.log_run = lambda *a, **k: None
 
     def lockin(m, cap, v, hs, axes=False):
         z = plant.z(pc.store.const, leader, member)

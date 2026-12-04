@@ -28,6 +28,10 @@ from .measure import Motor, displacement_um
 from .speeds import CAL_FE
 
 RUN_SEC = 3.0           # rough time of one cruise incl. positioning
+# a candidate is kept for a harmonic when the sum over all moves improves
+# and no single move/direction gets worse than this (ratio + noise)
+WORSE_RATIO = 1.25
+WORSE_NOISE = 2.0
 SPEED_TOL = 0.02        # motors of a move must run at the same speed
 
 
@@ -69,7 +73,16 @@ class JointCalibration(Calibration):
         for name, d, ref in cands:
             if any(abs(d[0] * e[1] - d[1] * e[0]) < 1e-3 for e in seen):
                 continue        # the same line as an earlier move
-            r = {s: rows[s][0] * d[0] + rows[s][1] * d[1] for s in self.names}
+            r = {s: row[0] * d[0] + row[1] * d[1] for s, row in rows.items()}
+            others = sorted(s for s in r if abs(r[s]) > 1e-3
+                            and s not in self.names)
+            if others:
+                # a motor outside this calibration would move unmodelled
+                self.info("joint: %s left out (%s turn%s too; calibrate "
+                          "without STEPPER= to include it)" % (
+                              name, ", ".join(others),
+                              "s" if len(others) == 1 else ""))
+                continue
             turning = [s for s in self.names if abs(r[s]) > 1e-3]
             if not turning:
                 continue
@@ -96,8 +109,16 @@ class JointCalibration(Calibration):
                 c2 = centers[0].copy()
                 # shifts the phase between the motors by ~90 deg at the
                 # highest harmonic
-                c2[1 if name == "X" else 0] += base.period / (4.0 * hmax)
-                centers.append(c2)
+                i = 1 if name == "X" else 0
+                c2[i] += base.period / (4.0 * hmax)
+                lo, hi = self.limits
+                margin = self.cfg["margin"]
+                if lo[i] + margin <= c2[i] <= hi[i] - margin:
+                    centers.append(c2)
+                else:
+                    self.info("joint: %s second position left out (outside "
+                              "the axis limits minus calibration_margin)"
+                              % name)
             for i, c in enumerate(centers):
                 out.append({"name": name + (" @2" if i else ""), "m": m,
                             "turning": sense, "center": c,
@@ -137,15 +158,17 @@ class JointCalibration(Calibration):
         finally:
             self.center = old
 
-    def one_run(self, t, v, sgn, delta, cs, hs, bare=False):
+    def one_run(self, t, v, sgn, delta, cs, hs, bare=False, kind=None):
         """cs: {stepper: {h: c}} on every turning stepper -> {h: C^3}."""
         self.pc.idle()
         for s, _ in t["turning"]:
             self.pc.store.set_constant(s, cs.get(s, {}))
         cap = self.with_center(t, self.cruise, t["m"], v, sgn, delta, {
             "joint": t["name"]})
-        z, nz, _ = self.lockin3(t["m"], cap, v, hs,
-                                axes=bare and t["diag"])
+        z, nz, idx = self.lockin3(t["m"], cap, v, hs,
+                                  axes=bare and t["diag"])
+        self.log_run(t["m"], v, sgn, cap, idx, cs, nz, kind,
+                     move=t["name"])
         return z, nz
 
     def key(self, s, sense, sgn):
@@ -167,7 +190,8 @@ class JointCalibration(Calibration):
                         probe_sign(self.hs, h) * 2j * math.pi * i / 3)
             bare = p is None and not any(
                 abs(c) > 0 for c2 in held.values() for c in c2.values())
-            z, nz = self.one_run(t, v, sgn, delta, cs, hs, bare)
+            z, nz = self.one_run(t, v, sgn, delta, cs, hs, bare,
+                                 "held" if p is None else "probe")
             noise.append(nz)
             for h in hs:
                 runs[h].append(({k: cs[s][h] for s, k in keys}, z[h]))
@@ -175,6 +199,7 @@ class JointCalibration(Calibration):
         out = {}
         for h in hs:
             f = joint.fit_response(runs[h])
+            f["held_z"] = runs[h][0][1]      # measured with the held state
             f["w"] = 1.0 / max(float(np.linalg.norm(f["a0"])), 3.0 * nz,
                                1e-12)
             f["test"], f["dir"] = t["name"], sgn
@@ -226,36 +251,48 @@ class JointCalibration(Calibration):
                     if abs(c) > CAP.get(h, .02):
                         c = c / abs(c) * CAP.get(h, .02)
                     new[(k, h)] = c
-            # measure the candidate on every move and direction
+            # measure the candidate on every move and direction, against
+            # the state held during the probes (no correction, or the
+            # previous iteration's result)
             before = {h: 0.0 for h in hs}
             after = {h: 0.0 for h in hs}
+            worse = {h: [] for h in hs}
             for t in use:
                 for sgn in (1, -1):
                     keys = {s: self.key(s, sense, sgn)
                             for s, sense in t["turning"]}
                     cs = {s: {h: new.get((k, h), 0j) for h in hs}
                           for s, k in keys.items()}
-                    z, _ = self.one_run(t, v, sgn, plans[t["name"]], cs, hs)
+                    z, _ = self.one_run(t, v, sgn, plans[t["name"]], cs, hs,
+                                        kind="check")
                     for h in hs:
                         f = next(f for f in fits[h] if f["test"] == t["name"]
                                  and f["dir"] == sgn)
-                        b = displacement_um(np.linalg.norm(f["a0"]), h, v,
-                                            t["m"].period)
-                        a = displacement_um(np.linalg.norm(z[h]), h, v,
-                                            t["m"].period)
+                        per = t["m"].period
+                        b = displacement_um(np.linalg.norm(f["held_z"]), h,
+                                            v, per)
+                        a = displacement_um(np.linalg.norm(z[h]), h, v, per)
+                        n_um = displacement_um(nz * 3 ** 0.5, h, v, per)
                         before[h] += b * b
                         after[h] += a * a
+                        if a > WORSE_RATIO * b + WORSE_NOISE * n_um:
+                            worse[h].append("%s%s" % (
+                                t["name"], "+" if sgn > 0 else "-"))
                         report.append({
                             "speed": v, "iteration": it + 1,
                             "test": t["name"], "dir": sgn, "h": h,
+                            "uncorrected_um": displacement_um(
+                                np.linalg.norm(f["a0"]), h, v, per),
                             "before_um": b, "after_um": a,
-                            "noise": nz, "fit_rms": f["rms"]})
+                            "noise": nz, "noise_um": n_um,
+                            "fit_rms": f["rms"]})
             parts = []
             for h in hs:
                 b, a = math.sqrt(before[h]), math.sqrt(after[h])
-                ok = a < b
-                parts.append("H%d %.2f->%.2f%s" % (h, b, a, "" if ok
-                                                   else "(kept)"))
+                ok = a < b and not worse[h]
+                parts.append("H%d %.2f->%.2f%s" % (
+                    h, b, a, "" if ok else "(kept: worse on %s)"
+                    % ", ".join(worse[h]) if worse[h] else "(kept)"))
                 if ok:
                     for (k, hh), c in new.items():
                         if hh == h:
@@ -268,12 +305,26 @@ class JointCalibration(Calibration):
                       "over %d moves x 2 directions)" % (
                           i_speed, n_speeds, v, it + 1, ", ".join(parts),
                           len(use)))
+        # Harmonics are accepted one by one although the candidate ran
+        # with all of them, as in the standard calibration: the lock-in
+        # separates the harmonics, the cross-effect of one harmonic's
+        # correction on another is second order.
         return {kh: c for kh, c in best.items() if kh[1] in hs}, report
 
     # run -------------------------------------------------------------------
     def run(self):
         self.check_ready()
         pc = self.pc
+        if len(self.hs) < len(pc.harmonics):
+            # harmonics not calibrated now keep their tables and get the
+            # current driver fingerprint: only if they were measured on it
+            pc.check_profile()
+            bad = [n for n in self.names if n in pc.profile_problems]
+            if bad:
+                raise self.gcmd.error(
+                    "%s: the saved calibration does not match the driver "
+                    "setup; recalibrate all harmonics (omit HARMONICS=)"
+                    % ", ".join(bad))
         tests = self.plan_tests()
         lead = self.motors[self.leaders[0]]
         plan = self.speeds_for(lead, self.given_speeds, CAL_FE)
@@ -307,6 +358,8 @@ class JointCalibration(Calibration):
                 report += rows
                 for kh, c in sol.items():
                     current[(v,) + kh] = c
+            # inside the restore path: a failure leaves the old tables
+            self.install_joint(current, speeds, saved)
             ok = True
         finally:
             pc.calibrating = None
@@ -322,7 +375,6 @@ class JointCalibration(Calibration):
                              "calibration - restart Klipper")
                     raise
             self.cleanup([pc.idle, restore, pc.idle, self.end], ok)
-        self.install_joint(current, speeds, saved)
         self.finish_joint(current, speeds, tests, report)
 
     def install_joint(self, current, speeds, saved):
@@ -360,6 +412,7 @@ class JointCalibration(Calibration):
         path = pc.save_profile({"calibration": self.session})
         rep = self.write_json("joint", {
             "session": self.session, "harmonics": self.hs,
+            "runs": self.run_log,
             "model": self.model, "center": list(self.center),
             "speeds": speeds, "steppers": list(self.names),
             "moves": [{"name": t["name"], "ref": t["m"].name,

@@ -68,7 +68,7 @@ def make(plant, groups, frames):
     cal.plan = lambda m, v: (10.0, None)
     cal.with_center = lambda t, fn, *a: fn(*a)
 
-    def one_run(t, v, sgn, delta, cs, hs, bare=False):
+    def one_run(t, v, sgn, delta, cs, hs, bare=False, kind=None):
         return plant(t, sgn, cs), 1e-4
     cal.one_run = one_run
     return cal
@@ -147,11 +147,12 @@ class JointAtSpeed(unittest.TestCase):
             if awd else {}
         return names, tests, gains, (fixed, belt), groups, frames
 
-    def check(self, awd):
+    def check(self, awd, iterations=1):
         names, tests, gains, phases, groups, frames = self.corexy(awd)
         err = errors(names)
         plant = plant_of(err, gains, *phases)
         cal = make(plant, groups, frames)
+        cal.iterations = iterations
         sol, report = cal.at_speed(V, tests, {}, 1, 1)
         # per move and direction: the steppers' constant corrections
         worst = 0.0
@@ -169,6 +170,14 @@ class JointAtSpeed(unittest.TestCase):
         worst, sol, report, lines = self.check(False)
         self.assertLess(worst, 0.02, lines)
         self.assertTrue(all(r["after_um"] < r["before_um"] for r in report))
+
+    def test_two_iterations(self):
+        # the second pass probes around the first result and is judged
+        # against it: it must not undo the first pass
+        w1, _, _, _ = self.check(False, 1)
+        w2, _, report, lines = self.check(False, 2)
+        self.assertLess(w2, max(w1, 0.02), lines)
+        self.assertEqual(sorted(set(r["iteration"] for r in report)), [1, 2])
 
     def test_corexy_awd(self):
         worst, sol, _, lines = self.check(True)
@@ -210,6 +219,8 @@ def planner(rows, leaders, names, positions=1):
     cal.tests_kinds, cal.positions = {"diag", "axes"}, positions
     cal.accel, cal.machine_accel = 4000.0, 10000.0
     cal.center = np.array([150.0, 150.0, 20.0])
+    cal.limits = ([0.0, 0.0, 0.0], [300.0, 300.0, 250.0])
+    cal.cfg = {"margin": 10.0}
     cal.lines = []
     cal.info = cal.lines.append
     cal.motors = {}

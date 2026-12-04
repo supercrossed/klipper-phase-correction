@@ -150,6 +150,16 @@ class Joint(unittest.TestCase):
             self.assertAlmostEqual(abs(c[k] + err[k]), 0, delta=2e-3 * abs(err[k]))
         self.assertEqual(weak, [])
 
+    def test_held_nonzero(self):
+        # a second iteration probes around the first solution: the
+        # intercept is the uncorrected response, corrections absolute
+        tests, err = self.corexy((0.0, 1.3))
+        held = {k: -e * 0.7 for k, e in err.items()}
+        c, _, _ = calibrate(tests, err, held=held)
+        for k in err:
+            self.assertAlmostEqual(abs(c[k] + err[k]), 0,
+                                   delta=2e-3 * abs(err[k]))
+
     def test_corexy_axis_moves_only(self):
         # without the diagonals the two positions separate the motors
         tests, err = self.corexy((0.0, 1.3))

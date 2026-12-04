@@ -90,8 +90,9 @@ class Calibration(Runner):
         for name in m.members:
             self.pc.store.set_constant(name, m.member_cs(name, cs))
 
-    def run_at(self, m, v, sgn, delta, cs, active):
-        """One cruise with the correction cs applied; lock-in of active."""
+    def run_at(self, m, v, sgn, delta, cs, active, kind=None):
+        """One cruise with the correction cs applied; lock-in of active.
+        kind: probe / check / refine (run log)."""
         self.pc.idle()
         self.set_group(m, cs)
         cap = self.cruise(m, v, sgn, delta, tag={"cs": {
@@ -100,6 +101,7 @@ class Calibration(Runner):
         bare = not any(abs(c) > 0 for c in cs.values())
         lock = self.lockin3 if self.axes3d else self.lockin
         z, nz, idx = lock(m, cap, v, active, axes=bare)
+        self.log_run(m, v, sgn, cap, idx, {m.name: cs}, nz, kind)
         return z, nz
 
     def point(self, m, v, sgn, delta, base=None, d0=None, targets=None):
@@ -122,7 +124,7 @@ class Calibration(Runner):
         for k in range(4):
             cs = dict(held)
             cs.update({h: base.get(h, 0j) + probes[h][k] for h in fit})
-            z, nz = self.run_at(m, v, sgn, delta, cs, fit)
+            z, nz = self.run_at(m, v, sgn, delta, cs, fit, "probe")
             noise.append(nz)
             for h in fit:
                 zs[h].append(z[h])
@@ -140,8 +142,8 @@ class Calibration(Runner):
                 dirs[h] = e
                 zs[h] = [project(z, e) for z in zs[h]]
 
-        def run(cs):
-            z, _ = self.run_at(m, v, sgn, delta, cs, fit)
+        def run(cs, kind):
+            z, _ = self.run_at(m, v, sgn, delta, cs, fit, kind)
             return {h: project(z[h], dirs[h]) for h in fit} if dirs else z
         res, c1 = {}, dict(held)
         for h in fit:
@@ -167,7 +169,7 @@ class Calibration(Runner):
                                     for x in dirs[h]]
             c1[h] = c if why is None else 0j
         # r1: measure the fitted correction
-        z1 = run(c1)
+        z1 = run(c1, "check")
 
         def rss(z):
             return sum(displacement_um(z[h], h, v, m.period) ** 2
@@ -192,7 +194,7 @@ class Calibration(Runner):
                         refine.append(h)
             if not refine:
                 break
-            z = run(nxt)
+            z = run(nxt, "refine")
             if rss(z) >= rss(best_z):
                 break
             best_c, best_z = nxt, z
@@ -415,6 +417,7 @@ class Calibration(Runner):
         try:
             rep = self.write_json("calibration", {
                 "session": self.session, "harmonics": self.hs,
+                "runs": self.run_log,
                 "model": self.model,
                 "center": list(self.center), "accel": self.accel,
                 "groups": {n: self.motors[n].members for n in self.leaders

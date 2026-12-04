@@ -81,6 +81,7 @@ def make_cal(pc, z, axes3d, noise_level):
     cal = calibrate.Calibration.__new__(calibrate.Calibration)
     cal.pc, cal.hs, cal.axes3d = pc, list(HS), axes3d
     cal.cruise = lambda m, v, sgn, delta, tag=None: None
+    cal.log_run = lambda *a, **k: None
     u = np.array(U) / np.linalg.norm(U)
 
     def lockin3(m, cap, v, hs, axes=False):
@@ -166,3 +167,36 @@ class Axes3d(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(np is None, "numpy needed")
+class RunLog(unittest.TestCase):
+    def test_log_run_entry(self):
+        import json
+
+        class Cap:
+            pass
+        fs, n = 3200.0, 3200
+        cap = Cap()
+        cap.t = np.arange(n) / fs
+        cap.fs = fs
+        cap.theta = 2 * np.pi * 50.0 * cap.t
+        u = np.array(U) / np.linalg.norm(U)
+        sig = 0.3 * np.cos(4 * cap.theta + 0.5)
+        cap.xyz = np.outer(sig, u)
+        r = calibrate.Calibration.__new__(calibrate.Calibration)
+        r.run_log = []
+
+        class P:
+            harmonics = HS
+        r.pc = P()
+        m = motor()
+        idx = np.arange(100, n - 100)
+        r.log_run(m, V, 1, cap, idx, {"stepper_x": {4: 0.01j}}, 1e-3,
+                  "probe")
+        e = r.run_log[0]
+        json.dumps(e, allow_nan=False)
+        z = complex(*e["z3"]["4"][0]) * u[0] + complex(*e["z3"]["4"][1]) * u[1]
+        self.assertAlmostEqual(abs(z), 0.3, places=2)
+        self.assertEqual(e["kind"], "probe")
+        self.assertEqual(e["cs"]["stepper_x"]["4"], [0.0, 0.01])
