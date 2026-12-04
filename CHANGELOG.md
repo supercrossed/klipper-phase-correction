@@ -1,15 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (2026-12-04)
 
-* New README: banner, result graph, "how it works" infographic,
-  compatibility table, test checklist and FAQ. The measurement details,
-  repeatability and test coverage moved to the new
-  [docs/results.md](docs/results.md); the full comparison with phase
-  stepping and the remaining safety notes to
-  [docs/how_it_works.md](docs/how_it_works.md).
-* `tools/readme_figures.py` regenerates the README figures from a
-  verification report.
+New tools for checking a setup; the correction itself is unchanged.
+Profiles (version 2) and reports (`schema` 3) stay compatible; reports get
+new optional fields (`accel_rates`, `axes_check`, `raw`).
+
 * **`PHASE_CORRECTION_LIVE`**: one motor at one speed, strokes back and
   forth with the correction off and on in turns; the motor harmonics per
   state after every stroke in the console, the status (`live`) and the web
@@ -29,6 +25,13 @@
 * `install.sh --version <tag>` installs a release and pins Moonraker's
   update entry to it (`pinned_commit`); `--version main` goes back.
   `install.sh` refuses to run while printing or measuring (`--force`).
+* New README: banner, result graph, "how it works" infographic,
+  compatibility table, test checklist and FAQ. The measurement details,
+  repeatability, test coverage and the second tested printer (Voron 2.4
+  350, community test) are in the new [docs/results.md](docs/results.md);
+  the full comparison with phase stepping and the remaining safety notes
+  in [docs/how_it_works.md](docs/how_it_works.md).
+  `tools/readme_figures.py` regenerates the README figures.
 
 ## 0.9.0 (2026-12-04)
 
