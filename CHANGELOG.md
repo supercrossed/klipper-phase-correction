@@ -5,6 +5,8 @@
 * Web panel: when the axes are not homed, the overview now says so even
   with a calibrated and verified profile (Calibrate, Verify and Live were
   greyed out with the reason only in their tooltips).
+* README quick start: finish the driver setup before calibrating and turn
+  CoolStep off (`semin: 0` with `[autotune_tmc]`).
 
 ## 0.11.2 (2026-12-04)
 

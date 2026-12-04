@@ -123,6 +123,18 @@ Klipper while it is idle:
 steppers: stepper_x, stepper_y
 ```
 
+> [!TIP]
+> **Finish the driver setup first, and turn CoolStep off on the corrected motors.**
+> The calibration belongs to the current driver settings (run current, microsteps,
+> chopper, CoolStep): if they change later, the correction switches off for that motor
+> until you calibrate again.
+> CoolStep lowers the coil current with the load, and the motor's error depends on the
+> current. [klipper_tmc_autotune](https://github.com/andrewmcgr/klipper_tmc_autotune)
+> turns it on for every motor, so with autotune add `semin: 0` to
+> `[autotune_tmc stepper_x]` and `[autotune_tmc stepper_y]` (a `driver_SEMIN` line in
+> the `[tmc...]` section is overwritten by autotune); without autotune remove
+> `driver_SEMIN`. Restart, then calibrate. Details: [supported hardware](docs/hardware.md).
+
 > [!WARNING]
 > The calibration moves the toolhead across the bed at 20–280 mm/s motor speed.
 > * Clear the **whole bed** first.
