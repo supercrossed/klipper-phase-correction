@@ -264,4 +264,7 @@ correction stays off for that motor and the plugin says why; recalibrate it.
 ## License
 
 GNU GPLv3, like Klipper/Kalico; see [LICENSE](LICENSE). Parts of the correction model and
-calibration follow Prusa's Buddy firmware (GPLv3).
+calibration follow Prusa's Buddy firmware (GPLv3). The experimental 3-axis read-out and joint
+calibration (`AXES=3d`, `JOINT=1`) follow the approach of MRX8024's
+[stepper ripple compensation](https://github.com/MRX8024/klipper/blob/work-stepper-ripple-comp-20261015/docs/Stepper_Ripple_Compensation.md)
+for Klipper (GPLv3).

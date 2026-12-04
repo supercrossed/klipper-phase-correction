@@ -52,12 +52,18 @@ def fit_response(runs):
             "rms": rms, "held": {k: runs[0][0].get(k, 0j) for k in keys}}
 
 
-def solve(tests, current=None, ridge=RIDGE):
+TIE = 0.01              # pull of a tie relative to the median information
+
+
+def solve(tests, current=None, ridge=RIDGE, ties=()):
     """Corrections of all unknowns over all tests.
 
     tests: [{"a0", "B", "Bm", "held", optional "w"}] from fit_response()
     (a0 is the reading with the held corrections).  current: {key: c}
-    the solution is pulled toward (default: held values).
+    the solution is pulled toward (default: held values).  ties: [(key,
+    key)] pulled toward the same value (motors of one AWD belt with the
+    same sense: equal tables in their own frames, the split the tests
+    cannot see).
     -> ({key: c}, [predicted residual C^3 per test], [weak keys])"""
     keys = sorted({k for t in tests for k in t["B"]}, key=repr)
     idx = {k: i for i, k in enumerate(keys)}
@@ -87,8 +93,19 @@ def solve(tests, current=None, ridge=RIDGE):
                             0j))
         ref[2 * idx[k]], ref[2 * idx[k] + 1] = c.real, c.imag
     pen = np.sqrt(ridge) * s0
-    Aa = np.vstack([A, pen * np.eye(2 * len(keys))])
-    ya = np.concatenate([y, pen * ref])
+    extra, yextra = [pen * np.eye(2 * len(keys))], [pen * ref]
+    tie = np.sqrt(TIE) * s0
+    for ka, kb in ties:
+        if ka not in idx or kb not in idx:
+            continue
+        T = np.zeros((2, 2 * len(keys)))
+        for part in (0, 1):
+            T[part, 2 * idx[ka] + part] = tie
+            T[part, 2 * idx[kb] + part] = -tie
+        extra.append(T)
+        yextra.append(np.zeros(2))
+    Aa = np.vstack([A] + extra)
+    ya = np.concatenate([y] + yextra)
     x = np.linalg.solve(Aa.T @ Aa, Aa.T @ ya)
     out = {k: complex(x[2 * i], x[2 * i + 1]) for k, i in idx.items()}
     # information of each unknown along its weakest direction

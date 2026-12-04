@@ -208,6 +208,37 @@ heat maps, curves per harmonic and the correction that was stored:
 
 ![calibration example](img/calibration-example.png)
 
+### Experimental: AXES=3d and JOINT=1
+
+Both are untested on hardware and may change. They follow the approach of
+MRX8024's stepper ripple compensation for Klipper.
+
+`PHASE_CORRECTION_CALIBRATE AXES=3d` reads every harmonic on all three
+accelerometer axes, along the direction the probes actually moved the
+accelerometer, instead of along the motor direction. For one motor the
+result is the same; a wrong `axes_map` then no longer costs signal, and
+the report shows how the response splits over X, Y and Z (`axes3d`), a
+direct check of the mounting.
+
+`PHASE_CORRECTION_CALIBRATE JOINT=1 [TESTS=diag,axes] [POSITIONS=1|2]
+[ITERATIONS=1..3]` solves the corrections of all motors together:
+
+* moves along each motor's direction (`diag`) and along X and Y (`axes`,
+  where on CoreXY both belts turn, one of them reversed in Y moves);
+  `POSITIONS=2` repeats the axis moves a fraction of a millimetre further
+  along the other axis, which changes the phase between the motors;
+* every turning motor is probed on its own while the others hold their
+  corrections; all three accelerometer axes are read and the response
+  model has a conjugate term, so a reversed motor needs no special case;
+* per speed and harmonic the solution is measured on every move before it
+  is kept. AWD partners of one belt are pulled toward equal tables (the
+  moves cannot tell them apart; the console marks them "weak").
+
+It takes several times longer than the standard calibration (the console
+shows an estimate) and writes `joint-<date>.json` instead of the
+calibration report (no PNG, no `REFIT`). Verify the result with
+`PHASE_CORRECTION_VERIFY` as usual.
+
 ## PHASE_CORRECTION_VERIFY
 
 ```

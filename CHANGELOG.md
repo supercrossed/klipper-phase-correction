@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Experimental** (untested on hardware): `PHASE_CORRECTION_CALIBRATE
+  AXES=3d` reads all three accelerometer axes along the measured response
+  direction (independent of `axes_map`), and `JOINT=1` calibrates all
+  motors together from diagonal and X/Y moves with a widely-linear 3-axis
+  model, including AWD partners. Approach after MRX8024's stepper ripple
+  compensation for Klipper. See docs/calibration.md.
 * **AWD motor groups**: motors that always turn together (stepper_x +
   stepper_x1, stepper_y + stepper_y1) are calibrated and verified as one
   unit, with every probe on all of them at once, and each gets the group's

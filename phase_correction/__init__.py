@@ -50,6 +50,7 @@ class PhaseCorrection:
         self.groups = [[n] for n in self.names]
         self.group_partners = {}      # leader -> unconfigured partners
         self.group_notes = []
+        self.kin_rows = {}
         try:
             self.harmonics = [int(h) for h in
                               config.get("harmonics", "1, 2, 4, 8").split(",")
@@ -457,6 +458,7 @@ class PhaseCorrection:
                              leader, "both" if len(rest) == 1 else "all"))
         self.groups, self.group_partners, self.group_notes = out, partners, \
             notes
+        self.kin_rows = rows          # motor mm per toolhead mm (groups.py)
         for g in out:
             if len(g) > 1:
                 logging.info("phase_correction: motor group %s",
@@ -673,7 +675,8 @@ class PhaseCorrection:
             return ["calibrated as group %s, now %s - recalibrate" % (
                 groups.label(saved.get("members") or []),
                 groups.label(g))]
-        if saved and saved.get("frame") == "leader" and n != g[0]:
+        if saved and saved.get("frame") in ("leader", "joint") and \
+                n != g[0]:
             now = self.group_offset(g[0], n, saved.get("rel", 1))
             then = saved.get("offset")
             if now is not None and isinstance(then, (int, float)) and \
@@ -870,7 +873,8 @@ class PhaseCorrection:
         gcmd.respond_info("phase correction disabled")
 
     MODES = {"calibrate": "calibration", "verify": "verification",
-             "lut_calibrate": "lut", "live": "live", "direct_test": "direct"}
+             "lut_calibrate": "lut", "live": "live", "direct_test": "direct",
+             "joint_calibrate": "calibration"}
 
     def _measure(self, gcmd, module, cls):
         """Run a measurement; its module (numpy) is imported on demand.
@@ -911,6 +915,9 @@ class PhaseCorrection:
                           "[STEPPER=] [SPEEDS=mm/s,..] [HARMONICS=1,2,..]")
 
     def cmd_CALIBRATE(self, gcmd):
+        if gcmd.get_int("JOINT", 0):     # experimental joint calibration
+            self._measure(gcmd, "joint_calibrate", "JointCalibration")
+            return
         self._measure(gcmd, "calibrate", "Calibration")
 
     cmd_CALIBRATE_LUT_help = ("Measure the static H4 offset for the "
