@@ -10,7 +10,6 @@
 <p align="center">
   <a href="https://github.com/tetsu97/klipper-phase-correction/releases"><img alt="release" src="https://img.shields.io/github/v/release/tetsu97/klipper-phase-correction"></a>
   <img alt="status: public test release" src="https://img.shields.io/badge/status-public%20test%20release-orange">
-  <img alt="tested on 2 printers" src="https://img.shields.io/badge/tested%20on-2%20printers-lightgrey">
   <img alt="Kalico v2026.11+" src="https://img.shields.io/badge/Kalico-v2026.11%2B-blue">
   <img alt="Klipper v0.14+ (offline tests)" src="https://img.shields.io/badge/Klipper-v0.14%2B%20(offline%20tests)-blue">
   <a href="LICENSE"><img alt="license GPLv3" src="https://img.shields.io/badge/license-GPLv3-green"></a>
@@ -26,7 +25,7 @@
 </p>
 
 > [!NOTE]
-> **Public test release, tested on two printers** (Voron Trident 300 and Voron 2.4 350; CoreXY, TMC5160, Kalico).
+> **Public test release.** Developed and measured on a Voron Trident 300 and a Voron 2.4 350 (CoreXY, TMC5160, Kalico).
 > Mainline Klipper is tested offline only. All results are accelerometer measurements;
 > there is no print comparison yet. [Test reports](#help-test-it) are very welcome,
 > including "it did not help".
