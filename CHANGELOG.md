@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-04)
 
 * **Settings tab** in the web panel: calibration / verification speed
   points (add, remove, generate, automatic), toolhead speed limit,

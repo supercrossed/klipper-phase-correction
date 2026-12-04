@@ -49,10 +49,13 @@ below).
   remove, generate log-spaced, or automatic; points above the toolhead
   limit shown crossed out, estimated time), toolhead speed limit,
   acceleration, travel speed, margin, centre, Z height, calibration model,
-  accelerometer, raw data and the live view defaults. Each value shows
-  where it comes from (*default*, *printer.cfg*, *panel*) and can be reset;
-  changes stay a draft until *Save*. See
+  accelerometer (for all motors or per motor, with the chip each motor
+  uses now), raw data and the live view defaults. Only a value that is not
+  the default shows where it comes from (*printer.cfg*, *panel*) and can be
+  reset; changes stay a draft until *Save*. See
   [configuration](configuration.md#settings-from-the-web-panel).
+
+  ![settings](img/panel-settings.png)
 * **Overview**: per motor, the newest verified result with its date and
   95 % interval (*no clear change* when the interval includes zero), or
   the calibration's estimate when there is no verification newer than the
