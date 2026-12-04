@@ -2,10 +2,14 @@
 # Install the phase_correction plugin into Kalico or Klipper (one symlink;
 # no tracked Klipper file is changed) and register it with Moonraker's
 # update manager, so updates show up in Mainsail/Fluidd.
-#   ./install.sh                  install / update
-#   ./install.sh --panel          also install the web panel (web/install-panel.sh)
+#   ./install.sh                  install / update, with the web panel
+#                                 (web/install-panel.sh: nginx location and
+#                                 Mainsail sidebar item; skipped with a
+#                                 note when nginx or its site is missing)
+#   ./install.sh --no-panel       without the web panel
 #   ./install.sh --no-moonraker   do not touch moonraker.conf
-#   ./install.sh -u               remove the link and the update entry
+#   ./install.sh -u               remove the link, the update entry and the
+#                                 web panel (-u --no-panel keeps the panel)
 #   ./install.sh --check          why Moonraker does not offer updates
 #   ./install.sh --version v0.9.0 install that release and pin Moonraker's
 #                                 updates to it (pinned_commit)
@@ -27,13 +31,14 @@ SECTION="[update_manager phase_correction]"
 BEGIN="# >>> phase_correction update entry (added by install.sh) >>>"
 END="# <<< phase_correction update entry <<<"
 
-UNINSTALL=0; MOONRAKER_REG=1; PANEL=0; CHECK=0; VERSION=""; FORCE=0
+UNINSTALL=0; MOONRAKER_REG=1; PANEL=1; CHECK=0; VERSION=""; FORCE=0
 while [ $# -gt 0 ]; do
     case "$1" in
         -u) UNINSTALL=1 ;;
         --check) CHECK=1 ;;
         --no-moonraker) MOONRAKER_REG=0 ;;
-        --panel) PANEL=1 ;;
+        --panel) PANEL=1 ;;             # the default; kept for old docs
+        --no-panel) PANEL=0 ;;
         --force) FORCE=1 ;;
         --version)
             [ $# -ge 2 ] || { echo "[ERROR] --version needs a tag (v0.9.0) or main"; exit 1; }
@@ -339,15 +344,35 @@ if [ "${CHECK}" = 1 ]; then
     if check_updates; then exit 0; else exit 1; fi
 fi
 
+# the web panel: a failure (no nginx, another web server, no sudo) is a
+# note, never a failed install - the plugin works without it
+panel() {
+    local site found=""
+    for site in ${NGINX_SITE:-} /etc/nginx/sites-available/mainsail \
+                /etc/nginx/sites-available/fluidd; do
+        [ -n "${site}" ] && [ -f "${site}" ] && found=1 && break
+    done
+    if [ -z "${found}" ]; then
+        [ "${1:-}" = "-u" ] && return 0
+        echo "[NOTE] web panel not installed: no nginx site of Mainsail or" \
+             "Fluidd found (NGINX_SITE=... web/install-panel.sh installs it" \
+             "on another setup; --no-panel skips this)"
+        return 0
+    fi
+    "${SRC_PATH}/web/install-panel.sh" "$@" || \
+        echo "[WARN] web panel ${1:+removal }failed (see above); the plugin" \
+             "itself is ${1:+un}installed. Retry: web/install-panel.sh $*"
+}
+
 [ "${FORCE}" = 1 ] || check_idle
 if [ "${UNINSTALL}" = 1 ]; then
     check_foreign "${LINK}"
     rm -f "${LINK}"
     echo "[UNINSTALL] removed ${LINK}"
     [ "${MOONRAKER_REG}" = 1 ] && unregister_moonraker
+    [ "${PANEL}" = 1 ] && panel -u
     echo "Next: remove [phase_correction] from printer.cfg, then restart" \
-         "Klipper. The web panel is removed with web/install-panel.sh -u." \
-         "Reports in <config dir>/phase_correction/ are kept."
+         "Klipper. Reports in <config dir>/phase_correction/ are kept."
     exit 0
 fi
 
@@ -372,6 +397,6 @@ rm -f "${LINK_TARGET}"/phase_sk*.so* "${LINK_TARGET}"/phase_sk*.tmp
 echo "[INSTALL] ${LINK} -> ${LINK_TARGET}"
 [ "${MOONRAKER_REG}" = 1 ] && register_moonraker
 [ "${MOONRAKER_REG}" = 1 ] && [ -n "${VERSION}" ] && set_pin
-[ "${PANEL}" = 1 ] && "${SRC_PATH}/web/install-panel.sh"
+[ "${PANEL}" = 1 ] && panel
 echo "Next: add [phase_correction] to printer.cfg (see docs/configuration.md)," \
      "then restart Klipper while the printer is idle."

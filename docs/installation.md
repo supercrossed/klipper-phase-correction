@@ -28,8 +28,10 @@ the Klipper/Kalico host software (klippy).
 cd ~ && git clone https://github.com/tetsu97/klipper-phase-correction.git && ./klipper-phase-correction/install.sh
 ```
 
-Add `--panel` at the end to install the [web panel](web_panel.md) in the
-same step. `install.sh` (run it as the normal user, not root) does this:
+This also installs the [web panel](web_panel.md) (an nginx location next
+to Mainsail / Fluidd and a Mainsail sidebar item; it asks for the sudo
+password). Without nginx it only prints a note; `--no-panel` skips it.
+`install.sh` (run it as the normal user, not root) does this:
 
 1. Checks `gcc` (required) and `numpy` (warns if missing and prints the
    `pip install` command for Klipper's virtualenv).
@@ -85,10 +87,13 @@ restart button Mainsail shows after a config change).
 [configuration.md](configuration.md) for all options, then follow
 [calibration.md](calibration.md).
 
-## Web panel (optional)
+## Web panel
+
+`install.sh` installs it. Separately (e.g. after `--no-panel`, or with
+`NGINX_SITE=` for another nginx site):
 
 ```bash
-~/klipper-phase-correction/web/install-panel.sh
+~/klipper-phase-correction/web/install-panel.sh      # -u removes it
 ```
 
 See [web_panel.md](web_panel.md), also for the provisional Mainsail build

@@ -126,21 +126,25 @@ so those cells stay empty in the reports.
 
 How the chip is chosen (the console prints the result):
 
-1. the `ACCEL_CHIP=` parameter;
-2. otherwise `accel_chip` in `[phase_correction]`, e.g.
-   `accel_chip: adxl345 toolhead` for a named chip;
+1. the `ACCEL_CHIP_<STEPPER>=` parameter (e.g. `ACCEL_CHIP_STEPPER_Y="adxl345 bed"`),
+   then `ACCEL_CHIP=` (all motors);
+2. otherwise `accel_chip_<stepper>` in `[phase_correction]` (e.g.
+   `accel_chip_stepper_y: adxl345 bed`), then `accel_chip` (all motors,
+   e.g. `accel_chip: adxl345 toolhead`). Both can also be set in the web
+   panel's **Settings** (*Accelerometer*), which overrides `printer.cfg`;
 3. otherwise `[resonance_tester]`: `accel_chip`, or `accel_chip_x/_y` for
-   a motor that moves only along that axis, or `accel_chips` (Kalico);
-4. otherwise the first of `adxl345`, `lis2dw`, `lis3dh`, `mpu9250`,
-   `icm20948`, `beacon` configured **without** a name.
+   a motor that moves only along that axis, or `accel_chips` (Kalico). A
+   CoreXY motor moves both axes: with separate `accel_chip_x` /
+   `accel_chip_y` it takes the X one;
+4. otherwise the first accelerometer in the config.
 
-On CoreXY a motor moves both axes, so separate `accel_chip_x`/`accel_chip_y`
-match neither; use one chip for both (`accel_chip`) or set `accel_chip:` in
-`[phase_correction]`.
+The web panel shows which chip each motor uses and why (Profile card,
+Settings, status `checks.accel`), and the Calibrate / Verify / Live dialogs
+can pick another one for a single run.
 
-On a bed-slinger the Y motor moves the bed, so set `accel_chip_y` in
-`[resonance_tester]` to a bed-mounted chip, the same as for input shaper
-calibration.
+On a bed-slinger the Y motor moves the bed, so it needs a bed-mounted
+chip: `accel_chip_y` in `[resonance_tester]` (the same as for input
+shaper calibration) or `accel_chip_stepper_y` in `[phase_correction]`.
 
 The accelerometer must be rigidly mounted on the toolhead, or on the bed for
 bed-slinger Y. The axis mapping (`axes_map`) must be correct; check it with

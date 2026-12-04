@@ -9,6 +9,17 @@
   (`settings.json`, no restart) with the source of each value shown. Also
   `PHASE_CORRECTION_SETTINGS` and the API endpoint
   `phase_correction/settings`; new options `live_speed`, `live_strokes`.
+* **Accelerometer per motor**: `accel_chip_<stepper>` in printer.cfg
+  (e.g. `accel_chip_stepper_y: adxl345 bed` on a bed slinger),
+  `ACCEL_CHIP_<STEPPER>=` per run, both before `accel_chip` / `ACCEL_CHIP=`
+  and `[resonance_tester]`. The web panel shows which chip each motor
+  uses and why (status `checks.accel`), Settings has an *Accelerometer*
+  card (all motors / per motor) and the Calibrate / Verify / Live dialogs
+  can pick another one for a run. A CoreXY motor with separate X / Y chips
+  in `[resonance_tester]` now takes the X one.
+* **The web panel is part of the default install**: `install.sh` installs
+  it (a note, not an error, without nginx); `--no-panel` skips it,
+  `install.sh -u` removes it too.
 * **Stop a calibration or verification** before its next point:
   `POST /printer/phase_correction/stop` and *Stop after this point* in the
   panel's run card (a calibration keeps the previous tables, a

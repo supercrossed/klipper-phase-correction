@@ -17,8 +17,9 @@ except ImportError:
     np = None
 
 if np is not None:
-    _, _, raw, _, _, measure, live = load(
-        "mslut", "actuators", "raw", "speeds", "plots", "measure", "live")
+    _, _, _, raw, _, _, measure, live = load(
+        "accel", "mslut", "actuators", "raw", "speeds", "plots", "measure",
+        "live")
 
 PERIOD = 0.8
 FS = 3200.0

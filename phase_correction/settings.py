@@ -63,6 +63,32 @@ def _center(v):
     return [x, y]
 
 
+def _chip_map(v):
+    """{stepper: chip}; also "stepper_x=adxl345, stepper_y=adxl345 bed".
+    An empty / "auto" chip removes the motor's entry."""
+    if isinstance(v, str):
+        pairs = {}
+        for part in v.split(","):
+            if not part.strip():
+                continue
+            if "=" not in part:
+                raise SettingsError("stepper=chip expected")
+            k, c = part.split("=", 1)
+            pairs[k.strip()] = c
+        v = pairs
+    if not isinstance(v, dict):
+        raise SettingsError("{stepper: accelerometer} expected")
+    out = {}
+    for k, c in v.items():
+        k = str(k).strip()
+        if not k or len(k) > 64 or " " in k:
+            raise SettingsError("bad stepper name %r" % k)
+        if c is None or str(c).strip().lower() in ("", "auto", "none"):
+            continue
+        out[k] = _chip(c)
+    return dict(sorted(out.items()))
+
+
 def _bool(v):
     if isinstance(v, bool):
         return v
@@ -101,6 +127,7 @@ SCHEMA = {
     "calibration_margin": (_num(lo=0.0, hi=500.0), False),
     "calibration_model": (_choice(MODELS), False),
     "accel_chip": (_chip, True),
+    "motor_accel_chips": (_chip_map, False),
     "keep_raw": (_bool, False),
     "live_speed": (_num(above=0.0, hi=1000.0), False),
     "live_strokes": (_num(lo=2, hi=400, integer=True), False),
@@ -175,6 +202,10 @@ def cfg_line(key, value):
         return "#%s:" % key
     if isinstance(value, bool):
         return "%s: %s" % (key, "True" if value else "False")
+    if isinstance(value, dict):
+        # one printer.cfg line per motor
+        return "\n".join("accel_chip_%s: %s" % kv for kv in
+                         sorted(value.items())) or "#accel_chip_<stepper>:"
     if isinstance(value, list):
         return "%s: %s" % (key, ", ".join("%g" % x for x in value))
     if isinstance(value, float):

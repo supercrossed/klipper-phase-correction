@@ -115,7 +115,7 @@ cd ~ && git clone https://github.com/tetsu97/klipper-phase-correction.git && ./k
 ```
 
 The installer links the plugin into Klipper/Kalico and registers it with Moonraker's
-update manager (add `--panel` for the web panel). Then add to `printer.cfg` and restart
+update manager, and installs the web panel (`--no-panel` skips it). Then add to `printer.cfg` and restart
 Klipper while it is idle:
 
 ```ini
@@ -167,8 +167,8 @@ All commands and options: [calibration and verification](docs/calibration.md),
 </p>
 
 Live progress while calibrating, interactive reports and enable / verify / calibrate
-buttons, as its own item in the Mainsail or Fluidd sidebar
-(`~/klipper-phase-correction/web/install-panel.sh`). A Mainsail build with a native
+buttons, as its own item in the Mainsail sidebar (or at `http://<printer>/phase-correction/`),
+installed by `install.sh`. A Mainsail build with a native
 dashboard panel is available as an **experimental** extra. [Web panel](docs/web_panel.md)
 
 ## Help test it

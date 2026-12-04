@@ -79,10 +79,11 @@ Home first; the reference is read when the motor is enabled.
 A print is running or paused. Finish or cancel it first.
 
 **"no accelerometer found - set accel_chip ..." / "accelerometer '...' not found"**
-Set `accel_chip:` in `[phase_correction]` (e.g. `adxl345 toolhead` for a
-named chip) or pass `ACCEL_CHIP=`. On CoreXY, separate
-`accel_chip_x`/`accel_chip_y` in `[resonance_tester]` do not apply, see
-[hardware.md](hardware.md#accelerometers).
+Choose it in the web panel (**Settings** > *Accelerometer*, for all motors
+or per motor), or set `accel_chip:` / `accel_chip_<stepper>:` in
+`[phase_correction]` (e.g. `adxl345 toolhead` for a named chip), or pass
+`ACCEL_CHIP=`. The panel's Profile card shows which chip each motor uses
+and where that comes from; see [hardware.md](hardware.md#accelerometers).
 
 **"calibration centre X=... is outside ..."**
 `calibration_center` or `CENTER_X`/`CENTER_Y` lies outside the axis limits

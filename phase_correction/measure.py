@@ -15,6 +15,7 @@ import time
 
 import numpy as np
 
+from . import accel
 from .actuators import has_field
 from .plots import plot
 from .raw import RawStore
@@ -32,8 +33,6 @@ MIN_CRUISE_TIME = 0.08  # s
 CRUISE_MAX = 300.0     # motor mm
 SETTLE = 0.2           # s standstill around a stroke (ringing decays)
 SPEC_EDGES = np.geomspace(15.0, 1500.0, 101)  # log bins of saved spectra
-ACCEL_OBJECTS = ("adxl345", "lis2dw", "lis3dh", "mpu9250", "icm20948",
-                 "beacon")
 VEL_HALF_WINDOW = 0.005  # s, speed estimate for the cruise detection
 CS_POLL = 0.025       # s between DRV_STATUS reads while a cruise runs
 PREFLIGHT_S = 0.4     # s of accelerometer data read before a measurement
@@ -343,8 +342,7 @@ class Runner:
         self.motors = {}
         for n in self.names:
             u = self._motor_vector(n)
-            axis = "".join(a for i, a in enumerate("xy") if abs(u[i]) > 1e-9)
-            chip_name = self._accel_chip(axis)
+            chip_name, _ = self._accel_chip(n, accel.motor_axis(u))
             chip = self.printer.lookup_object(chip_name, None)
             if chip is None or not hasattr(chip, "start_internal_client"):
                 raise self.gcmd.error("accelerometer '%s' not found"
@@ -432,21 +430,19 @@ class Runner:
                         a, c, lo[i] + margin, hi[i] - margin))
         return np.array([cx, cy, z]), z
 
-    def _accel_chip(self, axis):
-        name = self.gcmd.get("ACCEL_CHIP", None) or self.pc.accel_chip
-        if name:
-            return name
-        rt = self.printer.lookup_object("resonance_tester", None)
-        if rt is not None:
-            for chip_axis, chip_name in getattr(rt, "accel_chip_names", []):
-                if chip_axis == "xy" or chip_axis == axis or (
-                        len(axis) == 1 and axis in chip_axis):
-                    return chip_name
-        for oname in ACCEL_OBJECTS:
-            if self.printer.lookup_object(oname, None) is not None:
-                return oname
-        raise self.gcmd.error("no accelerometer found - set accel_chip in "
-                              "[phase_correction] or ACCEL_CHIP=")
+    def _accel_chip(self, name, axis):
+        """-> (chip, source); see accel.py for the order."""
+        g = self.gcmd.get
+        chip, source = self.pc.accel_for(name, axis, [
+            (g("ACCEL_CHIP_" + name.upper(), None), "ACCEL_CHIP_%s="
+             % name.upper()),
+            (g("ACCEL_CHIP", None), "ACCEL_CHIP=")])
+        if not chip:
+            raise self.gcmd.error(
+                "no accelerometer found - set accel_chip (or accel_chip_%s) "
+                "in [phase_correction], in the web panel's Settings, or "
+                "ACCEL_CHIP=" % name)
+        return chip, source
 
     def _motor_vector(self, name):
         try:

@@ -10,8 +10,11 @@ steppers: stepper_x, stepper_y
 #   access. Default: stepper_x, stepper_y
 
 #accel_chip:
-#   Accelerometer for calibration. Default: from [resonance_tester],
-#   chosen per motor axis (see hardware.md).
+#   Accelerometer for all measurements, e.g. "adxl345 toolhead". Default:
+#   from [resonance_tester], chosen per motor axis (see hardware.md).
+#accel_chip_stepper_y:
+#   Accelerometer for one motor (accel_chip_<stepper>), e.g.
+#   "adxl345 bed" for a bed slinger's Y motor; before accel_chip.
 
 #harmonics: 1, 2, 4, 8
 #   Harmonics of the electrical period to correct (H4 = 4 cycles per
@@ -108,8 +111,9 @@ steppers: stepper_x, stepper_y
 The measurement settings (`calibration_speeds`, `verify_speeds`,
 `calibration_max_speed`, `calibration_accel`, `calibration_travel_speed`,
 `calibration_margin`, `calibration_center`, `calibration_z_height`,
-`calibration_model`, `accel_chip`, `keep_raw`, `live_speed`,
-`live_strokes`) can also be changed in the web panel's **Settings** tab or
+`calibration_model`, `accel_chip`, the per motor accelerometers
+(`motor_accel_chips`, in `printer.cfg` the `accel_chip_<stepper>` lines),
+`keep_raw`, `live_speed`, `live_strokes`) can also be changed in the web panel's **Settings** tab or
 with `PHASE_CORRECTION_SETTINGS`. They are saved in
 `<results_dir>/settings.json` and apply from the next measurement, without
 a restart. Order: a command parameter (e.g. `SPEEDS=`) > the panel's
@@ -154,4 +158,13 @@ calibration_max_speed: 200
 accel_chip_x: adxl345 toolhead
 accel_chip_y: adxl345 bed
 probe_points: 110, 110, 20
+```
+
+Without these lines in `[resonance_tester]` (or to use other chips), set
+them for phase correction only:
+
+```ini
+[phase_correction]
+accel_chip_stepper_x: adxl345 toolhead
+accel_chip_stepper_y: adxl345 bed
 ```

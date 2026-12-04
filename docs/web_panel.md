@@ -3,7 +3,7 @@
 A single HTML page that shows phase correction live and draws the reports
 interactively. It runs in any browser and gets its own **Phase correction**
 item in the Mainsail sidebar. Mainsail has no API for custom dashboard
-panels, so the panel is a separate page with a "← Mainsail" button. A
+panels, so the panel is a separate page with a "← Printer" button. A
 native dashboard panel is available as a provisional Mainsail build (see
 below).
 
@@ -95,6 +95,9 @@ plugin versions) are not shown; run the command again.
 ![calibration report](img/panel-calibration.png)
 
 ## Install
+
+`install.sh` installs the panel together with the plugin (`--no-panel`
+skips it). To install it separately, e.g. on another nginx site:
 
 ```bash
 ~/klipper-phase-correction/web/install-panel.sh

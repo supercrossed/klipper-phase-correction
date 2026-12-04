@@ -22,7 +22,7 @@ import logging
 import os
 import time
 
-from . import core, models, plots, profiles, settings, speeds, tables
+from . import accel, core, models, plots, profiles, settings, speeds, tables
 from .actuators import capabilities
 from .profiles import MAX_TOTAL_MAG, NSPD, ProfileError
 from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
@@ -132,6 +132,10 @@ class PhaseCorrection:
              config.getchoice("calibration_model",
                               {m: m for m in models.MODELS}, "table"))
         base("accel_chip", config.get("accel_chip", None))
+        # per motor, e.g. accel_chip_stepper_y: adxl345 bed (bed slinger)
+        motor_chips = {n: config.get("accel_chip_" + n) for n in self.names
+                       if config.get("accel_chip_" + n, None)}
+        self.cfg_base["motor_accel_chips"] = (motor_chips, bool(motor_chips))
         # keep every stroke's accelerometer data (raw-*.npz) by default
         base("keep_raw", config.getboolean("keep_raw", False))
         base("live_speed", config.getfloat("live_speed", 40.0, above=0.0))
@@ -144,6 +148,7 @@ class PhaseCorrection:
             logging.warning("phase_correction: %s", self.settings_problem)
         self._speed_status = None     # see speed_status()
         self._accel_chips = []        # filled at connect
+        self._motor_axes = {}         # stepper -> "x" / "y" / "xy" (ready)
         self.apply_settings()
         self.kinematics_name = config.getsection("printer").get(
             "kinematics", None, note_valid=False)
@@ -224,6 +229,7 @@ class PhaseCorrection:
             "model": v["calibration_model"],
         }
         self.accel_chip = v["accel_chip"]
+        self.motor_accel_chips = v["motor_accel_chips"]
         self.keep_raw = v["keep_raw"]
         self.live_speed = v["live_speed"]
         self.live_strokes = v["live_strokes"]
@@ -246,6 +252,12 @@ class PhaseCorrection:
                 new.pop(key, None)
         for key, value in (values or {}).items():
             new[key] = settings.validate(key, value)
+            if key == "motor_accel_chips":
+                bad = sorted(set(new[key]) - set(self.names))
+                if bad:
+                    raise settings.SettingsError(
+                        "motor_accel_chips: no phase corrected stepper %s"
+                        % ", ".join(bad))
         # a value equal to printer.cfg / the default is no override
         for key in list(new):
             if new[key] == self.cfg_base[key][0]:
@@ -273,18 +285,39 @@ class PhaseCorrection:
                 "accel_chips": self._accel_chips}
 
     def _find_accel_chips(self):
-        # "adxl345", "adxl345 toolhead", "beacon" (not "beacon model x")
         return sorted(name for name, _ in self.printer.lookup_objects()
-                      if name.split()[0] in (
-                          "adxl345", "lis2dw", "lis3dh", "mpu9250",
-                          "icm20948", "beacon")
-                      and len(name.split()) <= 2
-                      and name.split()[0] != "beacon" or name == "beacon")
+                      if accel.is_chip(name))
+
+    def accel_for(self, name, axis, first=()):
+        """(chip, source) that measures this motor; first: command
+        parameters [(value, source)] that come before the settings."""
+        src = lambda k: "printer.cfg" \
+            if self.settings_sources.get(k) == "printer.cfg" else "panel"
+        rt = self.printer.lookup_object("resonance_tester", None)
+        return accel.pick(name, axis, list(first) + [
+            (self.motor_accel_chips.get(name), "accel_chip_%s (%s)"
+             % (name, src("motor_accel_chips"))),
+            (self.accel_chip, "accel_chip (%s)" % src("accel_chip"))],
+            list(getattr(rt, "accel_chip_names", []) or []),
+            self._accel_chips)
+
+    def accel_status(self):
+        """{stepper: {"chip", "source"}}: what a measurement would use now
+        (axis from the kinematics; without numpy a guess)."""
+        out = {}
+        for n in self.names:
+            axis = self._motor_axes.get(n) or ("xy" if "corexy" in str(
+                self.kinematics_name) else n[-1:] if n[-1:] in "xy" else "x")
+            chip, source = self.accel_for(n, axis)
+            out[n] = {"chip": chip, "source": source,
+                      "found": chip in self._accel_chips}
+        return out
 
     # setup -----------------------------------------------------------------
     def _connect(self):
         self.toolhead = self.printer.lookup_object("toolhead")
         self._accel_chips = self._find_accel_chips()
+        self._motor_axes = {}         # filled at ready (kinematics)
         kin = {s.get_name(): s
                for s in self.toolhead.get_kinematics().get_steppers()}
         # firmware compatibility first, before any stepper is wrapped
@@ -358,6 +391,20 @@ class PhaseCorrection:
             logging.error("phase_correction: profile not loaded: %s", e)
 
     def _ready(self):
+        try:
+            from .measure import motor_vector
+            st = self.toolhead.get_status(self.reactor.monotonic())
+            lo, hi = st["axis_minimum"], st["axis_maximum"]
+            center = [(lo[i] + hi[i]) / 2.0 for i in range(3)]
+            kin = self.toolhead.get_kinematics()
+            for n in self.names:
+                try:
+                    self._motor_axes[n] = accel.motor_axis(
+                        motor_vector(kin, n, center))
+                except ValueError:
+                    pass
+        except ImportError:
+            pass                      # no numpy: accel_status() guesses
         caps = {}
         for n, st in self.steppers.items():
             caps[n] = {k: (v is True) for k, v in capabilities(st).items()}
@@ -853,9 +900,13 @@ class PhaseCorrection:
         for key in sorted(settings.SCHEMA):
             v = self.settings_values[key]
             lines.append("  %s = %s  (%s)" % (
-                key, "auto" if v is None else
+                key, "auto" if v is None or v == {} else
                 ", ".join("%g" % x for x in v) if isinstance(v, list)
-                else v, self.settings_sources[key]))
+                else ", ".join("%s=%s" % kv for kv in sorted(v.items()))
+                if isinstance(v, dict) else v, self.settings_sources[key]))
+        lines.append("accelerometers now: " + "; ".join(
+            "%s %s (%s)" % (n, a["chip"] or "none", a["source"])
+            for n, a in self.accel_status().items()))
         if self.settings_problem:
             lines.append("  note: %s" % self.settings_problem)
         gcmd.respond_info("\n".join(lines))
@@ -1105,6 +1156,7 @@ class PhaseCorrection:
                 "previous": self.previous_status(),
                 "checks": {"numpy": self.has_numpy,
                            "accelerometer": bool(self._accel_chips),
+                           "accel": self.accel_status(),
                            "auto_enable": self.auto_enable},
                 "results_root": root,
                 "results_path": rel,

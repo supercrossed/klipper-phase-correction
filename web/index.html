@@ -828,6 +828,7 @@ function viewOverview() {
     <span class="k">Profile saved</span><span>${esc(p.saved || "never")}</span>
     ${p.previous ? `<span class="k">Previous</span><span>saved ${esc(p.previous)} <button class="btn" id="b-restore" style="margin-left:8px;padding:2px 10px" ${runState().busy || runState().printing ? "disabled" : ""} title="swap the current profile with the previous one (again swaps back)">Restore…</button></span>` : ""}
     <span class="k">Correction</span><span>${p.enabled ? "on" : "off"}${Object.entries(p.active || {}).length ? " (" + Object.entries(p.active).map(([n, a]) => `${esc(n)} ${a ? "attached" : "idle"}`).join(", ") + ")" : ""}</span>
+    ${Object.keys((p.checks || {}).accel || {}).length ? `<span class="k">Accelerometer</span><span>${Object.entries(p.checks.accel).map(([n, a]) => `${esc(n)} <b>${esc(a.chip || "none")}</b> <span class="muted">(${esc(a.source)})</span>${a.chip && !a.found ? ' <span style="color:var(--crit)">not in the config</span>' : ""}`).join("<br>")} <a href="?tab=settings" class="small">change</a></span>` : ""}
     <span class="k">Results</span><span class="muted">${esc(resultsDir() || p.profile || "–")}</span>
     <span class="k">Plugin</span><span class="muted">${esc(p.version || "older than 0.8")}</span></div></div>`;
   return h;
@@ -1374,7 +1375,8 @@ const SET_FIELDS = {
     hint: "Z during the measurements." },
   calibration_model: { label: "Calibration model", options: ["table", "static"],
     hint: "table: one point per speed (recommended). static: H1/H2 constant per direction." },
-  accel_chip: { label: "Accelerometer", auto: "from [resonance_tester], per motor axis", hint: "Used by all measurements." },
+  accel_chip: { label: "All motors", auto: "per motor axis from [resonance_tester], else the first accelerometer", hint: "Used by all measurements unless a motor has its own below." },
+  motor_accel_chips: { label: "Per motor", hint: "A motor that moves the bed (bed slinger Y) needs the accelerometer on the bed." },
   keep_raw: { label: "Keep raw data", hint: "Every measurement also writes raw-*.npz (5–15 MB each) for tools/raw_lockin.py." },
   live_speed: { label: "Live view speed", unit: "mm/s", step: 5, min: 1, hint: "Motor speed of the Live button's dialog." },
   live_strokes: { label: "Live view strokes", step: 2, min: 2, max: 400, hint: "Strokes of the Live button's dialog." },
@@ -1413,7 +1415,7 @@ function rstBtn(key) {
   return same(d[key], st.config[key]) ? "" :
     `<button class="rst" data-rst="${key}" title="back to ${st.config[key] == null ? "automatic" : esc(fmtVal(st.config[key]))} (${st.sources[key] === "printer.cfg" || (st.sources[key] === "panel" && st.config[key] != null) ? "printer.cfg" : "default"})">↺</button>`;
 }
-function fmtVal(v) { return v == null ? "auto" : Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "on" : "off") : String(v); }
+function fmtVal(v) { return v == null ? "auto" : v && typeof v === "object" && !Array.isArray(v) ? (Object.entries(v).map(([k, x]) => `${k}=${x}`).join(", ") || "none") : Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "on" : "off") : String(v); }
 function fld(key, ctl, more = "") {
   const f = SET_FIELDS[key];
   return `<div class="fld" role="group" aria-label="${esc(f.label)}"><div class="lbl">${esc(f.label)}</div><div class="ctl">${ctl}</div><div class="row" style="gap:4px">${srcBadge(key)}${rstBtn(key)}</div>
@@ -1486,10 +1488,11 @@ function viewSettings() {
   h += `<div class="card">${fld("calibration_max_speed", numIn("calibration_max_speed", d.calibration_max_speed), info.vmax ? ` Now max_velocity = ${fmt(info.vmax, 0)} mm/s.` : "")}</div>`;
   const c = d.calibration_center;
   // the rest is rarely changed: folded, open when something in it differs from the default
-  const ADV = ["calibration_accel", "calibration_travel_speed", "calibration_margin", "calibration_center", "calibration_z_height", "calibration_model", "accel_chip", "keep_raw", "live_speed", "live_strokes"];
+  h += accelCard(st, d);
+  const ADV = ["calibration_accel", "calibration_travel_speed", "calibration_margin", "calibration_center", "calibration_z_height", "calibration_model", "keep_raw", "live_speed", "live_strokes"];
   const advSet = ADV.filter(k => st.sources[k] !== "default" || !same(st.values[k], d[k]));
   const advOpen = S.setAdvOpen != null ? S.setAdvOpen : advSet.length > 0;
-  h += `<details class="adv" id="set-adv" ${advOpen ? "open" : ""}><summary>Advanced: motion, accelerometer, data, live view${advSet.length ? ` <span class="muted">(${advSet.length} changed)</span>` : ""}</summary>`;
+  h += `<details class="adv" id="set-adv" ${advOpen ? "open" : ""}><summary>Advanced: motion, data, live view${advSet.length ? ` <span class="muted">(${advSet.length} changed)</span>` : ""}</summary>`;
   h += `<div class="grid2"><div class="card"><h3>Motion</h3>
     ${fld("calibration_accel", numIn("calibration_accel", d.calibration_accel))}
     ${fld("calibration_travel_speed", numIn("calibration_travel_speed", d.calibration_travel_speed))}
@@ -1499,7 +1502,6 @@ function viewSettings() {
     ${fld("calibration_z_height", autoBox("calibration_z_height", d.calibration_z_height == null) + (d.calibration_z_height == null ? "" : numIn("calibration_z_height", d.calibration_z_height)))}
   </div><div class="card"><h3>Analysis and data</h3>
     ${fld("calibration_model", `<select data-k="calibration_model">${SET_FIELDS.calibration_model.options.map(o => `<option ${o === d.calibration_model ? "selected" : ""}>${o}</option>`).join("")}</select>`)}
-    ${fld("accel_chip", `<select data-k="accel_chip"><option value="" ${d.accel_chip == null ? "selected" : ""}>automatic</option>${uniq((st.accel_chips || []).concat(d.accel_chip ? [d.accel_chip] : [])).map(n => `<option ${n === d.accel_chip ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`)}
     ${fld("keep_raw", `<label class="toggle"><input type="checkbox" data-k="keep_raw" ${d.keep_raw ? "checked" : ""}> write raw data</label>`)}
     <h3 style="margin-top:12px">Live view</h3>
     ${fld("live_speed", numIn("live_speed", d.live_speed))}
@@ -1510,14 +1512,36 @@ function viewSettings() {
     <div class="small muted" style="margin-top:6px">The panel settings already persist. To keep them in printer.cfg instead, copy these lines into the <code>[phase_correction]</code> section and press <i>Reset all</i> here.</div>
     <pre class="cfg">${esc(panel.sort().map(k => cfgLine(k, st.values[k])).join("\n"))}</pre></details>`;
   const dirty = setDirty();
-  h += `<div class="savebar ${dirty.length ? "dirty" : ""}"><span class="${dirty.length ? "" : "muted"}" style="margin-right:auto">${dirty.length ? `${dirty.length} unsaved change${dirty.length > 1 ? "s" : ""}: ${esc(dirty.map(k => (SET_FIELDS[k] || {}).label || (k === "calibration_speeds" ? "calibration speeds" : "verification speeds")).join(", "))}` : panel.length ? `${panel.length} setting${panel.length > 1 ? "s" : ""} from the panel, the rest from printer.cfg / defaults` : "All settings from printer.cfg / defaults"}</span>
+  h += `<div class="savebar ${dirty.length ? "dirty" : ""}"><span class="${dirty.length ? "" : "muted"}" style="margin-right:auto">${dirty.length ? `${dirty.length} unsaved change${dirty.length > 1 ? "s" : ""}: ${esc(dirty.map(k => (SET_FIELDS[k] || {}).label || (k === "calibration_speeds" ? "calibration speeds" : k === "verify_speeds" ? "verification speeds" : k)).join(", "))}` : panel.length ? `${panel.length} setting${panel.length > 1 ? "s" : ""} from the panel, the rest from printer.cfg / defaults` : "All settings from printer.cfg / defaults"}</span>
     <span id="set-msg" class="small" role="status">${S.setMsg || ""}</span>
     <button class="btn" id="set-resetall" ${!panel.length || busy ? "disabled" : ""} title="remove all panel settings (back to printer.cfg / defaults)">Reset all</button>
     <button class="btn" id="set-discard" ${dirty.length ? "" : "disabled"}>Discard</button>
     <button class="btn primary" id="set-save" ${dirty.length && !busy ? "" : "disabled"}>Save</button></div>`;
   return h + `</div>`;
 }
+// which accelerometer measures which motor: one for all, or per motor
+function chipOptions(chips, cur, first) {
+  return `<option value="" ${cur ? "" : "selected"}>${esc(first)}</option>` +
+    uniq(chips.concat(cur ? [cur] : [])).map(n => `<option ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
+}
+function accelCard(st, d) {
+  const p = pc(), now = (p.checks || {}).accel || {}, chips = st.accel_chips || [];
+  const edited = !same(st.values.accel_chip, d.accel_chip) || !same(st.values.motor_accel_chips, d.motor_accel_chips);
+  const mc = d.motor_accel_chips || {};
+  let rows = "";
+  if ("motor_accel_chips" in d) for (const n of p.steppers || []) {
+    const a = now[n];
+    rows += `<div class="sp-row"><span style="min-width:90px">${esc(n)}</span><select data-k="motor_accel_chips" data-m="${esc(n)}" aria-label="accelerometer for ${esc(n)}">${chipOptions(chips, mc[n], "as for all motors")}</select>
+      <span class="muted small">${a && !edited ? `now: <b>${esc(a.chip || "none")}</b> (${esc(a.source)})${a.chip && !a.found ? " · <span style=\"color:var(--crit)\">not in the config</span>" : ""}` : edited ? "after Save" : ""}</span></div>`;
+  }
+  return `<div class="card"><h3>Accelerometer</h3>
+    ${fld("accel_chip", `<select data-k="accel_chip">${chipOptions(chips, d.accel_chip, "automatic")}</select>`)}
+    ${"motor_accel_chips" in d ? `<div class="fld"><div class="lbl">${esc(SET_FIELDS.motor_accel_chips.label)}</div><div class="ctl" style="display:block">${rows}</div><div class="row" style="gap:4px">${srcBadge("motor_accel_chips")}${rstBtn("motor_accel_chips")}</div><div class="hint">${esc(SET_FIELDS.motor_accel_chips.hint)}</div></div>` : ""}
+    ${chips.length ? "" : `<div class="warnbox">No accelerometer in the configuration.</div>`}</div>`;
+}
 function cfgLine(k, v) {
+  if (v && typeof v === "object" && !Array.isArray(v))
+    return Object.keys(v).sort().map(n => `accel_chip_${n}: ${v[n]}`).join("\n") || "#accel_chip_<stepper>:";
   return v == null ? `#${k}:` : `${k}: ${Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "True" : "False") : v}`;
 }
 function renderSettings() {
@@ -1539,7 +1563,8 @@ function bindSettings() {
   const num = x => { const n = parseFloat(x); return isFinite(n) ? n : null; };
   v.querySelectorAll("[data-k]").forEach(el => el.onchange = () => {
     const k = el.dataset.k;
-    if (el.type === "checkbox") d[k] = el.checked;
+    if (k === "motor_accel_chips") { const m = Object.assign({}, d[k] || {}); if (el.value) m[el.dataset.m] = el.value; else delete m[el.dataset.m]; d[k] = m; }
+    else if (el.type === "checkbox") d[k] = el.checked;
     else if (el.tagName === "SELECT") d[k] = el.value === "" ? null : el.value;
     else if (k === "calibration_center") { const c = (d[k] || [0, 0]).slice(); c[+el.dataset.i] = num(el.value) ?? 0; d[k] = c; }
     else { const n = num(el.value); if (n == null) { el.classList.add("bad"); return; } d[k] = k === "live_strokes" ? Math.round(n) : n; }
@@ -1638,6 +1663,23 @@ function spList(st, info) {
   }
   return [...new Set(v)];
 }
+// the accelerometer per motor for one run (ACCEL_CHIP_<STEPPER>=)
+function accelForm() {
+  const p = pc(), now = (p.checks || {}).accel || {}, chips = ((p.settings || {}).accel_chips) || [];
+  const steppers = p.steppers || [];
+  if (!Object.keys(now).length || !chips.length) return { html: "", bind: () => {}, args: () => "" };
+  const sel = {};
+  const head = () => steppers.map(n => `${n} ${sel[n] || (now[n] || {}).chip || "?"}`).join(" · ");
+  const html = `<details><summary>Accelerometer <span class="muted" id="ac-head">${esc(head())}</span></summary>
+    ${steppers.map(n => `<div class="sp-row"><span style="min-width:90px">${esc(n)}</span><select data-ac="${esc(n)}">${chipOptions(chips, "", `${(now[n] || {}).chip || "none"} (${(now[n] || {}).source || ""})`)}</select></div>`).join("")}
+    <div class="sp-row muted">for this run only; defaults: <a href="?tab=settings">Settings</a></div></details>`;
+  const bind = el => el.querySelectorAll("[data-ac]").forEach(s => s.onchange = () => {
+    if (s.value) sel[s.dataset.ac] = s.value; else delete sel[s.dataset.ac];
+    el.querySelector("#ac-head").textContent = head(); });
+  const q = v => /^[\w.-]+$/.test(v) ? v : `"${v}"`;
+  const args = only => Object.entries(sel).filter(([n]) => !only || n === only).map(([n, c]) => ` ACCEL_CHIP_${n.toUpperCase()}=${q(c)}`).join("");
+  return { html, bind, args };
+}
 function spForm(type) {
   const info = spInfo(type), st = spLoad(type, info);
   // at least one point within the toolhead limit for every motor
@@ -1698,7 +1740,7 @@ function spForm(type) {
 }
 document.getElementById("b-toggle").onclick = () => gcode(pc().enabled ? "PHASE_CORRECTION_DISABLE" : "PHASE_CORRECTION_ENABLE");
 document.getElementById("b-cal").onclick = async () => {
-  const f = spForm("calibration");
+  const f = spForm("calibration"), af = accelForm();
   const text = "One motor at a time, the toolhead runs fast strokes through the bed centre and the " +
     "accelerometer measures the vibration. Time and speeds: see <i>Speeds</i> below.<ul>" +
     "<li><b>Whole bed clear</b>: the strokes are as long as the bed allows (up to calibration_margin " +
@@ -1709,9 +1751,9 @@ document.getElementById("b-cal").onclick = async () => {
   const r0 = runState();
   const ver = `<label class="toggle" style="margin:8px 0 4px"><input type="checkbox" id="cal-ver" ${r0.verified ? "" : "checked"}> Verify afterwards (+ about ${estMin("verify")} min, with the verification defaults)</label>`;
   let after = false;
-  if (await confirmRun("Start calibration?", text + ver + f.html, el => { f.bind(el); el.querySelector("#cal-ver").onchange = e => { after = e.target.checked; }; after = el.querySelector("#cal-ver").checked; }, "Start calibration") && f.valid() && stillOk()) {
+  if (await confirmRun("Start calibration?", text + ver + f.html + af.html, el => { f.bind(el); af.bind(el); el.querySelector("#cal-ver").onchange = e => { after = e.target.checked; }; after = el.querySelector("#cal-ver").checked; }, "Start calibration") && f.valid() && stillOk()) {
     // one script: Klipper runs the verification only when the calibration succeeded
-    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_CALIBRATE" + f.args() + (after ? "\nPHASE_CORRECTION_VERIFY" : ""));
+    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_CALIBRATE" + f.args() + af.args() + (after ? "\nPHASE_CORRECTION_VERIFY" + af.args() : ""));
   }
 };
 document.getElementById("b-live").onclick = async () => {
@@ -1735,20 +1777,21 @@ document.getElementById("b-live").onclick = async () => {
     body.querySelector("#lv-note").textContent = !calibrated(r.stepper) ? "No usable calibration for this motor: only the uncorrected vibration is shown (MODE=off)." : "";
     document.getElementById("dlg-yes").disabled = !okv;
   };
-  const go = await confirmRun("Start live view?", text, el => { body = el; el.querySelectorAll("input,select").forEach(i => i.oninput = check); check(); }, "Start live view");
+  const af = accelForm();
+  const go = await confirmRun("Start live view?", text + af.html, el => { body = el; el.querySelectorAll("input,select").forEach(i => i.oninput = check); af.bind(el); check(); }, "Start live view");
   if (!go || !body || !stillOk()) return;
   const r = read(body);
   try { localStorage.setItem("ps-live-stepper", r.stepper); } catch (e) {}
   S.log = []; S.stopping = false; setTab("overview");
-  gcode(`PHASE_CORRECTION_LIVE STEPPER=${r.stepper}${r.speed !== defSpeed ? ` SPEED=${r.speed}` : ""}${r.strokes !== defStrokes ? ` STROKES=${r.strokes}` : ""}${calibrated(r.stepper) ? "" : " MODE=off"}`);
+  gcode(`PHASE_CORRECTION_LIVE STEPPER=${r.stepper}${r.speed !== defSpeed ? ` SPEED=${r.speed}` : ""}${r.strokes !== defStrokes ? ` STROKES=${r.strokes}` : ""}${calibrated(r.stepper) ? "" : " MODE=off"}${af.args(r.stepper)}`);
 };
 document.getElementById("b-verify").onclick = async () => {
-  const f = spForm("verify");
+  const f = spForm("verify"), af = accelForm();
   const text = "Measures vibration with phase correction on and off in random order, with the same " +
     "strokes as the calibration. Time and speeds: see <i>Speeds</i> below.<ul>" +
     "<li>Whole bed clear</li><li>The correction state is restored afterwards</li>" + NO_CANCEL() + "</ul>";
-  if (await confirmRun("Start verification?", text + f.html, f.bind, "Start verification") && f.valid() && stillOk()) {
-    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_VERIFY" + f.args());
+  if (await confirmRun("Start verification?", text + f.html + af.html, el => { f.bind(el); af.bind(el); }, "Start verification") && f.valid() && stillOk()) {
+    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_VERIFY" + f.args() + af.args());
   }
 };
 render();
