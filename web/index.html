@@ -838,6 +838,10 @@ function nextStep() {
   } else if (!r.verified) {
     msg = `<b>Next: verify the correction</b> · about ${estMin("verify")} min. Measures the vibration with the correction on and off; until then the numbers below are the calibration's estimate.`;
     act = "b-verify";
+  } else if (!r.homed) {
+    // calibrated and verified: nothing to do next, but say why Calibrate,
+    // Verify and Live are greyed out (the button tooltips are easy to miss)
+    return `<div class="card next"><span class="warn-ink">Calibrate, Verify and Live need homed axes:</span> home all axes (G28) in the printer dashboard first. <a href="/">Back to printer</a></div>`;
   } else return "";
   if (!r.printing && !r.homed) msg += ` <span class="warn-ink">Home all axes (G28) in the printer dashboard first.</span> <a href="/">Back to printer</a>`;
   return `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div>${msg}</div>${act && r.homed && !r.printing ? `<button class="btn primary" data-click="${act}">${act === "b-cal" ? "Calibrate…" : "Verify…"}</button>` : ""}</div></div>`;

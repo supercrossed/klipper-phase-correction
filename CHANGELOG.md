@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* Web panel: when the axes are not homed, the overview now says so even
+  with a calibrated and verified profile (Calibrate, Verify and Live were
+  greyed out with the reason only in their tooltips).
+
 ## 0.11.2 (2026-12-04)
 
 * **Fix: MCU shutdown "Invalid command"** on Kalico `bleeding-edge-v2` with
