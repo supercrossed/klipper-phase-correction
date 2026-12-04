@@ -22,7 +22,8 @@ import logging
 import os
 import time
 
-from . import accel, core, models, plots, profiles, settings, speeds, tables
+from . import (accel, core, groups, models, plots, profiles, settings,
+               speeds, tables)
 from .actuators import capabilities
 from .profiles import MAX_TOTAL_MAG, NSPD, ProfileError
 from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
@@ -40,6 +41,15 @@ class PhaseCorrection:
         if not self.names or len(set(self.names)) != len(self.names):
             raise config.error("phase_correction: steppers must be a list of "
                                "distinct stepper names")
+        try:
+            self.groups_setting = groups.parse(config.get("groups", "auto"))
+        except groups.GroupError as e:
+            raise config.error("phase_correction: %s" % e)
+        # motor groups (groups.py), found at connect: [[members]] covering
+        # every configured stepper, leader first
+        self.groups = [[n] for n in self.names]
+        self.group_partners = {}      # leader -> unconfigured partners
+        self.group_notes = []
         try:
             self.harmonics = [int(h) for h in
                               config.get("harmonics", "1, 2, 4, 8").split(",")
@@ -157,7 +167,8 @@ class PhaseCorrection:
                                       # never overrides it)
         self.forced = False           # ENABLE FORCE=1: ignore fingerprints
         self.broken = None            # set when the plugin must stay off
-        self.calibrating = None       # stepper name being calibrated
+        self.calibrating = None       # leader of the group calibrated
+        self.calibrating_members = set()   # its members (probes attached)
         self.toolhead = None
         self.steppers = {}
         # the live tables and their provenance (tables.py)
@@ -393,12 +404,87 @@ class PhaseCorrection:
             orig_check()
         self._orig_check_windows = orig_check
         self.mq.check_step_generation_scan_windows = check_windows
+        self._find_groups()
         # a bad or missing profile must never stop klippy from starting
         try:
             self._load_profile(missing_ok=True)
         except ProfileError as e:
             self.profile_error = str(e)
             logging.error("phase_correction: profile not loaded: %s", e)
+
+    def _find_groups(self):
+        """Motor groups among the configured steppers (groups.py)."""
+        kin = self.toolhead.get_kinematics()
+        try:
+            st = self.toolhead.get_status(self.reactor.monotonic())
+            lo, hi = st["axis_minimum"], st["axis_maximum"]
+            center = [(lo[i] + hi[i]) / 2.0 for i in range(3)]
+        except Exception:
+            center = [100.0, 100.0, 10.0]
+        try:
+            rows = groups.kin_rows(kin.get_steppers(), center)
+        except Exception:
+            # an unknown kinematics must not stop klippy: no groups
+            logging.exception("phase_correction: motor group detection")
+            rows = {}
+        try:
+            found, partners = groups.resolve(
+                self.names, self.groups_setting if rows else "none", rows)
+        except groups.GroupError as e:
+            raise self.printer.config_error("phase_correction: %s" % e)
+        out, notes = [], []
+        for g in found:
+            periods = set(round(self.steppers[m].period(), 9) for m in g)
+            if len(periods) > 1:
+                notes.append("%s turn together but have different "
+                             "electrical periods - calibrated one by one "
+                             "(see docs/hardware.md, AWD)" % groups.label(g))
+                out += [[m] for m in g]
+            else:
+                out.append(g)
+        for leader, rest in partners.items():
+            notes.append("%s turn%s with %s but %s not in steppers: %s "
+                         "carries the correction for %s" % (
+                             ", ".join(rest), "s" if len(rest) == 1 else "",
+                             leader, "is" if len(rest) == 1 else "are",
+                             leader, "both" if len(rest) == 1 else "all"))
+        self.groups, self.group_partners, self.group_notes = out, partners, \
+            notes
+        for g in out:
+            if len(g) > 1:
+                logging.info("phase_correction: motor group %s",
+                             groups.label(g))
+        for note in notes:
+            logging.info("phase_correction: %s", note)
+
+    def group_of(self, name):
+        return next(g for g in self.groups if name in g)
+
+    def is_leader(self, name):
+        return self.group_of(name)[0] == name
+
+    def group_frames(self):
+        """{member: (frame, rel)} of every non-leader member: how it applies
+        its leader's table (groups.py)."""
+        out = {}
+        for g in self.groups:
+            ls = self.steppers[g[0]].dir_sign()
+            for m in g[1:]:
+                ms = self.steppers[m].dir_sign()
+                out[m] = (groups.frame_of(ls, ms), 1 if ls == ms else -1)
+        return out
+
+    def group_offset(self, leader, member, rel):
+        """Current electrical-angle offset between two members (groups.py),
+        None without a valid angle of both."""
+        a, b = self.steppers[leader], self.steppers[member]
+        if a.reference() is None or b.reference() is None:
+            return None
+        ta = a.angle_at_mcu(a.stepper.get_mcu_position())
+        tb = b.angle_at_mcu(b.stepper.get_mcu_position())
+        if ta is None or tb is None:
+            return None
+        return groups.offset_of(ta, tb, rel)
 
     def _ready(self):
         try:
@@ -486,8 +572,8 @@ class PhaseCorrection:
     def is_active(self, name):
         if self.broken:
             return False
-        if self.calibrating is not None and name == self.calibrating:
-            return True     # identification probes of the motor under test
+        if name in self.calibrating_members:
+            return True     # identification probes of the group under test
         return self.enabled and self.admitted(name)
 
     def fatal(self, msg):
@@ -560,9 +646,33 @@ class PhaseCorrection:
                 continue
             d = profiles.fingerprint_diff(saved,
                                           self.steppers[n].fingerprint())
+            d += self._group_problems(n)
             if d:
                 problems[n] = d
         self.profile_problems = problems
+
+    def _group_problems(self, n):
+        """Does the stepper's calibration fit its motor group?"""
+        g = self.group_of(n)
+        saved = (self.store.provenance[n] or {}).get("group")
+        if len(g) > 1 and not saved:
+            return ["calibrated one motor at a time, but %s turn together "
+                    "(both would cancel the same error) - recalibrate"
+                    % groups.label(g)]
+        if saved and list(saved.get("members") or []) != g:
+            return ["calibrated as group %s, now %s - recalibrate" % (
+                groups.label(saved.get("members") or []),
+                groups.label(g))]
+        if saved and saved.get("frame") == "leader" and n != g[0]:
+            now = self.group_offset(g[0], n, saved.get("rel", 1))
+            then = saved.get("offset")
+            if now is not None and isinstance(then, (int, float)) and \
+                    groups.offset_change(now, then) > groups.OFFSET_TOL:
+                return ["angle offset to %s changed by %.3f rad since the "
+                        "calibration (a motor was moved alone?) - "
+                        "recalibrate" % (g[0], groups.offset_change(now,
+                                                                    then))]
+        return []
 
     def problem_text(self):
         return "; ".join("%s: %s" % (n, ", ".join(d))
@@ -590,7 +700,7 @@ class PhaseCorrection:
                              "tables kept", n, path)
                 continue
             prov = {k: p[k] for k in ("fingerprint", "calibrated", "adopted",
-                                      "model", "source")} \
+                                      "model", "source", "group")} \
                 if profiles.has_tables(p["tables"]) else None
             self.store.replace(n, p["tables"], prov)
         self.profile = data
@@ -637,12 +747,14 @@ class PhaseCorrection:
         return self.profile_path
 
     def get_names(self, gcmd):
+        """The steppers a command works on; STEPPER= one of a group selects
+        the whole group."""
         n = gcmd.get("STEPPER", None)
         if n is None:
             return list(self.names)
         if n not in self.names:
             raise gcmd.error("Unknown phase correction stepper %s" % n)
-        return [n]
+        return list(self.group_of(n))
 
     # user commands ---------------------------------------------------------
     cmd_STATUS_help = "Report phase correction state"
@@ -658,6 +770,14 @@ class PhaseCorrection:
             " (FORCE)" if self.forced else "", self.profile_path, saved)]
         if self.profile_error:
             lines.append("profile NOT loaded: %s" % self.profile_error)
+        frames = self.group_frames()
+        for g in self.groups:
+            if len(g) > 1:
+                lines.append("motor group %s (calibrated and verified "
+                             "together; %s)" % (groups.label(g), ", ".join(
+                                 "%s %s frame" % (m, frames[m][0])
+                                 for m in g[1:])))
+        lines += self.group_notes
         for n in self.names:
             st = self.steppers[n]
             ref = st.reference()
@@ -1146,6 +1266,8 @@ class PhaseCorrection:
                 "steppers": list(self.names),
                 "harmonics": list(self.harmonics),
                 "calibrating": self.calibrating,
+                "groups": {g[0]: list(g) for g in self.groups if len(g) > 1},
+                "group_notes": list(self.group_notes),
                 "profile": self.profile_path,
                 "profile_ok": not self.profile_problems,
                 "profile_problems": {n: list(v) for n, v in
@@ -1184,6 +1306,8 @@ class PhaseCorrection:
         uns = self._motor_speed_factors()
         defaults = {}
         for n, st in self.steppers.items():
+            if not self.is_leader(n):
+                continue        # a group is measured once, by its leader
             per = st.period()
             defaults[n] = {
                 "calibration": speeds.default_speeds(per, speeds.CAL_FE),

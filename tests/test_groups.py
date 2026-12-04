@@ -1,0 +1,252 @@
+"""Motor groups (AWD): detection, frames, profile and refit.
+
+    python -m unittest discover tests
+"""
+import cmath
+import math
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pc import load  # noqa: E402
+
+profiles, _, groups, tables = load("profiles", "models", "groups", "tables")
+
+COREXY_AWD = {"stepper_x": (1.0, 1.0, 0.0), "stepper_x1": (1.0, 1.0, 0.0),
+              "stepper_y": (1.0, -1.0, 0.0), "stepper_y1": (1.0, -1.0, 0.0),
+              "stepper_z": (0.0, 0.0, 1.0)}
+
+
+class FakeStepper:
+    def __init__(self, name, row, trapq=True):
+        self.name, self.row, self.trapq = name, row, trapq
+
+    def get_name(self):
+        return self.name
+
+    def get_trapq(self):
+        return object() if self.trapq else None
+
+    def calc_position_from_coord(self, c):
+        return sum(a * b for a, b in zip(self.row, c))
+
+
+class Detect(unittest.TestCase):
+    def test_kin_rows(self):
+        st = [FakeStepper(n, r) for n, r in COREXY_AWD.items()]
+        st.append(FakeStepper("dual_carriage", (1.0, 0.0, 0.0), trapq=False))
+        rows = groups.kin_rows(st, [150.0, 150.0, 10.0])
+        self.assertEqual(sorted(rows), sorted(COREXY_AWD))
+        self.assertEqual(rows["stepper_x1"], (1.0, 1.0, 0.0))
+
+    def test_corexy_awd(self):
+        self.assertEqual(groups.detect(COREXY_AWD),
+                         [["stepper_x", "stepper_x1"],
+                          ["stepper_y", "stepper_y1"]])
+
+    def test_idex_copy_mode_not_grouped(self):
+        rows = {"stepper_x": (1.0, 0.0, 0.0),
+                "dual_carriage": (1.0, 0.0, 0.0),
+                "stepper_y": (0.0, 1.0, 0.0)}
+        self.assertEqual(groups.detect(rows), [])
+
+    def test_dual_y_cartesian(self):
+        rows = {"stepper_x": (1.0, 0.0, 0.0), "stepper_y": (0.0, 1.0, 0.0),
+                "stepper_y1": (0.0, 1.0, 0.0)}
+        self.assertEqual(groups.detect(rows), [["stepper_y", "stepper_y1"]])
+
+    def test_same_rail_other_row(self):
+        # hybrid CoreXY: stepper_x1 of another rail row is not a partner
+        rows = {"stepper_x": (1.0, 1.0, 0.0), "stepper_x1": (1.0, 0.0, 0.0)}
+        self.assertEqual(groups.detect(rows), [])
+
+    def test_resolve_all_configured(self):
+        names = ["stepper_x", "stepper_y", "stepper_x1", "stepper_y1"]
+        g, partners = groups.resolve(names, "auto", COREXY_AWD)
+        self.assertEqual(g, [["stepper_x", "stepper_x1"],
+                             ["stepper_y", "stepper_y1"]])
+        self.assertEqual(partners, {})
+
+    def test_resolve_leader_is_first_configured(self):
+        names = ["stepper_x1", "stepper_x"]
+        g, _ = groups.resolve(names, "auto", COREXY_AWD)
+        self.assertEqual(g, [["stepper_x1", "stepper_x"]])
+
+    def test_resolve_partner_not_configured(self):
+        g, partners = groups.resolve(["stepper_x", "stepper_y"], "auto",
+                                     COREXY_AWD)
+        self.assertEqual(g, [["stepper_x"], ["stepper_y"]])
+        self.assertEqual(partners, {"stepper_x": ["stepper_x1"],
+                                    "stepper_y": ["stepper_y1"]})
+
+    def test_resolve_none(self):
+        names = ["stepper_x", "stepper_x1"]
+        g, partners = groups.resolve(names, "none", COREXY_AWD)
+        self.assertEqual(g, [["stepper_x"], ["stepper_x1"]])
+        self.assertEqual(partners, {})
+
+    def test_explicit(self):
+        setting = groups.parse("stepper_y+stepper_y1")
+        g, _ = groups.resolve(["stepper_x", "stepper_y", "stepper_y1"],
+                              setting, COREXY_AWD)
+        self.assertEqual(g, [["stepper_x"], ["stepper_y", "stepper_y1"]])
+
+    def test_explicit_errors(self):
+        for bad in ("stepper_x", "stepper_x+stepper_x1, stepper_x+stepper_y",
+                    ","):
+            with self.assertRaises(groups.GroupError):
+                groups.parse(bad)
+        with self.assertRaises(groups.GroupError):
+            groups.resolve(["stepper_x", "stepper_y"],
+                           groups.parse("stepper_x+stepper_y"), COREXY_AWD)
+        with self.assertRaises(groups.GroupError):
+            groups.resolve(["stepper_x"], groups.parse("stepper_x+stepper_q"),
+                           COREXY_AWD)
+
+    def test_parse_keywords(self):
+        self.assertEqual(groups.parse(None), "auto")
+        self.assertEqual(groups.parse(" None "), "none")
+
+
+def shift(mag, phase, h, angle):
+    return mag * math.sin(h * angle + phase)
+
+
+class Frames(unittest.TestCase):
+    """A leader-frame member must shift its commanded position exactly as
+    the leader does, at every position: the angles are related by
+    angle_m = angle_l + delta (same dir) or kappa - angle_l (opposite)."""
+
+    def check_leader_frame(self, rel, off):
+        for h in (1, 2, 4, 8):
+            for phase in (-2.0, 0.3, 2.9):
+                pm = groups.member_phase(phase, h, "leader", rel, off)
+                for k in range(24):
+                    al = 0.37 * k
+                    am = al + off if rel > 0 else off - al
+                    self.assertAlmostEqual(shift(0.02, phase, h, al),
+                                           shift(0.02, pm, h, am), 12)
+
+    def test_leader_frame_same_dir(self):
+        self.check_leader_frame(1, 0.8)
+
+    def test_leader_frame_opposite_dir(self):
+        self.check_leader_frame(-1, 2.3)
+
+    def test_own_frame_unchanged(self):
+        t = {1: {4: [(10.0, 0.01, 0.5)]}, 0: {4: []}}
+        self.assertEqual(groups.member_tables(t, "own", 1, 1.0), t)
+
+    def test_const_matches_phase(self):
+        c = cmath.rect(0.013, 0.7)
+        for rel in (1, -1):
+            m = groups.member_const(c, 4, "leader", rel, 1.9)
+            self.assertAlmostEqual(abs(m), abs(c), 12)
+            self.assertAlmostEqual(
+                cmath.phase(m), (groups.member_phase(0.7, 4, "leader", rel,
+                                                     1.9) + math.pi)
+                % (2 * math.pi) - math.pi, 12)
+
+    def test_tables_wrapped(self):
+        t = {1: {1: [(10.0, 0.01, 3.0)]}}
+        out = groups.member_tables(t, "leader", -1, 0.0)
+        v, m, p = out[1][1][0]
+        self.assertTrue(-math.pi <= p < math.pi)
+        self.assertAlmostEqual(math.sin(p), math.sin(math.pi - 3.0), 12)
+
+    def test_offsets(self):
+        self.assertAlmostEqual(groups.offset_of(1.0, 1.5, 1), 0.5)
+        self.assertAlmostEqual(groups.offset_of(1.0, 1.5, -1), 2.5)
+        self.assertAlmostEqual(groups.offset_change(0.01, 2 * math.pi - 0.01),
+                               0.02)
+        self.assertEqual(groups.frame_of(1, 1), "own")
+        self.assertEqual(groups.frame_of(1, -1), "leader")
+
+
+HS = [1, 2, 4, 8]
+GROUP = {"members": ["stepper_x", "stepper_x1"], "leader": "stepper_x",
+         "frame": "own", "rel": 1, "offset": 0.25}
+
+
+class Profile(unittest.TestCase):
+    def tables(self):
+        t = profiles.empty_tables(HS)
+        t[1][4] = [(10.0, 0.01, 0.5), (100.0, 0.005, 0.4)]
+        return t
+
+    def test_round_trip(self):
+        prov = {"fingerprint": {"phases": 1024}, "calibrated": "x",
+                "group": GROUP}
+        data = profiles.build(["stepper_x"], HS, {"stepper_x": self.tables()},
+                              {"stepper_x": prov})
+        self.assertEqual(data["steppers"]["stepper_x"]["group"], GROUP)
+        parsed, _ = profiles.parse(data, ["stepper_x"], HS)
+        self.assertEqual(parsed["stepper_x"]["group"], GROUP)
+
+    def test_old_profile_has_no_group(self):
+        data = profiles.build(["stepper_x"], HS, {"stepper_x": self.tables()},
+                              {"stepper_x": {"fingerprint": {"a": 1}}})
+        parsed, _ = profiles.parse(data, ["stepper_x"], HS)
+        self.assertIsNone(parsed["stepper_x"]["group"])
+
+    def test_bad_group(self):
+        for bad in ({"members": ["a"], "leader": "a", "frame": "own",
+                     "rel": 1},
+                    dict(GROUP, frame="sideways"), dict(GROUP, rel=0),
+                    dict(GROUP, leader="stepper_q"),
+                    dict(GROUP, offset=float("nan")), "x"):
+            data = profiles.build(["stepper_x"], HS,
+                                  {"stepper_x": self.tables()},
+                                  {"stepper_x": {"group": bad}})
+            with self.assertRaises(profiles.ProfileError):
+                profiles.parse(data, ["stepper_x"], HS)
+
+
+def report_row(stepper, v, d, h, c, ok=True):
+    return {"stepper": stepper, "speed": v, "dir": d, "h": h,
+            "c": [c.real, c.imag], "G": [50.0, 0.0], "noise": 1e-3,
+            "ok": ok}
+
+
+class Refit(unittest.TestCase):
+    def report(self):
+        rows = [report_row("stepper_x", v, s, 4, cmath.rect(0.01, 0.6))
+                for v in (20.0, 60.0) for s in (1, -1)]
+        return {"type": "calibration", "schema": 3, "session": "s",
+                "harmonics": [4], "meta": {"time": "t"},
+                "steppers": {"stepper_x": {
+                    "members": ["stepper_x", "stepper_x1"],
+                    "member_frames": {"stepper_x1": {
+                        "members": ["stepper_x", "stepper_x1"],
+                        "leader": "stepper_x", "frame": "leader",
+                        "rel": -1, "offset": 1.2}},
+                    "speeds": [20.0, 60.0],
+                    "fingerprints": {"stepper_x": {"phases": 1024},
+                                     "stepper_x1": {"phases": 1024}},
+                    "report": rows}}}
+
+    def test_group_refit(self):
+        store = tables.TableStore(["stepper_x", "stepper_x1"], HS)
+        out, _ = tables.refit(store, self.report(), "table",
+                              ["stepper_x", "stepper_x1"])
+        self.assertEqual(sorted(out), ["stepper_x", "stepper_x1"])
+        (tl, pl), (tm, pm) = out["stepper_x"], out["stepper_x1"]
+        self.assertEqual(pl["group"]["frame"], "own")
+        self.assertEqual(pm["group"]["frame"], "leader")
+        self.assertEqual(pm["fingerprint"], {"phases": 1024})
+        for d in (0, 1):
+            for (v1, m1, p1), (v2, m2, p2) in zip(tl[d][4], tm[d][4]):
+                self.assertEqual(v1, v2)
+                self.assertAlmostEqual(m1, m2)
+                self.assertAlmostEqual(math.sin(p2), math.sin(
+                    groups.member_phase(p1, 4, "leader", -1, 1.2)), 9)
+
+    def test_member_alone(self):
+        store = tables.TableStore(["stepper_x1"], HS)
+        out, _ = tables.refit(store, self.report(), "table", ["stepper_x1"])
+        self.assertEqual(list(out), ["stepper_x1"])
+
+
+if __name__ == "__main__":
+    unittest.main()

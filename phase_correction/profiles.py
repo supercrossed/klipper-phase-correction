@@ -148,7 +148,12 @@ def parse(data, names, harmonics):
                 for v in fp.values())):
             raise ProfileError("%s: fingerprint is not an object of values"
                                % n)
+        group = entry.get("group")
+        if group is not None and not _valid_group(group):
+            raise ProfileError("%s: 'group' is not a valid motor group "
+                               "entry" % n)
         out[n] = {"tables": tables,
+                  "group": group,
                   "fingerprint": fp or None,   # {} counts as missing
                   "calibrated": entry.get("calibrated")
                   or data.get("saved"),
@@ -161,6 +166,23 @@ def parse(data, names, harmonics):
             warnings.append("%s in profile but not in [phase_correction] "
                             "steppers - ignored" % n)
     return out, warnings
+
+
+def _valid_group(g):
+    """{"members": [names], "leader": name, "frame": "own" | "leader",
+    "rel": 1 | -1, "offset": rad or null} (groups.py)."""
+    if not isinstance(g, dict):
+        return False
+    members = g.get("members")
+    if not isinstance(members, list) or len(members) < 2 or not all(
+            isinstance(m, str) for m in members):
+        return False
+    off = g.get("offset")
+    return (g.get("leader") in members
+            and g.get("frame") in ("own", "leader")
+            and g.get("rel") in (1, -1)
+            and (off is None or (isinstance(off, (int, float))
+                                 and _finite(off))))
 
 
 def read(path):
@@ -181,7 +203,7 @@ def build(names, harmonics, tables, provenance, extra=None):
             "adopted": prov.get("adopted"),
             "tables": {dn: {str(h): [list(p) for p in tables[n][d][h]]
                             for h in harmonics} for d, dn in DIRS}}
-        for k in ("model", "source"):   # how the tables were derived
+        for k in ("model", "source", "group"):   # how they were derived
             if prov.get(k):
                 steppers[n][k] = prov[k]
     data = {"version": PROFILE_VERSION, "plugin": "phase_correction",

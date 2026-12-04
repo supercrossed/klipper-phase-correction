@@ -16,7 +16,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import cmath
 
-from . import models, profiles
+from . import groups, models, profiles
 from .profiles import ProfileError
 
 KEEP = object()     # replace(): leave the provenance as it is
@@ -126,42 +126,73 @@ def refit(store, report, model, names):
 
 
 def _refit(store, report, model, names):
+    """A motor group's entry (key = leader, "members", "member_frames")
+    refits every member the caller asked for."""
     harmonics = store.harmonics
     hs = [h for h in report["harmonics"] if h in harmonics]
     out, notes = {}, {}
-    for n in names:
-        st = (report.get("steppers") or {}).get(n)
-        if not st:
+    for leader, st in (report.get("steppers") or {}).items():
+        members = st.get("members") or [leader]
+        todo = [n for n in members if n in names]
+        if not todo:
             continue
         speeds_n = st.get("speeds") or []
         measured = models.points_from_report(st.get("report", []), hs)
         if not measured or not speeds_n:
-            raise ProfileError("%s: no accepted point in the report" % n)
-        fp = st.get("fingerprint")
-        # harmonics this report did not calibrate keep their tables, but
-        # only if they were measured on the same driver setup: the refitted
-        # motor gets the report's fingerprint
-        kept = [h for h in harmonics if h not in hs and any(
-            store.tables[n][d][h] for d in DIRS)]
-        if kept:
-            cur = (store.provenance[n] or {}).get("fingerprint")
-            if not fp or not cur or profiles.fingerprint_diff(cur, fp):
-                raise ProfileError(
-                    "%s: the report has no %s, and the current tables of "
-                    "these harmonics come from another driver setup - "
-                    "refit from a report with all harmonics"
-                    % (n, ", ".join("H%d" % h for h in kept)))
+            raise ProfileError("%s: no accepted point in the report"
+                               % groups.label(members))
         tabs, nt = models.build(model, measured, speeds_n, max(speeds_n))
-        tables = {d: {h: ([] if h in hs else list(store.tables[n][d][h]))
-                      for h in harmonics} for d in DIRS}
+        lead = {d: {h: [] for h in hs} for d in DIRS}
         for (h, d), pts in tabs.items():
-            tables[d][h] = profiles.validate_points(pts, "%s H%d" % (n, h))
-        profiles.check_limits(tables, harmonics, n)
-        out[n] = (tables, {
-            "fingerprint": fp or None,
-            "calibrated": (report.get("meta") or {}).get("time"),
-            "model": model, "source": report.get("session")})
-        notes[n] = nt
+            lead[d][h] = pts
+        frames = st.get("member_frames") or {}
+        for n in todo:
+            entry = frames.get(n) if n != leader else None
+            if entry:
+                mine = groups.member_tables(lead, entry["frame"],
+                                            entry["rel"],
+                                            entry.get("offset") or 0.0)
+            else:
+                mine = lead
+            fp = (st.get("fingerprints") or {}).get(n) or (
+                st.get("fingerprint") if n == leader else None)
+            group = None
+            if len(members) > 1:
+                group = dict(entry) if entry else {
+                    "members": list(members), "leader": leader,
+                    "frame": "own", "rel": 1, "offset": None}
+            out[n], notes[n] = _refit_one(store, report, model, n, hs, mine,
+                                          nt, fp, group)
     if not out:
         raise ProfileError("report has none of %s" % ", ".join(names))
     return out, notes
+
+
+def _refit_one(store, report, model, n, hs, mine, nt, fp, group):
+    harmonics = store.harmonics
+    # harmonics this report did not calibrate keep their tables, but
+    # only if they were measured on the same driver setup: the refitted
+    # motor gets the report's fingerprint
+    kept = [h for h in harmonics if h not in hs and any(
+        store.tables[n][d][h] for d in DIRS)]
+    if kept:
+        cur = (store.provenance[n] or {}).get("fingerprint")
+        if not fp or not cur or profiles.fingerprint_diff(cur, fp):
+            raise ProfileError(
+                "%s: the report has no %s, and the current tables of "
+                "these harmonics come from another driver setup - "
+                "refit from a report with all harmonics"
+                % (n, ", ".join("H%d" % h for h in kept)))
+    tables = {d: {h: ([] if h in hs else list(store.tables[n][d][h]))
+                  for h in harmonics} for d in DIRS}
+    for d in DIRS:
+        for h in hs:
+            tables[d][h] = profiles.validate_points(mine[d][h],
+                                                    "%s H%d" % (n, h))
+    profiles.check_limits(tables, harmonics, n)
+    prov = {"fingerprint": fp or None,
+            "calibrated": (report.get("meta") or {}).get("time"),
+            "model": model, "source": report.get("session")}
+    if group:
+        prov["group"] = group
+    return (tables, prov), nt

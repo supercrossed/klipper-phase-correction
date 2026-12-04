@@ -15,7 +15,7 @@ import time
 
 import numpy as np
 
-from . import accel
+from . import accel, groups
 from .actuators import has_field
 from .plots import plot
 from .raw import RawStore
@@ -233,10 +233,17 @@ def axes_verdict(points):
 
 
 class Motor:
-    """Per-motor calibration geometry."""
+    """Per-motor calibration geometry.  A motor group (groups.py) is
+    measured as one Motor: its leader's angle is the lock-in reference and
+    every member gets the same correction (frames: {member: (frame, rel,
+    offset)} of the members after the leader)."""
 
-    def __init__(self, name, ps_stepper, u, chip_name, chip):
+    def __init__(self, name, ps_stepper, u, chip_name, chip, members=None,
+                 frames=None):
         self.name = name
+        self.members = list(members or [name])
+        self.frames = dict(frames or {})
+        self.label = groups.label(self.members)
         self.st = ps_stepper
         self.u = u                       # toolhead xyz per motor mm
         self.un = float(np.linalg.norm(u))
@@ -250,6 +257,30 @@ class Motor:
 
     def measurable(self, h, v):
         return h * v / self.period <= self.fmax()
+
+    def member_cs(self, member, cs):
+        """A constant correction {h: complex} of the group for one member."""
+        if member == self.name:
+            return dict(cs)
+        frame, rel, off = self.frames[member]
+        return {h: groups.member_const(c, h, frame, rel, off)
+                for h, c in cs.items()}
+
+    def member_tables(self, member, tables):
+        """Tables {d: {h: pts}} of the group for one member."""
+        if member == self.name:
+            return tables
+        frame, rel, off = self.frames[member]
+        return groups.member_tables(tables, frame, rel, off)
+
+    def group_entry(self, member):
+        """Provenance "group" of a member (None for a single motor)."""
+        if len(self.members) < 2:
+            return None
+        frame, rel, off = self.frames.get(member, ("own", 1, None))
+        return {"members": list(self.members), "leader": self.name,
+                "frame": frame, "rel": rel,
+                "offset": None if off is None else round(off, 6)}
 
 
 class Runner:
@@ -265,6 +296,9 @@ class Runner:
         if pc.calibrating is not None:
             raise gcmd.error("phase correction measurement already running")
         self.names = pc.get_names(gcmd)
+        # motor groups among them: one measurement per group, by its leader
+        self.groups = [list(g) for g in pc.groups if g[0] in self.names]
+        self.leaders = [g[0] for g in self.groups]
         self.session = time.strftime("%Y%m%d-%H%M%S")
         self.max_speed = gcmd.get_float("MAX_SPEED", self.cfg["max_speed"],
                                         above=10.0)
@@ -340,23 +374,36 @@ class Runner:
                        [float(x) for x in st["axis_maximum"][:3]])
         self.center, self.z = self._center_z()
         self.motors = {}
-        for n in self.names:
+        gframes = self.pc.group_frames()
+        for g in self.groups:
+            n = g[0]
             u = self._motor_vector(n)
             chip_name, _ = self._accel_chip(n, accel.motor_axis(u))
             chip = self.printer.lookup_object(chip_name, None)
             if chip is None or not hasattr(chip, "start_internal_client"):
                 raise self.gcmd.error("accelerometer '%s' not found"
                                       % chip_name)
-            m = Motor(n, self.pc.steppers[n], u, chip_name, chip)
+            frames = {}
+            for mb in g[1:]:
+                frame, rel = gframes[mb]
+                off = self.pc.group_offset(n, mb, rel)
+                if off is None:
+                    raise self.gcmd.error("%s: no electrical angle "
+                                          "reference (motor not enabled?)"
+                                          % mb)
+                frames[mb] = (frame, rel, off)
+            m = Motor(n, self.pc.steppers[n], u, chip_name, chip, g, frames)
             # requested accel is in motor mm/s^2; cap the toolhead accel of
             # the cruise at the machine's max_accel
             m.accel = min(self.accel, self.machine_accel / m.un)
             self.motors[n] = m
             self.info("%s: moves toolhead (%.3f, %.3f) per motor mm, "
-                      "accelerometer [%s], electrical period %.3f mm%s"
-                      % (n, u[0], u[1], chip_name, m.period,
+                      "accelerometer [%s], electrical period %.3f mm%s%s"
+                      % (m.label, u[0], u[1], chip_name, m.period,
                          ", accel limited to %.0f mm/s^2 by max_accel"
-                         % (m.accel * m.un) if m.accel < self.accel else ""))
+                         % (m.accel * m.un) if m.accel < self.accel else "",
+                         "".join("; %s: %s frame, angle offset %.3f rad" % (
+                             mb, f[0], f[2]) for mb, f in frames.items())))
         self.accel_preflight()
 
     def accel_preflight(self):
@@ -556,7 +603,8 @@ class Runner:
             else None
         m.fs = cap.fs
         if self.raw is not None:
-            self.raw.add({"stepper": m.name, "speed": v, "dir": sgn,
+            self.raw.add({"stepper": m.name, "members": m.members,
+                          "speed": v, "dir": sgn,
                           "u": [float(x) for x in m.u],
                           "period_mm": m.period, "chip": m.chip_name,
                           "fs": cap.fs, "tag": tag or {}},
@@ -564,37 +612,50 @@ class Runner:
         return cap
 
     def poll_current(self, m):
-        """Read the driver's actual current scale (CS_ACTUAL, lowered by
-        CoolStep) while the motor moves: ([(print_time, cs)], stop)."""
-        out = []
-        tmc = m.st.tmc
-        if not has_field(tmc, "cs_actual"):
-            return out, lambda: None
+        """Read the drivers' actual current scale (CS_ACTUAL, lowered by
+        CoolStep) of every member while the motor moves: ({member:
+        [(print_time, cs)]}, stop).  Each driver regulates on its own."""
+        out = {}
         reactor = self.printer.get_reactor()
-        mcu = m.st.stepper.get_mcu()
+        timers = []
+        for name in m.members:
+            st = self.pc.steppers[name]
+            tmc = st.tmc
+            if not has_field(tmc, "cs_actual"):
+                continue
+            mcu = st.stepper.get_mcu()
+            pts = out.setdefault(name, [])
 
-        def poll(eventtime):
-            try:
-                val = tmc.mcu_tmc.get_register("DRV_STATUS")
-            except self.printer.command_error:
-                return reactor.NEVER
-            now = reactor.monotonic()
-            out.append((mcu.estimated_print_time(now),
-                        tmc.fields.get_field("cs_actual", val)))
-            return now + CS_POLL
-        timer = reactor.register_timer(poll, reactor.NOW)
-        return out, lambda: reactor.unregister_timer(timer)
+            def poll(eventtime, tmc=tmc, mcu=mcu, pts=pts):
+                try:
+                    val = tmc.mcu_tmc.get_register("DRV_STATUS")
+                except self.printer.command_error:
+                    return reactor.NEVER
+                now = reactor.monotonic()
+                pts.append((mcu.estimated_print_time(now),
+                            tmc.fields.get_field("cs_actual", val)))
+                return now + CS_POLL
+            timers.append(reactor.register_timer(poll, reactor.NOW))
+
+        def stop():
+            for t in timers:
+                reactor.unregister_timer(t)
+        return out, stop
 
     def current_scale(self, m, v, cap, idx):
-        """[lowest, median] CS_ACTUAL inside the cruise window (None if not
-        read); remembers the lowest per stepper and speed."""
+        """[lowest, median] CS_ACTUAL of the leader inside the cruise window
+        (None if not read); remembers the lowest per member and speed."""
         t0, t1 = cap.t[idx[0]], cap.t[idx[-1]]
-        xs = sorted(c for t, c in getattr(cap, "cs", []) if t0 <= t <= t1)
-        if not xs:
-            return None
-        key = (m.name, v)
-        self.cs_min[key] = min(self.cs_min.get(key, xs[0]), xs[0])
-        return [xs[0], xs[len(xs) // 2]]
+        out = None
+        for name, pts in (getattr(cap, "cs", None) or {}).items():
+            xs = sorted(c for t, c in pts if t0 <= t <= t1)
+            if not xs:
+                continue
+            key = (name, v)
+            self.cs_min[key] = min(self.cs_min.get(key, xs[0]), xs[0])
+            if name == m.name:
+                out = [xs[0], xs[len(xs) // 2]]
+        return out
 
     def current_note(self):
         """Console note if CoolStep lowered a motor's current below IRUN

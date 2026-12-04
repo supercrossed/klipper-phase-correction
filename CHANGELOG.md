@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+* **AWD motor groups**: motors that always turn together (stepper_x +
+  stepper_x1, stepper_y + stepper_y1) are calibrated and verified as one
+  unit, with every probe on all of them at once, and each gets the group's
+  table. Before, each motor learnt to cancel the error of both and the pair
+  was overcorrected. New option `groups: auto | none | <list>`; STATUS,
+  reports and the panel's time estimate count a group once. Profiles keep
+  format 2 (a `group` entry per motor); a profile calibrated one motor at a
+  time on grouped motors is flagged and not applied until you recalibrate.
+  Tested offline (simulated two-motor plant, frame transforms, refit), not
+  yet on an AWD printer.
 * Web panel: when the axes are not homed, the overview now says so even
   with a calibrated and verified profile (Calibrate, Verify and Live were
   greyed out with the reason only in their tooltips).

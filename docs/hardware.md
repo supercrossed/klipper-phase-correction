@@ -101,12 +101,38 @@ qualify.
 | hybrid_corexy (Markforged) | X motor: one single-motor smoke test on an IDEX printer (Klipper v0.14.0-8, report not in the repository); otherwise untested |
 | IDEX / dual carriage | only the active carriage is corrected. Calibrate each carriage while it is active with `PHASE_CORRECTION_CALIBRATE STEPPER=<name>`. **Set `calibration_center` and `calibration_margin`**: Klipper reports the X limits of both carriages together, so the default centre may not suit the active one, and the plugin does not know where the parked carriage is. |
 | hybrid CoreXY IDEX, Y | the Y motors and the second carriage's motors always turn together during Y moves, so they cannot be calibrated one by one (the plugin refuses or measures the sum). Not supported yet. |
-| AWD (stepper_x1, stepper_y1…) | paired motors move together during calibration, and the accelerometer sees their combined response. Each motor needs its own entry in `steppers`. Untested. |
+| AWD (stepper_x1, stepper_y1…) | the motors of one belt are a **motor group** (`groups: auto`): calibrated and verified together, every probe on all of them at once, the same correction on each. List every motor in `steppers`. Checked offline only (simulation); untested on hardware. See [AWD](#awd) below. |
 | CoreXZ, hybrid_corexz | **not possible**: the motors move Z, so the calibration cannot isolate them in XY |
 | delta, deltesian, rotary_delta, polar, winch | **not possible** (non-linear) |
 
 Z motors and extruders are not corrected. They rarely move fast enough for
 the error to matter.
+
+### AWD
+
+The accelerometer sees the sum of both motors of a belt. Up to 0.11 each
+motor was calibrated on its own while its partner stood uncorrected, so
+each learnt to cancel the error of the pair; with both corrected the pair
+was overcorrected about as much as it was uncorrected before. Since 0.12
+the motors of a belt are calibrated together and each gets the same
+correction:
+
+* motors with the same `dir_pin` sense apply it to their own electrical
+  angle ("own" frame). Alike motors then cancel their own error, whatever
+  the angle between them is or later becomes.
+* a motor with the opposite `dir_pin` sense (it runs the other way round)
+  applies the first motor's correction rewritten to its own angle
+  ("leader" frame). This depends on the angle between the two motors: if
+  it changes (a motor was moved on its own, a driver was reset), the
+  profile reports a mismatch and the motors stay uncorrected until you
+  recalibrate.
+
+A profile calibrated one motor at a time with 0.11 or older is flagged
+("calibrated one motor at a time") and not applied to grouped motors:
+recalibrate. `PHASE_CORRECTION_CALIBRATE STEPPER=stepper_x1` selects the
+whole group. `PHASE_CORRECTION_CALIBRATE_LUT` does not support groups yet.
+Motors of a group need the same electrical period (same motor step angle
+and rotation_distance); otherwise they are calibrated one by one.
 
 ## Accelerometers
 

@@ -283,6 +283,9 @@ class Verification(Runner):
                 except profiles.ProfileError as e:
                     raise self.gcmd.error(str(e))
         if self.luts:
+            if any(len(g) > 1 for g in self.groups):
+                raise self.gcmd.error("ARMS lut: not supported with motor "
+                                      "groups yet")
             for n in self.names:
                 why = capabilities(pc.steppers[n]).get("lut_static")
                 if why is not True:
@@ -295,7 +298,7 @@ class Verification(Runner):
                     except ValueError as e:
                         raise self.gcmd.error("ARMS %s: %s" % (arm, e))
         plans = {n: self.speeds_for(self.motors[n], self.given_speeds,
-                                    VER_FE) for n in self.names}
+                                    VER_FE) for n in self.leaders}
         return plans, arm_tabs
 
     def measure_arms(self, plans, arm_tabs):
@@ -317,7 +320,7 @@ class Verification(Runner):
         ok = False
         try:
             self.begin()
-            for name in self.names:
+            for name in self.leaders:
                 m = self.motors[name]
                 hs = list(pc.harmonics)
                 for rep in range(self.repeats):
@@ -373,7 +376,7 @@ class Verification(Runner):
                                 "on": on, "arm": arm, "r": rep,
                                 "harm": round(row["disp_harm"], 3),
                                 "band": round(row["disp_band"], 3)})
-                    self.info("%s repeat %d/%d done" % (name, rep + 1,
+                    self.info("%s repeat %d/%d done" % (m.label, rep + 1,
                                                         self.repeats))
             ok = True
         finally:
@@ -408,14 +411,15 @@ class Verification(Runner):
             return "%+.0f%%" % (100 * x) if x is not None else "n/a"
         lines = []
         by_arm = {}       # every arm vs ref
-        for name in self.names:
+        for name in self.leaders:
             speeds = [v for v, _ in plans[name]]
             for arm in arms[1:]:
                 res = {metric: self.compare(rows, name, speeds, metric, ref,
                                             arm)
                        for metric in ("disp_harm", "disp_band")}
                 by_arm.setdefault(arm, {})[name] = res
-                head = "%s: %s" % (name, "" if arms == ["off", "on"]
+                head = "%s: %s" % (self.motors[name].label,
+                                   "" if arms == ["off", "on"]
                                    else "%s vs %s: " % (arm, ref))
                 th, tb = res["disp_harm"]["total"], res["disp_band"]["total"]
                 if th["change"] is not None and "worst" in res["disp_harm"]:
@@ -441,7 +445,7 @@ class Verification(Runner):
                                     pct(c["change"]), pct(c["ci"][0]),
                                     pct(c["ci"][1])))
         spectra = {}
-        for name in self.names:
+        for name in self.leaders:
             speeds = [v for v, _ in plans[name]]
             per_arm = {}
             for arm in arms:
@@ -459,6 +463,8 @@ class Verification(Runner):
         try:
             path = self.write_json("verify", {
                 "rows": rows, "spectra": spectra,
+                "groups": {n: self.motors[n].members for n in self.leaders
+                           if len(self.motors[n].members) > 1},
                 "repeats": self.repeats, "arms": arms, "reference": ref,
                 "by_arm": by_arm})
             lines.append("report %s (+ .png)" % path)

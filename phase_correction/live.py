@@ -47,7 +47,10 @@ def live_summary(points, harmonics):
 class LiveView(Runner):
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
-        self.names = self.names[:1]       # one motor: STEPPER= or the first
+        # one motor (or motor group): STEPPER= or the first
+        self.groups = self.groups[:1]
+        self.names = list(self.groups[0])
+        self.leaders = [self.names[0]]
         self.speed = gcmd.get_float("SPEED", pc.live_speed, above=0.0)
         self.strokes = gcmd.get_int("STROKES", pc.live_strokes, minval=2,
                                     maxval=400)
@@ -66,7 +69,8 @@ class LiveView(Runner):
         delta, why = self.plan(m, v)
         if delta is None:
             raise self.gcmd.error("%s at %g mm/s: %s" % (name, v, why))
-        if self.mode != "off" and not pc.admitted(name):
+        if self.mode != "off" and not all(pc.admitted(n)
+                                          for n in self.names):
             raise self.gcmd.error(
                 "%s has no usable calibration - run PHASE_CORRECTION_"
                 "CALIBRATE first, or MODE=off to only watch" % name)
@@ -74,7 +78,7 @@ class LiveView(Runner):
         measurable = [h for h in hs if m.measurable(h, v)]
         self.info("phase correction live view: %s at %g mm/s, %d strokes, "
                   "%s; harmonics %s (%s)" % (
-                      name, v, self.strokes,
+                      m.label, v, self.strokes,
                       "off/on every %d stroke%s" % (
                           self.switch, "s" if self.switch > 1 else "")
                       if self.mode == "alternate" else "correction " +
