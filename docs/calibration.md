@@ -380,7 +380,7 @@ motor, speed, direction and what was measured (probe correction, arm,
 repeat). `tools/raw_lockin.py` analyses a file again without the printer:
 the lock-in per harmonic and the axes check per stroke, grouped like the
 report ([tools](tools.md)). Reports also contain `accel_rates` (samples/s
-per accelerometer) and `axes_check` (per motor: median displacement along,
+per accelerometer) and `axes_check` (per motor: RMS displacement along,
 across and in Z, their ratios and warnings).
 
 ## Other commands

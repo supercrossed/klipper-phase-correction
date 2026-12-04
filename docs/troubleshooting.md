@@ -115,6 +115,16 @@ calibrate again. A loose accelerometer mount or a toolhead that rocks
 around its carriage can also cause it; then the warning stays with a
 correct `axes_map`. The numbers are in the report under `axes_check`.
 
+The ratios are taken over all strokes without correction, so the strong
+low-speed strokes count most. On the test printer (raw data of a
+verification, every one of the 48 possible `axes_map` values replayed)
+the correct maps gave at most 0.92, and every wrong map that changes the
+measurement at least 1.62 on one of the motors, also all mix-ups with Z.
+Swapped X and Y on CoreXY are not reported: the motor diagonals map onto
+themselves (or their negative), which does not change the measurement. A
+toolhead with very strong Z vibration can still hide a Z mix-up, so a
+quiet check is a good sign, not a proof.
+
 **"cruise too short (N samples)"**
 The accelerometer delivered too few samples for one move. Check that the
 chip streams (`ACCELEROMETER_QUERY`) and that the bed is big enough for the

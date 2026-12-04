@@ -84,6 +84,14 @@ class AxesVerdict(unittest.TestCase):
         self.assertEqual(measure.axes_verdict(self.pts(0.5, 0.2, 3.0))
                          ["warn"], ["z"])
 
+    def test_weighted_by_amplitude(self):
+        # strong motor harmonics at low speed decide, not the weak
+        # resonance-dominated strokes at high speed
+        pts = self.pts(9.0, 4.0, 5.0, n=3) + self.pts(1.0, 1.0, 2.0, n=3)
+        r = measure.axes_verdict(pts)
+        self.assertEqual(r["warn"], [])
+        self.assertLess(r["z_ratio"], 1.0)
+
     def test_too_few_or_noise(self):
         self.assertIsNone(measure.axes_verdict(self.pts(3, 1, 1, n=2)))
         self.assertIsNone(measure.axes_verdict(

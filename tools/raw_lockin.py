@@ -51,6 +51,22 @@ def disp_um(z, h, v, period):
     return 1000.0 * abs(z) / (2 * math.pi * h * v / period) ** 2
 
 
+def label(tag):
+    """Group strokes by what was measured, not by stroke / repeat number;
+    calibration probes by their correction."""
+    tag = {k: v for k, v in tag.items() if k not in ("stroke", "rep")}
+    if "cs" in tag:
+        cs = tag.pop("cs")
+        if not any(abs(a) + abs(b) > 0 for a, b in cs.values()):
+            tag["probe"] = "none"
+        else:
+            tag["probe"] = " ".join("H%s %.4f@%.0f" % (
+                h, math.hypot(a, b), math.degrees(math.atan2(b, a)))
+                for h, (a, b) in sorted(cs.items(), key=lambda x: int(x[0]))
+                if abs(a) + abs(b) > 0)
+    return " ".join("%s=%s" % kv for kv in sorted(tag.items())) or "-"
+
+
 def analyse(c, d, harmonics):
     v, period = c["speed"], c["period_mm"]
     t = d["t"]
@@ -101,20 +117,22 @@ def main():
         if r is None:
             print("stroke %d: cruise too short" % i)
             continue
-        tag = json.dumps(c.get("tag", {}), sort_keys=True)
+        tag = label(c.get("tag", {}))
         rows.append(dict(stroke=i, stepper=c["stepper"], speed=c["speed"],
                          dir=c["dir"], tag=tag, harm_um=r["along"],
                          across_um=r["across"], z_um=r["z"],
                          noise_um=r["noise"], fs=r["fs"],
                          **{"H%d_um" % h: x for h, x in r["h"].items()}))
         groups.setdefault((c["stepper"], c["speed"], tag), []).append(r)
-    print("%-10s %7s  %-28s %3s %9s %9s %9s" % (
-        "stepper", "mm/s", "tag", "n", "harm um", "across", "Z"))
+    width = max([len(k[2]) for k in groups] + [3])
+    print("%-10s %7s  %-*s %3s %9s %9s %9s" % (
+        "stepper", "mm/s", width, "tag", "n", "harm um", "across", "Z"))
     for (st, v, tag), rs in sorted(groups.items()):
         def rms(k):
             return math.sqrt(sum(r[k] ** 2 for r in rs) / len(rs))
-        print("%-10s %7g  %-28s %3d %9.3f %9.3f %9.3f" % (
-            st, v, tag[:28], len(rs), rms("along"), rms("across"), rms("z")))
+        print("%-10s %7g  %-*s %3d %9.3f %9.3f %9.3f" % (
+            st, v, width, tag, len(rs), rms("along"), rms("across"),
+            rms("z")))
     if args.csv and rows:
         keys = sorted({k for r in rows for k in r},
                       key=lambda k: (k.startswith("H"), k))

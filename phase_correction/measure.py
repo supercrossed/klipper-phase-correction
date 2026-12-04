@@ -42,8 +42,12 @@ PREFLIGHT_MIN_RATE = 400.0   # samples/s below which the data is unusable
 # axes check: the motor error moves the toolhead along the motor's direction,
 # so its harmonics show up mostly along it.  Much more of them across that
 # direction, or in Z, points to a wrong axes_map of the accelerometer
-AXES_ACROSS_WARN = 1.5   # median across/along ratio that warns
-AXES_Z_WARN = 2.0        # median z/along ratio that warns
+# Ratios of the displacement over all usable strokes (RSS, so the strong
+# low-speed strokes count most).  On the test printer every correct map gave
+# at most 0.92, every one of the 40 wrong maps that matter at least 1.62 on
+# one motor
+AXES_ACROSS_WARN = 1.5   # across/along ratio that warns
+AXES_Z_WARN = 1.5        # z/along ratio that warns
 AXES_SNR = 3.0           # a point counts when a direction stands above noise
 AXES_MIN_POINTS = 3
 
@@ -215,17 +219,16 @@ def axes_verdict(points):
     if len(use) < AXES_MIN_POINTS:
         return None
 
-    def med(xs):
-        return float(np.median(xs))
-    tiny = 1e-9
-    r_across = med([p["across"] / max(p["along"], tiny) for p in use])
-    r_z = med([p["z"] / max(p["along"], tiny) for p in use])
+    def rms(k):
+        return float(math.sqrt(sum(p[k] ** 2 for p in use) / len(use)))
+    along = max(rms("along"), 1e-9)
+    r_across, r_z = rms("across") / along, rms("z") / along
     warn = [k for k, r, lim in (("across", r_across, AXES_ACROSS_WARN),
                                 ("z", r_z, AXES_Z_WARN)) if r > lim]
     return {"points": len(use),
-            "along_um": round(med([p["along"] for p in use]), 4),
-            "across_um": round(med([p["across"] for p in use]), 4),
-            "z_um": round(med([p["z"] for p in use]), 4),
+            "along_um": round(rms("along"), 4),
+            "across_um": round(rms("across"), 4),
+            "z_um": round(rms("z"), 4),
             "across_ratio": round(r_across, 3), "z_ratio": round(r_z, 3),
             "warn": warn}
 
@@ -667,8 +670,8 @@ class Runner:
                 what.append("%.1fx stronger in Z than along the motor's "
                             "direction" % r["z_ratio"])
             lines.append(
-                "WARNING: %s: the motor harmonics are %s (median of %d "
-                "strokes without correction). The accelerometer's axes_map "
+                "WARNING: %s: the motor harmonics are %s (%d strokes "
+                "without correction). The accelerometer's axes_map "
                 "of [%s] may be wrong, which makes the measurement see the "
                 "wrong direction - check it (docs/troubleshooting.md, "
                 "axes check) and calibrate again" % (
