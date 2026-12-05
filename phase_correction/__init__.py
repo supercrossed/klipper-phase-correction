@@ -208,6 +208,19 @@ class PhaseCorrection:
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("stepper:sync_mcu_position",
                                             self._sync_mcu_position)
+        # no correction during homing / probing moves: the MCU halts the
+        # steppers at the trigger with each one's correction shift in its
+        # step count, and Klipper then sets them all to the same position.
+        # On a motor group whose members' angles differ (motors_sync) the
+        # difference of their shifts stayed between the motors after every
+        # G28 (Phoenix, 5. 12. 2026: 8-20 counts per G28)
+        self.homing_moves = 0
+        self.printer.register_event_handler("homing:homing_move_begin",
+                                            self._homing_move_begin)
+        self.printer.register_event_handler("homing:homing_move_end",
+                                            self._homing_move_end)
+        self.printer.register_event_handler("homing:home_rails_end",
+                                            self._home_rails_end)
         gcode = self.printer.lookup_object("gcode")
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
                 "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE",
@@ -538,6 +551,21 @@ class PhaseCorrection:
         plots.plot_missing(self.results_dir)
         return self.reactor.NEVER
 
+    def _homing_move_begin(self, hmove):
+        if self.homing_moves == 0 and any(
+                st.attached for st in self.steppers.values()):
+            # detach at a standstill (the move before, e.g. the retract
+            # between the two homing passes, has ended), not inside it
+            self.toolhead.wait_moves()
+        self.homing_moves += 1
+
+    def _homing_move_end(self, hmove):
+        # Klipper has set the halt position: attach again (next flush)
+        self.homing_moves = max(0, self.homing_moves - 1)
+
+    def _home_rails_end(self, homing_state, rails):
+        self.homing_moves = 0
+
     def _sync_mcu_position(self, stepper):
         st = self.steppers.get(stepper.get_name())
         if st is not None:
@@ -603,6 +631,8 @@ class PhaseCorrection:
             return False
         if name in self.calibrating_members:
             return True     # identification probes of the group under test
+        if self.homing_moves:
+            return False    # homing / probing move (_homing_move_begin)
         return self.enabled and self.admitted(name)
 
     def fatal(self, msg):
