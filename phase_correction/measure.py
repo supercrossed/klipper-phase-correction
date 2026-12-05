@@ -169,6 +169,11 @@ class CaptureData:
         return (pos[i1] - pos[i0]) / dt
 
 
+class NotAlone(ValueError):
+    """The motor cannot turn while the other motion motors hold (four-motor
+    hybrid CoreXY): only joint moves can measure it."""
+
+
 def motor_vector(kin, name, center, members=None):
     """Toolhead displacement (x, y, z) per 1 mm of motor 'name' with all
     other motion steppers fixed.  Generic for linear kinematics: solved
@@ -211,8 +216,8 @@ def motor_vector(kin, name, center, members=None):
     e = np.array(targets)
     u, *_ = np.linalg.lstsq(G, e, rcond=None)
     if np.max(np.abs(G @ u - e)) > 1e-6:
-        raise ValueError("%s cannot move on its own with this kinematics"
-                         % name)
+        raise NotAlone("%s cannot move on its own with this kinematics"
+                       % name)
     if abs(u[2]) > 1e-6:
         raise ValueError("%s moves Z (CoreXZ-like); only motors moving in "
                          "the XY plane can be calibrated" % name)
@@ -659,8 +664,10 @@ class Runner:
             try:
                 return motor_vector(self.toolhead.get_kinematics(), name,
                                     self.center, members), None, True
-            except ValueError:
-                pass
+            except NotAlone:
+                pass            # measured in joint moves below
+            except ValueError as e:
+                raise self.gcmd.error(str(e))
         elif self.fixed_setup is None:
             raise self.gcmd.error("on an IDEX, JOINT=1 and VERIFY MOVES=1 "
                                   "need CARRIAGES=COPY")
@@ -678,7 +685,7 @@ class Runner:
             try:
                 return motor_vector(kin, name, self.center, members), None
             except ValueError as e:
-                if "on its own" in str(e):
+                if isinstance(e, NotAlone):
                     raise self.gcmd.error(
                         "%s. On this machine motors only turn together "
                         "(e.g. a four-motor hybrid CoreXY): calibrate with "

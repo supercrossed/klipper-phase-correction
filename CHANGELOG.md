@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* `JOINT=1` / `VERIFY MOVES=1` (0.13.0-beta.2): non-linear kinematics are
+  refused again with their own error; only a motor that cannot turn alone
+  is measured in joint moves.
+* Tests: the four-motor hybrid (also `inverted: true`) through the real
+  setup, move plan and move verification.
+
 ## 0.13.0-beta.2 (2026-12-05)
 
 * **Four-motor hybrid CoreXY** (issue #7, e.g. RatRig V-Core 4 hybrid: two
