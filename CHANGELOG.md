@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Fix: printer shutdown "json encoding error: Encoding objects of type
+  numpy.float64 is unsupported"** on Klipper with msgspec installed
+  (mainline Klipper encodes webhooks with msgspec when available; Kalico
+  uses json and was not affected). The status and the API replies no
+  longer carry numpy values.
 * **Low-speed H1**: H1 skipped as `weak probe response` at low speed (on
   every printer so far at 20–30 mm/s, where its 3–5 µm error is the
   largest) is measured once more with a 25 mrad probe on a ~3 s cruise,

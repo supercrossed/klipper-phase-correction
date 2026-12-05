@@ -25,6 +25,7 @@ import time
 from . import (accel, core, groups, models, plots, profiles, settings,
                speeds, tables)
 from .actuators import capabilities
+from .plain import plain
 from .profiles import MAX_TOTAL_MAG, NSPD, ProfileError
 from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
 
@@ -954,8 +955,8 @@ class PhaseCorrection:
         running = bool(self.progress)
         if running:
             self.stop_request = True
-        web_request.send({"stopping": running,
-                          "mode": (self.progress or {}).get("mode")})
+        web_request.send(plain({"stopping": running,
+                                "mode": (self.progress or {}).get("mode")}))
 
     cmd_RESTORE_help = ("Swap the profile with the previous one "
                         "(profile.prev.json, kept by every calibration / "
@@ -1011,8 +1012,8 @@ class PhaseCorrection:
         if changed:
             self._respond("phase correction settings changed (panel): %s"
                           % ", ".join(changed))
-        web_request.send({"changed": changed,
-                          "settings": self.settings_status()})
+        web_request.send(plain({"changed": changed,
+                                "settings": self.settings_status()}))
 
     cmd_SETTINGS_help = ("Measurement settings (as the web panel's Settings "
                          "tab): list them, or <OPTION>=<value> / "
@@ -1276,6 +1277,10 @@ class PhaseCorrection:
                 "steppers": steppers}
 
     def get_status(self, eventtime):
+        # plain(): no numpy values towards webhooks (msgspec refuses them)
+        return plain(self._status())
+
+    def _status(self):
         root, rel = self.results_root
         return {"version": VERSION,
                 "enabled": self.enabled,
