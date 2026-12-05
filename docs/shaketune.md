@@ -59,7 +59,9 @@ Output in the results folder:
   temperatures.
 * `shaketune-<session>-compare.txt / .json / .png`: the comparison, written
   a minute or two after the last run (by `shaketune_compare.py` in its own
-  process; errors go to `report.log`).
+  process; errors go to `report.log`). Do not restart Klipper before
+  these files are there: the restart also stops the comparison. If it was
+  stopped, run it by hand (below) on the recordings in the manifest.
 
 Shake&Tune's own PNG of every run stays untouched in its folder.
 
