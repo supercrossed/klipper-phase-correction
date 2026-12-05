@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Panel: Past tests tab**: every calibration, verification and
+  Shake&Tune run in the results folder with its JSON, PNG and other files
+  to download, and a name of your own for each run (kept in
+  `labels.json`; the report files keep their names). The report pickers
+  show the names.
 * **Homing no longer shifts a motor pair against itself.** The MCU stops
   the steppers at the endstop trigger with each one's correction shift in
   its step count, and Klipper then gives all of them the same position:

@@ -87,6 +87,15 @@ below).
   use the JSON or `tools/diag_eval.py` for the others. A link opens the
   GitHub test report form prefilled from the report (nothing is sent until
   you submit it there).
+* **Past tests**: every run in the results folder, newest first, with a
+  filter by type (calibration, verification, Shake&Tune, ...): its JSON,
+  PNG and the run's other files (raw recordings, Shake&Tune comparison)
+  to download, a link that opens calibration and verification reports, and
+  a name of your own (✎). The names are kept in `labels.json` in the
+  results folder (written through Moonraker's file upload); the report
+  files are not renamed, so `REFIT REPORT=`, links and older panels keep
+  working, and a download gets the name in front of the file name. The
+  folder's other files (profiles, settings) are listed below them.
 * **Axes check**: a report whose axes check points to a wrong `axes_map`
   shows a warning above the numbers
   ([troubleshooting](troubleshooting.md)).
@@ -136,7 +145,7 @@ The script (uses `sudo` for the nginx part):
    kept). Reload Mainsail to see it.
 
 Open it from the sidebar, or directly at `http://<printer>/phase-correction/`.
-URL parameters: `?theme=light` for the light theme, `?tab=overview|calibration|verify`,
+URL parameters: `?theme=light` for the light theme, `?tab=overview|calibration|verify|settings|history`,
 and `?verify=<file>.json` / `?calibration=<file>.json` to open a given report (the overview shows it first).
 
 Options: `NGINX_SITE=/etc/nginx/sites-available/fluidd` (one or more site
