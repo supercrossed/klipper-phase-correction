@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0-beta.5 (2026-12-05)
 
 * **Kalico bleeding-edge: the electrical angle of the accelerometer
   samples.** Its step history (`get_past_mcu_position`) reports the
