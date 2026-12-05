@@ -68,11 +68,14 @@ class Calibration(Runner):
         self.given_speeds = parse_speeds(gcmd, "SPEEDS", self.cfg["speeds"])
         # AXES=3d (experimental): read each harmonic along the direction
         # the probes move the accelerometer (all three axes) instead of
-        # along the motor direction - independent of axes_map
-        self.axes3d = gcmd.get("AXES", "along").lower()
-        if self.axes3d not in ("along", "3d"):
-            raise gcmd.error("AXES must be along or 3d")
-        self.axes3d = self.axes3d == "3d"
+        # along the motor direction - independent of axes_map.  AXES=auto:
+        # per point and harmonic whichever of the two stands higher above
+        # its own noise (the noise differs per axis)
+        axes = gcmd.get("AXES", "along").lower()
+        if axes not in ("along", "3d", "auto"):
+            raise gcmd.error("AXES must be along, 3d or auto")
+        self.axes3d = axes in ("3d", "auto")
+        self.axes_auto = axes == "auto"
         hs = gcmd.get("HARMONICS", None)
         try:
             self.hs = sorted(set(int(x) for x in hs.split(",")
@@ -101,6 +104,13 @@ class Calibration(Runner):
             str(h): [c.real, c.imag] for h, c in cs.items()}})
         # the probes without any correction also feed the axes check
         bare = not any(abs(c) > 0 for c in cs.values())
+        if getattr(self, "axes_auto", False):
+            z, nz, idx = self.lockin3(m, cap, v, active, axes=bare,
+                                      per_axis=True)
+            self.log_run(m, v, sgn, cap, idx, {m.name: cs},
+                         float(np.sqrt(np.mean(nz ** 2))), kind,
+                         noise3=[float(x) for x in nz])
+            return z, nz
         lock = self.lockin3 if self.axes3d else self.lockin
         z, nz, idx = lock(m, cap, v, active, axes=bare)
         self.log_run(m, v, sgn, cap, idx, {m.name: cs}, nz, kind)
@@ -163,17 +173,38 @@ class Calibration(Runner):
             noise.append(nz)
             for h in fit:
                 zs[h].append(z[h])
-        nz = float(np.median(noise))
-        # AXES=3d: one read-out direction per harmonic, from the probes
-        dirs = {}
+        auto = getattr(self, "axes_auto", False)
+        if auto:
+            sig = np.median(np.array(noise, dtype=float), axis=0)
+            nz = float(np.sqrt(np.mean(sig ** 2)))
+        else:
+            nz = float(np.median(noise))
+        nzh = {h: nz for h in fit}
+        # AXES=3d / auto: one read-out direction per harmonic, from the
+        # probes
+        dirs, chosen = {}, {}
         if self.axes3d:
+            along = [m.u[0], m.u[1], 0.0]
             for h in fit:
                 A = np.array([[1.0, x] for x in probes[h]], dtype=complex)
                 (dv, Gv), *_ = np.linalg.lstsq(
                     A, np.array(zs[h], dtype=complex), rcond=None)
                 e = response_axis(dv, Gv, m.u)
                 if e is None:
-                    e = response_axis(dv, [m.u[0], m.u[1], 0.0], m.u)
+                    e = response_axis(dv, along, m.u)
+                if auto:
+                    ea = response_axis(dv, along, m.u)
+
+                    def snr(e):
+                        n = float(np.sqrt(np.sum(np.abs(e) ** 2 * sig ** 2)))
+                        return abs(project(Gv, e)) / max(n, 1e-30), n
+                    (s3, n3), (sa, na) = snr(e), snr(ea)
+                    if sa >= s3:
+                        e, n3 = ea, na
+                        chosen[h] = "along"
+                    else:
+                        chosen[h] = "3d"
+                    nzh[h] = n3
                 dirs[h] = e
                 zs[h] = [project(z, e) for z in zs[h]]
 
@@ -181,6 +212,7 @@ class Calibration(Runner):
             return {h: project(z[h], dirs[h]) for h in fit} if dirs else z
         res, c1 = {}, dict(held)
         for h in fit:
+            nz = nzh[h]
             db, G, rr = fit_line(probes[h], zs[h])
             b = base.get(h, 0j)
             d = d0[h] if (d0 and h in d0) else db
@@ -201,6 +233,8 @@ class Calibration(Runner):
                 # share of the response along x, y, z (axes check)
                 res[h]["axes3d"] = [round(float(abs(x)) ** 2, 3)
                                     for x in dirs[h]]
+            if h in chosen:
+                res[h]["axes"] = chosen[h]
             c1[h] = c if why is None else 0j
         # r1: measure the fitted correction
         z1 = axes((yield c1, fit, "check")[0])
@@ -319,6 +353,9 @@ class Calibration(Runner):
                         "retried": bool(r.get("retried")),
                         "refined": bool(r.get("refined")),
                         "disp_um": before, "resid_um": after})
+                    for k in ("axes3d", "axes"):
+                        if k in r:
+                            report[-1][k] = r[k]
                     live[str(h)] = [round(before, 3), round(after, 3),
                                     bool(r["ok"])]
                     if r["ok"]:

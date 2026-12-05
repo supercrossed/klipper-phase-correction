@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **Faster calibration and verification**: the standstill around a stroke
+  is shorter (0.1 + 0.1 + 0.05 s instead of 3 x 0.2 s; the lock-in only
+  uses the cruise and the ringing of a stop decays within ~0.15 s), and the
+  + and - points of a speed are measured in turn, so each stroke starts
+  where the previous one ended instead of travelling back. Verify keeps its
+  random order of speeds and arms.
+* **Experimental** `AXES=auto`: per point and harmonic the better of the
+  1-axis and 3-axis read-out, judged by the noise per axis.
 * Calibration reports carry `runs`: every cruise with its corrections,
   3-axis lock-in, noise and timing, for offline analysis.
 * **Experimental** (untested on hardware): `PHASE_CORRECTION_CALIBRATE

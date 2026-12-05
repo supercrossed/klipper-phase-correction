@@ -752,21 +752,24 @@ class Runner:
             self.axes.setdefault(m.name, []).append(pt)
         return out, float(np.sqrt(np.mean(np.square(noise)))), idx
 
-    def lockin3(self, m, cap, v, hs, axes=False):
+    def lockin3(self, m, cap, v, hs, axes=False, per_axis=False):
         """lockin() on all three accelerometer axes: ({h: complex[3]},
         noise per direction, sample indices).  For reading a harmonic along
         the direction the motor actually moves the accelerometer, whatever
-        the axes_map is."""
+        the axes_map is.  per_axis: the noise as an array (x, y, z)."""
         _, _, idx = self.lockin(m, cap, v, hs, axes=axes)
         xyz = np.asarray(cap.xyz, dtype=float)[idx]
         th = cap.theta[idx]
         out = {h: 2.0 * np.mean(xyz * np.exp(-1j * h * th)[:, None], axis=0)
                for h in hs}
         fe = v / m.period
-        noise = [float(np.sum(np.abs(2.0 * np.mean(
-            xyz * np.exp(-1j * q * th)[:, None], axis=0)) ** 2)) / 3.0
-            for q in NOISE_ORDERS if q * fe <= m.fmax()] or [0.0]
-        return out, float(np.sqrt(np.mean(noise))), idx
+        noise = [np.abs(2.0 * np.mean(
+            xyz * np.exp(-1j * q * th)[:, None], axis=0)) ** 2
+            for q in NOISE_ORDERS if q * fe <= m.fmax()] or [np.zeros(3)]
+        sig = np.sqrt(np.mean(noise, axis=0))
+        if per_axis:
+            return out, sig, idx
+        return out, float(np.sqrt(np.mean(sig ** 2))), idx
 
     def log_run(self, m, v, sgn, cap, idx, cs, nz, kind=None, **extra):
         """Keep one cruise: corrections per stepper {name: {h: c}}, the

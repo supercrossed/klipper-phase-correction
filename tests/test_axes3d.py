@@ -71,26 +71,33 @@ def plant(R, noise=0.0, seed=1):
         out = {}
         for h in HS:
             world = u * gain[h] * (err[h] + cs.get(h, 0j))
-            n = noise * (rng.standard_normal(3) + 1j * rng.standard_normal(3))
+            n = np.asarray(noise) * (rng.standard_normal(3)
+                                     + 1j * rng.standard_normal(3))
             out[h] = R @ world + n
         return out
     return z, err
 
 
-def make_cal(pc, z, axes3d, noise_level):
+def make_cal(pc, z, axes3d, noise_level, auto=False):
     cal = calibrate.Calibration.__new__(calibrate.Calibration)
-    cal.pc, cal.hs, cal.axes3d = pc, list(HS), axes3d
+    cal.pc, cal.hs, cal.axes3d = pc, list(HS), axes3d or auto
+    cal.axes_auto = auto
     cal.cruise = lambda m, v, sgn, delta, tag=None: None
     cal.log_run = lambda *a, **k: None
     u = np.array(U) / np.linalg.norm(U)
 
-    def lockin3(m, cap, v, hs, axes=False):
+    def lockin3(m, cap, v, hs, axes=False, per_axis=False):
         zz = z(pc.store.const.get("stepper_x", {}))
-        return {h: zz[h] for h in hs}, noise_level, None
+        lv = np.broadcast_to(np.asarray(noise_level, dtype=float), (3,))
+        if per_axis:
+            return {h: zz[h] for h in hs}, lv.copy(), None
+        return {h: zz[h] for h in hs}, float(np.sqrt(np.mean(lv ** 2))), None
 
     def lockin(m, cap, v, hs, axes=False):
         zz = z(pc.store.const.get("stepper_x", {}))
-        return {h: complex(np.dot(u, zz[h])) for h in hs}, noise_level, None
+        lv = np.broadcast_to(np.asarray(noise_level, dtype=float), (3,))
+        return {h: complex(np.dot(u, zz[h])) for h in hs}, float(
+            np.sqrt(np.sum(u ** 2 * lv ** 2))), None
     cal.lockin3, cal.lockin = lockin3, lockin
     return cal
 
@@ -156,6 +163,30 @@ class Axes3d(unittest.TestCase):
             for h in HS:
                 self.assertTrue(res[h]["ok"], res[h]["why"])
                 self.assertLess(r[h], 0.15, "H%d %s" % (h, r))
+
+    def auto_point(self, R, noise):
+        z, err = plant(R, noise)
+        pc = Pc()
+        cal = make_cal(pc, z, False, np.asarray(noise) * 1.4, auto=True)
+        res = cal.point(motor(), V, 1, 10.0)
+        return res, z
+
+    def test_auto_picks_3d_when_off_axis(self):
+        # response mostly on Z, equal noise: 3d wins and corrects
+        res, z = self.auto_point(U_TO_Z, [2e-3] * 3)
+        r = residual(z, {h: x["c"] if x["ok"] else 0j
+                         for h, x in res.items()})
+        for h in HS:
+            self.assertEqual(res[h]["axes"], "3d")
+            self.assertTrue(res[h]["ok"], res[h]["why"])
+            self.assertLess(r[h], 0.15)
+
+    def test_auto_keeps_along_when_z_is_noisy(self):
+        # half the response on Z but Z 30x noisier: reading along wins
+        res, _ = self.auto_point(SWAP_YZ, [1e-3, 1e-3, 3e-2])
+        for h in HS:
+            self.assertEqual(res[h]["axes"], "along")
+            self.assertTrue(res[h]["ok"], res[h]["why"])
 
     def test_report_shows_axes(self):
         res, _, _, _ = self.run_point(SWAP_YZ, True)

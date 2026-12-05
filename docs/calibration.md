@@ -220,6 +220,14 @@ result is the same; a wrong `axes_map` then no longer costs signal, and
 the report shows how the response splits over X, Y and Z (`axes3d`), a
 direct check of the mounting.
 
+`AXES=auto` decides per point and harmonic: it reads along the motor
+direction or along the 3-axis response direction, whichever stands higher
+above its own noise (the noise is measured per axis; on black2 about a
+third of the motor response is on Z, but Z can also be the noisiest axis).
+The report marks the choice per point (`axes`). In the black2 data the
+3-axis read-out was 1.2-1.4x better in the median and worse in about one
+point in ten, which is the case `auto` avoids.
+
 `PHASE_CORRECTION_CALIBRATE JOINT=1 [TESTS=diag,axes] [POSITIONS=1|2]
 [ITERATIONS=1..3]` solves the corrections of all motors together:
 
