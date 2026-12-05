@@ -98,19 +98,36 @@ minus `calibration_margin`.
 VERIFY found a harmonic that is clearly larger with the correction than
 without it: the motor's own error at that harmonic is no longer what was
 calibrated, so the table adds a wrong correction instead of cancelling.
-Seen on a printer with two motors per belt (Phoenix, pair a, 5. 12.
-2026): after one of three Klipper restarts H1 without correction dropped
-to about a quarter at the same phase and the response at 60-160 Hz by
-almost half, H1 with correction rose from 0.2-0.6 to 0.9-2.4 um. The next
-restart and G28 brought back the calibrated state (-93 %). The likely
-cause is how the two motors of the pair settle against each other when
-they are enabled. What to do:
+The usual cause on a motor pair (AWD: two motors on one belt or axis) is
+that the two rotors are not mechanically aligned with their electrical
+angle: about half an electrical period apart. When the motors are
+enabled, the pair snaps to one of two positions and stays preloaded
+against itself, one way or the other. Each state has its own H1 and H4
+and its own response, so a calibration made in one state does not fit
+the other. Seen on Phoenix (pair a, 5. 12. 2026): ten enables in a row
+(Klipper restarts and `M84` + `G28` alike) alternated exactly between
+the two states; H1 without correction at 40 mm/s was 3.8-4.7 um in one
+and 0.8-1.0 um in the other (phase about 90 degrees apart), H4 at 30
+mm/s 3x different, and the calibrated table raised H1 2-4x in the other
+state. Pairs b and y of the same printer did not change.
 
-1. `FIRMWARE_RESTART` (or restart Klipper), `G28`, and
-   `PHASE_CORRECTION_VERIFY STEPPER=<motor> SPEEDS=20,30,40` again.
-2. If the warning stays, recalibrate that motor.
-3. If it comes and goes with restarts, report it with both `verify-*.json`
-   files (the rows keep the complex lock-in `z_h` for this).
+What to do:
+
+1. Check: `M84`, `G28`, `PHASE_CORRECTION_VERIFY STEPPER=<motor>
+   SPEEDS=20,30,40 REPEATS=2`, three or four times. If the warning comes
+   and goes, it is this.
+2. Align the pair mechanically (the usual AWD procedure): `G28`, park the
+   toolhead in the middle, keep the motors enabled (raise
+   `idle_timeout` if needed), loosen the grub screws of one motor's
+   pulley, move the carriage gently by hand a little each way so the
+   belt settles, tighten the screws again. Both rotors now sit where
+   their drivers hold them, and the drivers keep that relation after
+   every power-on.
+3. Repeat the check (the state should no longer change), then
+   recalibrate the pair.
+4. If the warning stays without changing between enables, recalibrate
+   that motor. Report anything else with the `verify-*.json` files (the
+   rows keep the complex lock-in `z_h`).
 
 **"stepper_x: skipping 280 mm/s - ..."**
 That speed does not fit: either the toolhead speed is above `MAX_SPEED` /

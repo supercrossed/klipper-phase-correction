@@ -8,9 +8,11 @@
 * **VERIFY warns when the correction makes a harmonic worse**: a
   harmonic clearly larger with the correction than without (above 1.3x,
   by more than 0.2 um and two standard errors) means the motor's error
-  changed since the calibration. Found on Phoenix: after one of three
-  Klipper restarts pair a's H1 changed and the table raised it 2-4x; the
-  next restart brought the calibrated state back. The verify rows now
+  changed since the calibration. Found on Phoenix: pair a (two motors
+  on one belt) alternated between two states with every motor enable
+  (rotors not aligned with their drivers, the pair preloads one way or
+  the other); docs/troubleshooting.md has the check and the AWD
+  alignment. The verify rows now
   keep the complex lock-in per harmonic (`z_h`) to tell a changed motor
   error from a changed mechanical response.
 * **VERIFY fine sweep** (`SWEEP=1` or `SWEEP=FROM:TO:STEP`): up to 200
