@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+* Calibration reports carry `runs`: every cruise with its corrections,
+  3-axis lock-in, noise and timing, for offline analysis.
+* **Experimental** (untested on hardware): `PHASE_CORRECTION_CALIBRATE
+  AXES=3d` reads all three accelerometer axes along the measured response
+  direction (independent of `axes_map`), and `JOINT=1` calibrates all
+  motors together from diagonal and X/Y moves with a widely-linear 3-axis
+  model, including AWD partners. Approach after MRX8024's stepper ripple
+  compensation for Klipper. See docs/calibration.md.
+* **AWD motor groups**: motors that always turn together (stepper_x +
+  stepper_x1, stepper_y + stepper_y1) are calibrated and verified as one
+  unit, with every probe on all of them at once, and each gets the group's
+  table. Before, each motor learnt to cancel the error of both and the pair
+  was overcorrected. New option `groups: auto | none | <list>`; STATUS,
+  reports and the panel's time estimate count a group once. Profiles keep
+  format 2 (a `group` entry per motor); a profile calibrated one motor at a
+  time on grouped motors is flagged and not applied until you recalibrate.
+  Tested offline (simulated two-motor plant, frame transforms, refit), not
+  yet on an AWD printer.
+
 ## 0.11.3 (2026-12-05)
 
 * **Fix**: `RAW=1` / `keep_raw` could shut the printer down with "Timer

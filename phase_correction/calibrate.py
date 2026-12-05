@@ -16,9 +16,11 @@
 # rejected ones probed, which linearises a point dominated by one large
 # harmonic.
 # Each run is a constant-speed cruise of ONE motor (the toolhead moves along
-# that motor's direction; the other motors stand still, except motors
-# coupled to it such as AWD pairs), recorded with the accelerometer; the
-# response is a lock-in at h * electrical frequency.
+# that motor's direction; the other motors stand still), recorded with the
+# accelerometer; the response is a lock-in at h * electrical frequency.
+# Motors that always turn together (a motor group, groups.py: AWD pairs)
+# are one unit: every probe goes to all members at once, the response is
+# the group's, and every member gets the group's tables in its own frame.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import math
@@ -35,7 +37,9 @@ from .measure import (
     Runner,
     displacement_um,
     fit_line,
-    parse_speeds)
+    parse_speeds,
+    project,
+    response_axis)
 from .speeds import CAL_FE, CAL_SEC_PER_SPEED
 
 PROBE_MAG = 0.010      # rad probe amplitude
@@ -60,6 +64,13 @@ class Calibration(Runner):
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
         self.given_speeds = parse_speeds(gcmd, "SPEEDS", self.cfg["speeds"])
+        # AXES=3d (experimental): read each harmonic along the direction
+        # the probes move the accelerometer (all three axes) instead of
+        # along the motor direction - independent of axes_map
+        self.axes3d = gcmd.get("AXES", "along").lower()
+        if self.axes3d not in ("along", "3d"):
+            raise gcmd.error("AXES must be along or 3d")
+        self.axes3d = self.axes3d == "3d"
         hs = gcmd.get("HARMONICS", None)
         try:
             self.hs = sorted(set(int(x) for x in hs.split(",")
@@ -74,15 +85,23 @@ class Calibration(Runner):
             raise gcmd.error("MODEL must be one of %s"
                              % ", ".join(models.MODELS))
 
-    def run_at(self, m, v, sgn, delta, cs, active):
-        """One cruise with the correction cs applied; lock-in of active."""
+    def set_group(self, m, cs):
+        """The constant correction cs on every member of the group."""
+        for name in m.members:
+            self.pc.store.set_constant(name, m.member_cs(name, cs))
+
+    def run_at(self, m, v, sgn, delta, cs, active, kind=None):
+        """One cruise with the correction cs applied; lock-in of active.
+        kind: probe / check / refine (run log)."""
         self.pc.idle()
-        self.pc.store.set_constant(m.name, cs)
+        self.set_group(m, cs)
         cap = self.cruise(m, v, sgn, delta, tag={"cs": {
             str(h): [c.real, c.imag] for h, c in cs.items()}})
         # the probes without any correction also feed the axes check
         bare = not any(abs(c) > 0 for c in cs.values())
-        z, nz, idx = self.lockin(m, cap, v, active, axes=bare)
+        lock = self.lockin3 if self.axes3d else self.lockin
+        z, nz, idx = lock(m, cap, v, active, axes=bare)
+        self.log_run(m, v, sgn, cap, idx, {m.name: cs}, nz, kind)
         return z, nz
 
     def point(self, m, v, sgn, delta, base=None, d0=None, targets=None):
@@ -105,11 +124,27 @@ class Calibration(Runner):
         for k in range(4):
             cs = dict(held)
             cs.update({h: base.get(h, 0j) + probes[h][k] for h in fit})
-            z, nz = self.run_at(m, v, sgn, delta, cs, fit)
+            z, nz = self.run_at(m, v, sgn, delta, cs, fit, "probe")
             noise.append(nz)
             for h in fit:
                 zs[h].append(z[h])
         nz = float(np.median(noise))
+        # AXES=3d: one read-out direction per harmonic, from the probes
+        dirs = {}
+        if self.axes3d:
+            for h in fit:
+                A = np.array([[1.0, x] for x in probes[h]], dtype=complex)
+                (dv, Gv), *_ = np.linalg.lstsq(
+                    A, np.array(zs[h], dtype=complex), rcond=None)
+                e = response_axis(dv, Gv, m.u)
+                if e is None:
+                    e = response_axis(dv, [m.u[0], m.u[1], 0.0], m.u)
+                dirs[h] = e
+                zs[h] = [project(z, e) for z in zs[h]]
+
+        def run(cs, kind):
+            z, _ = self.run_at(m, v, sgn, delta, cs, fit, kind)
+            return {h: project(z[h], dirs[h]) for h in fit} if dirs else z
         res, c1 = {}, dict(held)
         for h in fit:
             db, G, rr = fit_line(probes[h], zs[h])
@@ -128,9 +163,13 @@ class Calibration(Runner):
             res[h] = {"d": d, "G": G, "fit_rms": rr, "noise": nz, "c": c,
                       "ok": why is None, "why": why, "refined": False,
                       "base": b}
+            if h in dirs:
+                # share of the response along x, y, z (axes check)
+                res[h]["axes3d"] = [round(float(abs(x)) ** 2, 3)
+                                    for x in dirs[h]]
             c1[h] = c if why is None else 0j
         # r1: measure the fitted correction
-        z1, _ = self.run_at(m, v, sgn, delta, c1, fit)
+        z1 = run(c1, "check")
 
         def rss(z):
             return sum(displacement_um(z[h], h, v, m.period) ** 2
@@ -155,7 +194,7 @@ class Calibration(Runner):
                         refine.append(h)
             if not refine:
                 break
-            z, _ = self.run_at(m, v, sgn, delta, nxt, fit)
+            z = run(nxt, "refine")
             if rss(z) >= rss(best_z):
                 break
             best_c, best_z = nxt, z
@@ -170,12 +209,13 @@ class Calibration(Runner):
                 # than no correction: do not keep this point
                 r["ok"], r["why"] = False, "no improvement"
         self.pc.idle()
-        self.pc.store.set_constant(m.name, {})
+        self.set_group(m, {})
         return res
 
     def calibrate_motor(self, m, plan):
         self.pc.idle()
-        self.pc.store.clear(m.name)
+        for name in m.members:
+            self.pc.store.clear(name)
         measured = {(h, d): [] for h in self.hs for d in (0, 1)}
         report = []
         total = 2 * len(plan)
@@ -272,14 +312,22 @@ class Calibration(Runner):
                     "setup; recalibrate all harmonics (omit HARMONICS=)"
                     % ", ".join(bad))
         plans = {n: self.speeds_for(self.motors[n], self.given_speeds,
-                                    CAL_FE) for n in self.names}
+                                    CAL_FE) for n in self.leaders}
         est = sum(len(p) * CAL_SEC_PER_SPEED for p in plans.values())
         self.info("phase correction calibration: %s, harmonics %s, model %s, "
                   "centre %.1f,%.1f Z%.1f, about %.0f min" % (
-                      ", ".join("%s %s mm/s" % (n, ",".join(
-                          "%g" % v for v, _ in plans[n]))
-                          for n in self.names), self.hs, self.model,
+                      ", ".join("%s %s mm/s" % (self.motors[n].label,
+                                                ",".join("%g" % v for v, _
+                                                         in plans[n]))
+                                for n in self.leaders), self.hs, self.model,
                       self.center[0], self.center[1], self.z, est / 60.0))
+        for n in self.leaders:
+            if len(self.motors[n].members) > 1:
+                self.info("%s turn together: calibrated as one group (the "
+                          "same correction on every motor)"
+                          % self.motors[n].label)
+        for note in pc.group_notes:
+            self.info("note: " + note)
         for n in self.names:
             tmc = pc.steppers[n].tmc
             semin = tmc.fields.get_field("semin") \
@@ -304,31 +352,27 @@ class Calibration(Runner):
         ok = False
         try:
             self.begin()
-            for name in self.names:
+            for name in self.leaders:
+                m = self.motors[name]
                 pc.idle()
                 pc.calibrating = name
-                tables, report, notes = self.calibrate_motor(
-                    self.motors[name], plans[name])
+                pc.calibrating_members = set(m.members)
+                tables, report, notes = self.calibrate_motor(m, plans[name])
                 results[name] = {"tables": tables, "report": report,
                                  "notes": notes}
                 pc.idle()
                 pc.calibrating = None
+                pc.calibrating_members = set()
                 if not any(tables.values()):
                     # nothing usable measured: keep the previous calibration
                     kept.append(name)
-                    pc.store.restore({name: saved[name]})
+                    pc.store.restore({n: saved[n] for n in m.members})
                     continue
-                # harmonics not calibrated now keep their tables
-                old = saved[name][0]
-                pc.store.replace(name, {d: {h: (
-                    tables.get((h, d), []) if h in self.hs else old[d][h])
-                    for h in pc.harmonics} for d in (0, 1)}, {
-                    "fingerprint": pc.steppers[name].fingerprint(),
-                    "calibrated": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "model": self.model, "source": self.session})
+                self.install(m, tables, saved)
             ok = True
         finally:
             pc.calibrating = None
+            pc.calibrating_members = set()
 
             def restore():
                 if ok:
@@ -342,6 +386,26 @@ class Calibration(Runner):
             self.cleanup([pc.idle, restore, pc.idle, self.end], ok)
         return results, kept
 
+    def install(self, m, tables, saved):
+        """The group's new tables on every member (harmonics not calibrated
+        now keep each member's tables)."""
+        pc = self.pc
+        when = time.strftime("%Y-%m-%d %H:%M:%S")
+        new = {d: {h: tables.get((h, d), []) for h in self.hs}
+               for d in (0, 1)}
+        for name in m.members:
+            mine = m.member_tables(name, new)
+            old = saved[name][0]
+            prov = {"fingerprint": pc.steppers[name].fingerprint(),
+                    "calibrated": when, "model": self.model,
+                    "source": self.session}
+            group = m.group_entry(name)
+            if group:
+                prov["group"] = group
+            pc.store.replace(name, {d: {h: (
+                mine[d][h] if h in self.hs else old[d][h])
+                for h in pc.harmonics} for d in (0, 1)}, prov)
+
     def finish(self, plans, results, kept):
         """Enable and save the profile, write the report, summarise."""
         pc = self.pc
@@ -353,14 +417,23 @@ class Calibration(Runner):
         try:
             rep = self.write_json("calibration", {
                 "session": self.session, "harmonics": self.hs,
+                "runs": self.run_log,
                 "model": self.model,
                 "center": list(self.center), "accel": self.accel,
+                "groups": {n: self.motors[n].members for n in self.leaders
+                           if len(self.motors[n].members) > 1},
                 "steppers": {n: {
+                    "members": self.motors[n].members,
+                    "member_frames": {
+                        mb: self.motors[n].group_entry(mb)
+                        for mb in self.motors[n].members[1:]},
                     "speeds": [v for v, _ in plans[n]],
                     "period_mm": self.motors[n].period,
                     "accel_chip": self.motors[n].chip_name,
                     "accel": self.motors[n].accel,
                     "fingerprint": pc.steppers[n].fingerprint(),
+                    "fingerprints": {mb: pc.steppers[mb].fingerprint()
+                                     for mb in self.motors[n].members},
                     "report": r["report"], "tables": {
                         "%d-%s" % (h, "pos" if d else "neg"): t
                         for (h, d), t in r["tables"].items()},
@@ -374,16 +447,17 @@ class Calibration(Runner):
                                else "saved", path, rep)]
         for n, r in results.items():
             ok_pts = [x for x in r["report"] if x["ok"]]
+            label = self.motors[n].label
             if n in kept:
                 lines.append("%s: no usable point - previous calibration "
-                             "kept" % n)
+                             "kept" % label)
             elif ok_pts:
                 k = metrics.calibration_summary(r["report"])
                 lines.append("%s: %d/%d points corrected (%d refined)\n"
                              "  in-run estimate %+.0f%% (%g-%g mm/s, %.2f -> "
                              "%.2f um, skipped points unchanged), weakest "
                              "%g mm/s %+.0f%%" % (
-                                 n, k["ok"], k["n"], k["refined"],
+                                 label, k["ok"], k["n"], k["refined"],
                                  100.0 * k["change"], k["lo"], k["hi"],
                                  k["off_um"], k["on_um"],
                                  k["worst"]["speed"],

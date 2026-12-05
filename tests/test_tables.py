@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pc import load  # noqa: E402
 
-profiles, _, tables = load("profiles", "models", "tables")
+profiles, _, _, tables = load("profiles", "models", "groups", "tables")
 
 HS = [1, 2, 4, 8]
 FP = {"step_dist": 0.0125, "mres": 2}

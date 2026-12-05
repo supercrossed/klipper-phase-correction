@@ -9,6 +9,16 @@ steppers: stepper_x, stepper_y
 #   Motion steppers to correct. Each needs a Trinamic driver with register
 #   access. Default: stepper_x, stepper_y
 
+#groups: auto
+#   Motor groups: motors that always turn together (AWD: stepper_x and
+#   stepper_x1, stepper_y and stepper_y1) are calibrated and verified as
+#   one unit and get the same correction (see hardware.md, AWD). "auto"
+#   groups the motors of one rail (same name with a number appended) that
+#   move the toolhead identically; "none" turns grouping off; or list them:
+#   "stepper_x+stepper_x1, stepper_y+stepper_y1". List every motor of a
+#   group in steppers: a partner left out stays uncorrected, and the
+#   corrected motor then carries the correction for both.
+
 #accel_chip:
 #   Accelerometer for all measurements, e.g. "adxl345 toolhead". Default:
 #   from [resonance_tester], chosen per motor axis (see hardware.md).
