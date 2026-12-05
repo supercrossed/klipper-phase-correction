@@ -230,5 +230,41 @@ class Setup(unittest.TestCase):
             self.assertEqual(m.fs, 3200.0)
 
 
+@unittest.skipIf(np is None, "numpy needed")
+class Stop(unittest.TestCase):
+    def test_stop_in_last_point_keeps_previous(self):
+        # audit #15: a stop request that arrives during the last point
+        # must not install / report; it raises like a stop before a point
+        r = runner(calibrate.Calibration, Kin(rows()))
+        r.pc.stop_request = True
+        r.p_mode, r.p_done, r.p_total = "calibration", 10, 10
+        with self.assertRaises(RuntimeError) as e:
+            r.check_stop()
+        self.assertIn("previous calibration is kept", str(e.exception))
+        r.pc.stop_request = False
+        r.check_stop()
+        r.pc.stop_request, r.p_mode = True, "live"
+        r.check_stop()          # the live view ends on its own
+
+
+@unittest.skipIf(np is None, "numpy needed")
+class SlowSpeeds(unittest.TestCase):
+    def test_cruise_inside_step_history(self):
+        # audit #20: a very slow cruise outlived klippy's step history
+        r = runner(jc.JointCalibration, Kin(rows()))
+        r.check_ready()
+        r.max_speed, r.machine_velocity = 300.0, 500.0
+        m = r.motors["stepper_y"]
+        m.accel = 3000.0
+        for v in (2.0, 5.0, 20.0):
+            length, why = r.plan(m, v)
+            self.assertIsNone(why)
+            self.assertLessEqual((length - v * v / m.accel) / v,
+                                 measure.MAX_CRUISE_TIME + 1e-9)
+        length, why = r.plan(m, 1.0)
+        self.assertIsNone(length)
+        self.assertIn("too slow", why)
+
+
 if __name__ == "__main__":
     unittest.main()

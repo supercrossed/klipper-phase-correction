@@ -318,6 +318,7 @@ class Verification(Runner):
             self.use_moves()
         plans, arm_tabs = self.prepare()
         rows, spec = self.measure_arms(plans, arm_tabs)
+        self.check_stop()
         self.finish(plans, rows, spec)
 
     def use_moves(self):

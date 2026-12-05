@@ -378,6 +378,7 @@ class JointCalibration(Calibration):
                 for kh, c in sol.items():
                     current[(v,) + kh] = c
             # inside the restore path: a failure leaves the old tables
+            self.check_stop()
             self.install_joint(current, speeds, saved)
             ok = True
         finally:

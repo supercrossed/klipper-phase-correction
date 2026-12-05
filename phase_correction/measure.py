@@ -31,6 +31,10 @@ MIN_PERIODS = 30       # electrical periods of cruise wanted
 MIN_PERIODS_HARD = 15  # below this the speed is skipped
 MIN_CRUISE_TIME = 0.08  # s
 CRUISE_MAX = 300.0     # motor mm
+# s: a cruise must end well inside klippy's step history (about 30 s), from
+# which its electrical angle is rebuilt; slower speeds get shorter cruises
+# down to MIN_PERIODS_HARD, below that they are skipped
+MAX_CRUISE_TIME = 10.0
 # standstill around a stroke.  The lock-in only uses the cruise (after the
 # ramp and with 10 % of it trimmed at both ends), so the ringing of the move
 # before only has to decay by then: measured on black2 it drops below 2x the
@@ -454,13 +458,7 @@ class Runner:
         point, through the normal error path (the caller's cleanup
         restores the tables and the correction state).  The live view
         checks the request itself and ends normally."""
-        if self.pc.stop_request and self.p_mode != "live":
-            raise self.gcmd.error(
-                "phase correction %s stopped on request after %d of %d "
-                "points%s" % (self.p_mode, self.p_done, self.p_total, {
-                    "calibration": " - the previous calibration is kept",
-                    "verification": " - no report; the correction state is "
-                                    "restored"}.get(self.p_mode, "")))
+        self.check_stop()
         el = time.time() - self.p_t0
         eta = (el / self.p_done * (self.p_total - self.p_done)
                if self.p_done else None)
@@ -469,6 +467,20 @@ class Runner:
                              speed=speed, dir=sgn, elapsed=round(el, 1),
                              eta=None if eta is None else round(eta, 1),
                              **extra)
+
+    def check_stop(self):
+        """A stop request (API phase_correction/stop) ends the measurement
+        through the normal error path.  Also called after the last point,
+        before results are installed: a stop that came during the last
+        point keeps the previous state, as the console promises."""
+        if not self.pc.stop_request or self.p_mode == "live":
+            return
+        raise self.gcmd.error(
+            "phase correction %s stopped on request after %d of %d "
+            "points%s" % (self.p_mode, self.p_done, self.p_total, {
+                "calibration": " - the previous calibration is kept",
+                "verification": " - no report; the correction state is "
+                                "restored"}.get(self.p_mode, "")))
 
     def progress_step(self, item):
         self.p_done += 1
@@ -743,8 +755,14 @@ class Runner:
                 room = min(center[i] - lo[i], hi[i] - center[i])
                 half = min(half, (room - margin) / abs(m.u[i]))
         ramp = v * v / m.accel
+        if MIN_PERIODS_HARD * m.period / v > MAX_CRUISE_TIME:
+            return None, (
+                "too slow: %d electrical periods take more than %.0f s at "
+                "%g mm/s (at least %.1f mm/s)" % (
+                    MIN_PERIODS_HARD, MAX_CRUISE_TIME, v,
+                    MIN_PERIODS_HARD * m.period / MAX_CRUISE_TIME))
         cruise = min(max(cruise_s * v, MIN_PERIODS * m.period), CRUISE_MAX,
-                     2.0 * half - ramp)
+                     2.0 * half - ramp, MAX_CRUISE_TIME * v)
         if cruise < MIN_PERIODS_HARD * m.period or \
                 cruise / v < MIN_CRUISE_TIME:
             need = ramp + max(MIN_PERIODS_HARD * m.period,

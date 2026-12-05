@@ -131,6 +131,7 @@ class LutCalibration(Runner):
                                                     float(np.median(noise))))
                 pc.idle()
                 lut.restore(n)
+            self.check_stop()
             ok = True
         finally:
             def restore():

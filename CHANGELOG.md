@@ -7,6 +7,14 @@
   is measured in joint moves.
 * Tests: the four-motor hybrid (also `inverted: true`) through the real
   setup, move plan and move verification.
+* A stop request (`PHASE_CORRECTION_STOP`, panel Stop) that arrived during
+  the last point of a calibration still installed and saved the result;
+  it now keeps the previous calibration, as the console says (also JOINT=1,
+  CALIBRATE_LUT; VERIFY writes no report).
+* Very slow speeds (`SPEEDS=`, sweeps): a cruise is capped at 10 s so it
+  stays inside Klipper's step history, from which the electrical angle is
+  rebuilt; a speed too slow for 15 electrical periods in 10 s (about
+  1.2 mm/s on a 1.8° motor) is skipped with a note.
 
 ## 0.13.0-beta.2 (2026-12-05)
 

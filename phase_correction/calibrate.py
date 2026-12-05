@@ -649,6 +649,7 @@ class Calibration(Runner):
                     pc.store.restore({n: saved[n] for n in m.members})
                     continue
                 self.install(m, tables, saved)
+            self.check_stop()       # a stop in the last point: keep the old
             ok = True
         finally:
             pc.calibrating = None
