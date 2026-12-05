@@ -20,6 +20,11 @@
   * a stroke during which a non-critical accelerometer MCU (Kalico) drops
     out or reconnects is refused;
   * a console note when the accelerometer lost samples during a stroke.
+* **Driver fingerprint: the current scaling** (`irun`, `globalscaler`,
+  `current_range`; the TMC5262 regulator `cur_p/cur_i/angle_p/angle_i`)
+  is recorded with a calibration: the same `run_current` can come from
+  other register values (Kalico's `driver_CS`, the current range).
+  Profiles of earlier versions, which did not record them, stay valid.
 
 ## 0.13.0-beta.4 (2026-12-05)
 

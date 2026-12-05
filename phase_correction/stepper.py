@@ -12,7 +12,13 @@ MAXH = 8                 # harmonic slots (C side: PS_MAXH)
 STOCK_MAX_ERROR = 0.000025
 FP_FIELDS = ("mres", "intpol", "toff", "hstrt", "hend", "tbl", "tpfd", "chm",
              "vhighchm", "vhighfs", "en_pwm_mode", "en_spreadcycle",
-             "tpwmthrs", "shaft", "semin")
+             "tpwmthrs", "shaft", "semin",
+             # the current scaling behind run_current: the same amps can
+             # come from another IRUN / GLOBALSCALER / range (Kalico's
+             # driver_CS, the TMC2240 / 5262 current_range)
+             "irun", "globalscaler", "current_range",
+             # TMC5262 current / angle regulator
+             "cur_p", "cur_i", "angle_p", "angle_i")
 # vhighfs/vhighchm switch to full steps / constant off time above THIGH;
 # THIGH itself only counts when one of them is on (otherwise it just ends
 # the CoolStep window, and autotune recomputes it)
