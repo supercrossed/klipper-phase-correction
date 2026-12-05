@@ -237,6 +237,21 @@ Moonraker's proxy or a reverse proxy times out before the measurement
 ends. The command keeps running; use the console and check the status
 before sending it again.
 
+## PNG graphs
+
+**The report has no PNG ("matplotlib missing", "no PNG", or a 404 page from
+an older panel's PNG link)**
+The PNG is drawn on the printer with matplotlib, which is optional. Check:
+`~/klippy-env/bin/python -c "import matplotlib.pyplot"`. If that fails,
+`~/klippy-env/bin/pip install matplotlib` (or `install.sh --matplotlib`),
+then the panel's *Draw PNG* or `PHASE_CORRECTION_PLOT`; no restart needed.
+`PHASE_CORRECTION_STATUS` also says when the PNG graphs are off.
+
+**"PNG failed"**
+The reason is the last line of `report.log` in the results folder (the
+panel shows it and links the file); the lines above it hold the
+traceback. Attach the file to an issue.
+
 ## Updates
 
 **Moonraker does not offer an update (manual `git pull` works)**

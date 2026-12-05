@@ -23,6 +23,7 @@ GRID = "#e7e7e7"
 AXIS = "#c2c2c2"
 SURFACE = "#ffffff"
 PLANE = "#f6f6f4"
+NO_MPL = 3          # exit code: matplotlib not usable (plots.py)
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17",
           "#6a4ce2", "#ec4647"]
 OFF_C = "#f47230"     # phase correction off
@@ -46,11 +47,20 @@ def main():
         pass
     try:
         import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot   # noqa: F401 (a broken install fails here)
     except ImportError:
-        sys.stderr.write("report.py: matplotlib missing, no PNG (optional: "
-                         "<klippy-env>/bin/pip install matplotlib)\n")
-        return
-    matplotlib.use("Agg")
+        sys.stderr.write("matplotlib is not installed in Klipper's Python "
+                         "(%s); the PNG graphs are optional. Install it "
+                         "with: %s install matplotlib\n" % (
+                             sys.executable, os.path.join(os.path.dirname(
+                                 sys.executable), "pip")))
+        return NO_MPL
+    except Exception as e:
+        sys.stderr.write("%s\nmatplotlib cannot be loaded in %s: %s: %s\n"
+                         % (traceback.format_exc(), sys.executable,
+                            type(e).__name__, e))
+        return NO_MPL
     import matplotlib.pyplot as plt
     plt.rcParams.update({
         "font.family": "DejaVu Sans", "font.size": 9,
@@ -65,6 +75,7 @@ def main():
         "figure.facecolor": PLANE, "axes.facecolor": SURFACE,
         "lines.linewidth": 2.0, "lines.markersize": 5,
     })
+    failed = []
     for path, out in jobs:
         try:
             with open(path) as f:
@@ -76,6 +87,8 @@ def main():
             if not readable(kind, schema):
                 sys.stderr.write("%s: report format %r not supported by this "
                                  "version - not plotted\n" % (path, schema))
+                failed.append("%s (report format %r not supported)"
+                              % (os.path.basename(path), schema))
                 continue
             if kind == "verify":
                 fig = plot_verify(plt, data, name)
@@ -85,9 +98,16 @@ def main():
             fig.savefig(tmp, dpi=110, facecolor=PLANE)
             plt.close(fig)
             os.replace(tmp, out)
-        except Exception:
+        except Exception as e:
             # report.log in the results directory (plots.py)
             sys.stderr.write("%s:\n%s" % (path, traceback.format_exc()))
+            failed.append("%s (%s: %s)" % (os.path.basename(path),
+                                           type(e).__name__, e))
+    if failed:
+        # the last line of report.log: the panel shows it
+        sys.stderr.write("PNG not drawn for %s\n" % "; ".join(failed))
+        return 1
+    return 0
 
 
 # helpers -------------------------------------------------------------------
@@ -492,4 +512,4 @@ def plot_spectra(fig, gs, row, sp, cells, ref_l, arm_l):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

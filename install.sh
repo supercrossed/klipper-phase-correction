@@ -15,6 +15,9 @@
 #                                 updates to it (pinned_commit)
 #   ./install.sh --version main   back to the newest commit, no pin
 #   ./install.sh --force          also while a print or measurement runs
+#   ./install.sh --matplotlib     also install matplotlib into Klipper's
+#                                 Python (optional: the PNG graphs of the
+#                                 reports; asked when run in a terminal)
 # Klipper is not restarted: add (or remove) the [phase_correction] section in
 # printer.cfg first, then restart Klipper once. Moonraker is restarted (over
 # its API) only when moonraker.conf was changed.
@@ -31,7 +34,7 @@ SECTION="[update_manager phase_correction]"
 BEGIN="# >>> phase_correction update entry (added by install.sh) >>>"
 END="# <<< phase_correction update entry <<<"
 
-UNINSTALL=0; MOONRAKER_REG=1; PANEL=1; CHECK=0; VERSION=""; FORCE=0
+UNINSTALL=0; MOONRAKER_REG=1; PANEL=1; CHECK=0; VERSION=""; FORCE=0; MPL=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -u) UNINSTALL=1 ;;
@@ -40,6 +43,8 @@ while [ $# -gt 0 ]; do
         --panel) PANEL=1 ;;             # the default; kept for old docs
         --no-panel) PANEL=0 ;;
         --force) FORCE=1 ;;
+        --matplotlib) MPL=1 ;;
+        --no-matplotlib) MPL=0 ;;
         --version)
             [ $# -ge 2 ] || { echo "[ERROR] --version needs a tag (v0.9.0) or main"; exit 1; }
             VERSION=$2; shift ;;
@@ -48,6 +53,35 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# matplotlib draws the reports' PNG graphs (optional: the web panel shows
+# every result without it; the PNG is for sharing)
+matplotlib_check() {
+    local pip
+    pip="$(dirname "${PY}")/pip"
+    "${PY}" -c 'import matplotlib.pyplot' 2>/dev/null && return 0
+    if [ -z "${MPL}" ] && [ -t 0 ] && [ -t 1 ]; then
+        echo "[NOTE] matplotlib is not installed in ${PY}: the reports get no" \
+             "PNG graphs (optional; the web panel shows every result without it)."
+        printf "Install matplotlib now (%s install matplotlib; on a 32-bit Raspberry Pi OS this can take long)? [y/N] " "${pip}"
+        read -r answer || answer=""
+        case "${answer}" in [yY]*) MPL=1 ;; *) MPL=0 ;; esac
+    fi
+    if [ "${MPL}" = 1 ]; then
+        echo "[INSTALL] matplotlib into ${PY}"
+        if "${pip}" install matplotlib && "${PY}" -c 'import matplotlib.pyplot'; then
+            echo "[INSTALL] matplotlib ok: the web panel's Draw PNG (or" \
+                 "PHASE_CORRECTION_PLOT) draws the PNG of existing reports"
+        else
+            echo "[WARN] matplotlib could not be installed; the PNG graphs" \
+                 "stay off (optional, everything else works)"
+        fi
+    else
+        echo "[NOTE] no matplotlib in ${PY}: no PNG graphs of the reports" \
+             "(optional). Later: ${pip} install matplotlib or" \
+             "./install.sh --matplotlib"
+    fi
+}
 
 if [ "$(id -u)" -eq 0 ]; then
     echo "[ERROR] do not run as root"; exit 1
@@ -392,6 +426,7 @@ PY=${PY:-"${HOME}/klippy-env/bin/python"}
 "${PY}" -c 'import numpy' 2>/dev/null || \
     echo "[WARN] numpy missing in ${PY}: PHASE_CORRECTION_CALIBRATE/VERIFY" \
          "need it -> $(dirname "${PY}")/pip install numpy"
+matplotlib_check
 ln -sfnT "${LINK_TARGET}" "${LINK}"
 rm -f "${LINK_TARGET}"/phase_sk*.so* "${LINK_TARGET}"/phase_sk*.tmp
 echo "[INSTALL] ${LINK} -> ${LINK_TARGET}"

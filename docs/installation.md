@@ -18,7 +18,13 @@ the Klipper/Kalico host software (klippy).
   `~/klippy-env/bin/pip install numpy` (the virtualenv may have another
   path on your system; `install.sh` asks Moonraker for the real one).
 * `matplotlib` is optional and draws the PNG graphs of calibration and
-  verification reports: `~/klippy-env/bin/pip install matplotlib`.
+  verification reports (the web panel shows every result without it; the
+  PNG is for sharing): `~/klippy-env/bin/pip install matplotlib`.
+  `install.sh` asks when run in a terminal (`--matplotlib` /
+  `--no-matplotlib` decide without asking). Reports measured without it get
+  their PNG with the panel's *Draw PNG* or `PHASE_CORRECTION_PLOT`, no
+  restart needed. On a 32-bit Raspberry Pi OS pip may have to compile it,
+  which takes long or fails; the PNG then stays off.
 * No other plugins are needed. Shake&Tune, TMC autotune and the rest are
   optional and independent.
 
@@ -61,7 +67,7 @@ through Moonraker; if Moonraker cannot be reached it warns and goes on).
 ### A specific release: `--version`
 
 ```bash
-~/klipper-phase-correction/install.sh --version v0.12.1   # that release
+~/klipper-phase-correction/install.sh --version v0.12.2   # that release
 ~/klipper-phase-correction/install.sh --version main      # back to the newest
 ```
 

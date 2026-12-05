@@ -83,6 +83,11 @@ below).
   under *Per-harmonic detail* the heat maps (harmonic × direction × speed),
   lines per harmonic, the applied correction profile and a table (with the
   last probe of skipped points).
+* **PNG**: in the report tabs a link to the report's PNG graph. Without
+  one the panel says why (*matplotlib missing*, *PNG failed*) and offers
+  **Draw PNG** (`PHASE_CORRECTION_PLOT`): with an explanation and the
+  `pip install` command when matplotlib is missing, with the error and a
+  link to `report.log` after a failed drawing.
 * **Verification reports**: off vs on, change per speed with 95 % confidence
   whiskers, the vibration **spectrum** at any measured speed with the motor
   harmonics marked, and an on/off map in dB over speed and frequency. With

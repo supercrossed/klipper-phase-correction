@@ -486,7 +486,7 @@ function onGcode(line) {
   const el = document.getElementById("console");
   if (el) { el.textContent = S.log.slice(-60).join("\n"); el.scrollTop = el.scrollHeight; }
 }
-let lastKey = null, lastLiveKey = null;
+let lastKey = null, lastLiveKey = null, lastPlotsKey = null;
 function onStatus(force) {
   const p = pc();
   if (p.last_report && p.last_report !== S.lastReport) {
@@ -501,6 +501,12 @@ function onStatus(force) {
     p.last_run, p.previous, p.tables_id, p.checks,
     S.tab === "settings" ? [p.settings, p.speeds] : 0]);
   const liveKey = JSON.stringify([p.progress, (p.recent || []).length, p.live]);
+  const plotsKey = JSON.stringify(p.plots || null);
+  if (plotsKey !== lastPlotsKey) {
+    lastPlotsKey = plotsKey;
+    const slot = document.getElementById("rep-png");
+    if (slot && S.sel[S.tab]) { slot.innerHTML = pngSlot(S.sel[S.tab]); bindPng(); }
+  }
   if (force || key !== lastKey) { lastKey = key; lastLiveKey = liveKey; render(); }
   else if (liveKey !== lastLiveKey) { lastLiveKey = liveKey; renderLive(); }
 }
@@ -1209,11 +1215,41 @@ function viewReportTab(type) {
   return `<div class="row" style="margin-bottom:10px">
     <select id="rep-sel">${files.map(f => `<option value="${esc(f.filename)}" ${f.filename === sel ? "selected" : ""}>${esc(reportDate(f.filename))}${labelOf(f.filename) ? " · " + esc(labelOf(f.filename)) : ""}</option>`).join("")}</select>
     <span id="rep-steppers" class="chips"></span>
-    ${(S.allFiles || []).some(f => f.filename === sel.replace(/\.json$/, ".png"))
-      ? `<a class="small" style="margin-left:auto" href="/server/files/${esc(resultsDir().replace(/\/?$/, "/"))}${esc(sel.replace(/\.json$/, ".png"))}" target="_blank">PNG</a>`
-      : `<span class="small muted" style="margin-left:auto" title="the plugin draws the PNG only with matplotlib in Klipper's Python environment: ~/klippy-env/bin/pip install matplotlib">no PNG</span>`}
+    <span id="rep-png" class="small" style="margin-left:auto">${pngSlot(sel)}</span>
     <a class="small" href="/server/files/${esc(resultsDir().replace(/\/?$/, "/"))}${esc(sel)}" target="_blank">JSON</a>
   </div><div id="rep-body"><div class="empty">Loading…</div></div>`;
+}
+// the report's PNG: a link when it exists, otherwise why not and "Draw PNG"
+// (PHASE_CORRECTION_PLOT; the plugin's status.plots says whether matplotlib
+// is installed, what is being drawn and why the last run failed)
+function pngSlot(sel) {
+  const png = sel.replace(/\.json$/, ".png");
+  if ((S.allFiles || []).some(f => f.filename === png))
+    return `<a href="/server/files/${esc(resultsDir().replace(/\/?$/, "/"))}${esc(png)}" target="_blank">PNG</a>`;
+  const pl = pc().plots;
+  if (!pl) return `<span class="muted" title="the plugin draws the PNG only with matplotlib in Klipper's Python environment: ~/klippy-env/bin/pip install matplotlib">no PNG</span>`;
+  if ((pl.drawing || []).includes(sel)) return `<span class="muted">drawing PNG…</span>`;
+  const why = !pl.matplotlib ? "matplotlib missing" : pl.error ? "PNG failed" : "no PNG";
+  return `<span class="muted">${why}</span> · <a href="#" id="rep-plot">Draw PNG</a>`;
+}
+function bindPng() {
+  const a = document.getElementById("rep-plot");
+  if (!a) return;
+  a.onclick = async e => {
+    e.preventDefault();
+    const sel = S.sel[S.tab], pl = pc().plots || {};
+    const cmd = "PHASE_CORRECTION_PLOT REPORT=" + sel;
+    if (pl.matplotlib && !pl.error) return gcode(cmd);
+    const dir = resultsDir().replace(/\/?$/, "/");
+    const body = !pl.matplotlib
+      ? `<p>The PNG graphs are drawn on the printer with <b>matplotlib</b>, which is not installed in Klipper's Python. It is optional: the panel shows every result without it; the PNG is for sharing (issues, Discord).</p>
+         <p>Install it over SSH (on a Raspberry Pi with 32-bit OS this can take a while):</p>
+         <pre class="cfg" style="white-space:pre-wrap">${esc(pl.why && /install it with: (\S+ install matplotlib)/i.test(pl.why) ? pl.why.match(/install it with: (\S+ install matplotlib)/i)[1] : "~/klippy-env/bin/pip install matplotlib")}</pre>
+         <p>No restart needed: then press <i>Draw PNG</i>.</p>`
+      : `<p>The last PNG drawing failed:</p><pre class="cfg" style="white-space:pre-wrap">${esc(pl.error)}</pre>
+         <p>The details are in <a href="/server/files/${esc(dir)}report.log" target="_blank">report.log</a>. Draw it again?</p>`;
+    if (await confirmRun("PNG graph", body, null, "Draw PNG")) gcode(cmd);
+  };
 }
 async function fillReport(type) {
   const body = document.getElementById("rep-body");
@@ -1420,6 +1456,7 @@ function bindView() {
   if (ex) ex.onclick = e => { e.preventDefault(); S.cmdError = null; render(); };
   const sel = document.getElementById("rep-sel");
   if (sel) sel.onchange = () => { S.sel[S.tab] = sel.value; render(); };
+  bindPng();
   document.querySelectorAll("[data-stepper]").forEach(c => c.onclick = () => { S.stepper[S.tab] = c.dataset.stepper; fillReport(S.tab); });
   document.querySelectorAll("[data-spec]").forEach(c => c.onclick = () => { S.specSpeed[S.stepper.verify] = +c.dataset.spec; fillReport("verify"); });
   bindGoto();

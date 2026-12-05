@@ -29,7 +29,7 @@ from .plain import plain
 from .profiles import MAX_TOTAL_MAG, NSPD, ProfileError
 from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
 
-VERSION = "0.12.1"
+VERSION = "0.12.2"
 
 
 # a profile that does not match the drivers at startup is checked again
@@ -227,7 +227,7 @@ class PhaseCorrection:
         gcode = self.printer.lookup_object("gcode")
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
                 "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE",
-                "SHAKETUNE", "WOBBLESCOPE", "VIBRATION_TEST", "STOP"]
+                "SHAKETUNE", "WOBBLESCOPE", "VIBRATION_TEST", "STOP", "PLOT"]
         if self.debug:
             # tests and research: change the live state without calibration
             cmds += ["SET", "TABLE", "REF", "DIRECT_TEST"]
@@ -889,7 +889,33 @@ class PhaseCorrection:
                                  % (mscnt, pred, err, st.fine))
                 except Exception as e:
                     lines.append("  MSCNT read failed: %s" % e)
+        mpl_ok, mpl_why = plots.matplotlib_status(refresh=True)
+        if not mpl_ok:
+            lines.append("PNG graphs: off - %s" % mpl_why)
         gcmd.respond_info("\n".join(lines))
+
+    cmd_PLOT_help = ("Draw the PNG of reports in the background: "
+                     "[REPORT=calibration-...json] (default: the newest "
+                     "reports without a PNG)")
+
+    def cmd_PLOT(self, gcmd):
+        name = gcmd.get("REPORT", "").strip()
+        try:
+            if name:
+                todo = plots.plot_reports(self.results_dir, [name])
+            else:
+                todo = plots.plot_reports(self.results_dir, [
+                    os.path.basename(p) for p in
+                    plots.missing(self.results_dir, newest=20)])
+        except ValueError as e:
+            raise gcmd.error(str(e))
+        if not todo:
+            gcmd.respond_info("every recent report has its PNG")
+            return
+        gcmd.respond_info("drawing the PNG of %s in the background (a few "
+                          "seconds each; errors: %s in %s)" % (
+                              ", ".join(os.path.basename(p) for p in todo),
+                              plots.LOG, self.results_dir))
 
     cmd_ENABLE_help = ("Enable phase correction (FORCE=1 ignores profile check, "
                        "ALLOW_PRINT=1 allows it during a print)")
@@ -1473,6 +1499,7 @@ class PhaseCorrection:
                            "auto_enable": self.auto_enable},
                 "results_root": root,
                 "results_path": rel,
+                "plots": plots.status(),
                 "speeds": self.speed_status(),
                 "settings": self.settings_status()}
 

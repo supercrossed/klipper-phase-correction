@@ -1,7 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.12.2 (2026-12-05)
 
+* **PNG graphs: why there is none, and Draw PNG.** Without matplotlib in
+  Klipper's Python the reports have no PNG, and the panel's PNG link led to
+  a Moonraker 404 page. Now:
+  * the report tabs show the PNG link only when the PNG exists; otherwise
+    *matplotlib missing* / *PNG failed* / *no PNG* and a **Draw PNG**
+    link. Without matplotlib it opens a short explanation with the exact
+    `pip install` command for this printer; after a failed drawing it shows
+    the reason (the last line of `report.log`, linked);
+  * new `PHASE_CORRECTION_PLOT [REPORT=...]`: draws the PNG in the
+    background now (default: the newest reports without one), so after
+    installing matplotlib no Klipper restart is needed;
+  * `PHASE_CORRECTION_STATUS` says when the PNG graphs are off and why;
+    the status has `plots` (matplotlib, drawing, last error) for the panel;
+  * `report.py` reports a broken matplotlib install (not only a missing
+    one) and ends `report.log` with a one-line reason;
+  * `install.sh` checks for matplotlib and asks whether to install it when
+    run in a terminal; `--matplotlib` / `--no-matplotlib` decide without
+    asking. It stays optional.
 * README: an **Updating** section, step by step (Mainsail / Fluidd update
   manager, by hand, pinned releases).
 * Tools for direction changes (issue #5): `tools/direction_test.py`
@@ -9,10 +27,6 @@
   segments, correction OFF ON ON OFF, accelerometer per block),
   `tools/direction_eval.py` (ON vs OFF around the reversals) and
   `tools/reversal_sim.py` (model of the fade / direction switch).
-
-* Panel, report tabs: the PNG link only when the PNG exists; otherwise
-  "no PNG" with the hint to install matplotlib (the link led to an
-  error page).
 
 ## 0.12.1 (2026-12-05)
 
