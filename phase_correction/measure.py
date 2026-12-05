@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import os
+import sys
 import time
 
 import numpy as np
@@ -589,16 +590,21 @@ class Runner:
             m.isolated = isolated
             self._place(m, setup)
             # requested accel is in motor mm/s^2; cap the toolhead accel of
-            # the cruise at the machine's max_accel
-            m.accel = min(self.accel, self.machine_accel / m.un)
+            # the cruise at what the kinematics allow in this direction
+            # (max_accel; Kalico limited_corexy / limited_cartesian: per
+            # axis limits, and max_velocity as a motor speed limit)
+            m.vlim, alim, limited = self.kin_limits(m)
+            m.accel = min(self.accel, alim / m.un)
             self.motors[n] = m
             self.info("%s: %s (%.3f, %.3f) per motor mm, "
                       "accelerometer [%s], electrical period %.3f mm%s%s%s"
                       % (m.label, "moves toolhead" if isolated else
                          "does not turn alone - measured in joint moves, "
                          "reference move", u[0], u[1], chip_name, m.period,
-                         ", accel limited to %.0f mm/s^2 by max_accel"
-                         % (m.accel * m.un) if m.accel < self.accel else "",
+                         ", accel limited to %.0f mm/s^2 by %s" % (
+                             m.accel * m.un, "the kinematics' per-axis "
+                             "limits" if limited else "max_accel")
+                         if m.accel < self.accel else "",
                          "".join("; %s: %s frame, angle offset %.3f rad" % (
                              mb, f[0], f[2]) for mb, f in frames.items()),
                          "" if setup is None else
@@ -821,15 +827,48 @@ class Runner:
         m.center, m.limits = c, (lo, hi)
         m.setup, m.targets = setup, pos
 
+    def kin_limits(self, m):
+        """(toolhead speed, toolhead accel, limited) the kinematics allow
+        for a move along this motor's direction: a trial Move through
+        kin.check_move(), as the toolhead would limit it.  Plain
+        kinematics give max_velocity / max_accel; Kalico's limited_corexy
+        / limited_cartesian apply per-axis limits (max_velocity is a motor
+        speed there: 1/sqrt(2) of it on a CoreXY diagonal).  limited: the
+        kinematics lowered something."""
+        vm = getattr(self, "machine_velocity", float("inf"))
+        am = self.machine_accel
+        try:
+            th = self.toolhead
+            move_cls = sys.modules[type(th).__module__].Move
+            start = list(th.get_position())
+            c = m.center if m.center is not None else self.center
+            start[:3] = [float(c[0]), float(c[1]), float(start[2])]
+            end = list(start)
+            end[0] += float(m.u[0])
+            end[1] += float(m.u[1])
+            mv = move_cls(th, start, end, vm)
+            th.get_kinematics().check_move(mv)
+            v, a = math.sqrt(mv.max_cruise_v2), float(mv.accel)
+        except Exception as e:      # not homed, other firmware: no limits
+            logging.info("phase_correction: kinematic limits of %s not "
+                         "read (%s)", m.name, e)
+            return vm, am, False
+        if not (math.isfinite(v) and math.isfinite(a)) or v <= 0 or a <= 0:
+            return vm, am, False
+        v, a = min(v, vm), min(a, am)
+        return v, a, v < vm - 1e-6 or a < am - 1e-6
+
     # motion ------------------------------------------------------------------
     def plan(self, m, v, cruise_s=CRUISE_S):
         """Motor travel (mm) of one cruise at v, or (None, reason).
         cruise_s: seconds of cruise wanted (as far as the bed allows)."""
-        vlim = min(self.max_speed, self.machine_velocity)
-        if v * m.un > vlim:
+        kv = getattr(m, "vlim", None) or self.machine_velocity
+        vlim = min(self.max_speed, kv)
+        if v * m.un > vlim + 1e-6:
             return None, "toolhead speed %.0f > %s %.0f" % (
                 v * m.un, "MAX_SPEED" if vlim == self.max_speed
-                else "max_velocity", vlim)
+                else "max_velocity" if kv >= self.machine_velocity - 1e-6
+                else "the kinematics' limit in this direction", vlim)
         lo, hi = m.limits or self.limits
         center = self.center if m.center is None else m.center
         margin = self.cfg["margin"]

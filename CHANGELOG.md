@@ -25,6 +25,13 @@
   is recorded with a calibration: the same `run_current` can come from
   other register values (Kalico's `driver_CS`, the current range).
   Profiles of earlier versions, which did not record them, stay valid.
+* **Calibration strokes within the kinematics' own limits:** the speed
+  and acceleration of a stroke are read from the kinematics for its
+  direction (a trial move through `check_move`, as the toolhead does).
+  On Kalico's `limited_corexy` / `limited_cartesian`, `max_velocity` is a
+  motor speed (a CoreXY diagonal gets 1/√2 of it) and the per-axis
+  accelerations apply; strokes planned past that never reached their
+  speed and failed with "cruise too short". The console names the limit.
 
 ## 0.13.0-beta.4 (2026-12-05)
 

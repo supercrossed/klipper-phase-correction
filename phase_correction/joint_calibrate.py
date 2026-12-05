@@ -119,7 +119,9 @@ def plan_moves(r, kinds, positions, hs):
         base = r.motors[ref]
         u = np.array([d[0] / rr[ref], d[1] / rr[ref], 0.0])
         m = Motor(base.name, base.st, u, base.chip_name, base.chip)
-        m.accel = min(r.accel, r.machine_accel / m.un)
+        m.vlim, alim, _ = r.kin_limits(m) if hasattr(r, "kin_limits") \
+            else (r.machine_velocity, r.machine_accel, False)
+        m.accel = min(r.accel, alim / m.un)
         m.fs = base.fs
         # IDEX (CARRIAGES=COPY): the carriages as for the reference motor
         m.setup, m.targets, m.limits = base.setup, base.targets, base.limits
