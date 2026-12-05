@@ -162,6 +162,9 @@ class Reactor:
     def monotonic(self):
         return 0.0
 
+    def pause(self, waketime):
+        time.sleep(0.002)       # the G-code greenlet waiting for a thread
+
 
 class Toolhead:
     def __init__(self):
@@ -408,6 +411,43 @@ class ApiUrl(unittest.TestCase):
                 ws.Api(bad)
         ws.Api("http://127.0.0.1:7140/api")
         ws.Api("https://scope.local/api")
+
+
+@unittest.skipIf(not HAVE, "numpy needed")
+class OffReactor(unittest.TestCase):
+    def test_request_runs_while_reactor_pauses(self):
+        # audit #16: the HTTP request runs in a thread; the caller's
+        # greenlet pauses in the reactor until it ends
+        pauses = []
+
+        class Reactor:
+            def monotonic(self):
+                return time.time()
+
+            def pause(self, t):
+                pauses.append(t)
+                time.sleep(0.005)
+
+        def slow(x):
+            time.sleep(0.1)
+            return x * 2
+        self.assertEqual(ws.off_reactor(Reactor(), slow, 21), 42)
+        self.assertGreater(len(pauses), 3)
+
+        def bad():
+            raise ws.WobblescopeError("down")
+        with self.assertRaises(ws.WobblescopeError):
+            ws.off_reactor(Reactor(), bad)
+
+    def test_speed_steps_bounded(self):
+        st = load("shaketune")
+        p = dict(st.PARAMS)
+        self.assertEqual(st.check_steps(p),
+                         int((p["MAX_SPEED"] - st.MIN_SPEED)
+                             / p["SPEED_INCREMENT"] + 1e-9) + 1)
+        p.update(MAX_SPEED=1e9, SPEED_INCREMENT=1e-3)
+        with self.assertRaises(ValueError):
+            st.run_seconds(p)
 
 if __name__ == "__main__":
     unittest.main()

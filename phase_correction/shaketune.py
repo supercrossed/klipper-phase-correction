@@ -63,11 +63,29 @@ def stroke_s(speed, size, accel):
     return 2 * t_r + (length - 2 * d_r) / speed
 
 
+MAX_STEPS = 300      # speeds of one profile (the defaults: 91)
+
+
+def check_steps(p, lo=None, gcmd=None):
+    """Number of speeds of MAX_SPEED / SPEED_INCREMENT (from MIN_SPEED or
+    lo); a G-code error (gcmd) or ValueError above MAX_STEPS - also keeps
+    the time estimate's loop short."""
+    lo = MIN_SPEED if lo is None else lo
+    n = int((p["MAX_SPEED"] - lo) / p["SPEED_INCREMENT"] + 1e-9) + 1
+    if n > MAX_STEPS:
+        msg = ("MAX_SPEED / SPEED_INCREMENT give %d speeds, at most %d"
+               % (n, MAX_STEPS))
+        if gcmd is not None:
+            raise gcmd.error(msg)
+        raise ValueError(msg)
+    return n
+
+
 def run_seconds(p):
     """Estimated duration of one CREATE_VIBRATIONS_PROFILE: the moves of
     both motor directions plus the per-speed overhead measured on black2
     (843 s for the defaults)."""
-    n = int((p["MAX_SPEED"] - MIN_SPEED) / p["SPEED_INCREMENT"] + 1e-9) + 1
+    n = check_steps(p)
     motion = 0.0
     for i in range(n):
         v = MIN_SPEED + i * p["SPEED_INCREMENT"]
@@ -128,6 +146,7 @@ class ShakeTuneComparison:
         self.warmup = gcmd.get_int("WARMUP", 1, minval=0, maxval=1)
         self.params = {k: gcmd.get_float(k, v, above=0.0)
                        for k, v in PARAMS}
+        check_steps(self.params, gcmd=gcmd)
         self.estimate_only = gcmd.get_int("ESTIMATE", 0, minval=0, maxval=1)
         self.session = time.strftime("%Y%m%d-%H%M%S")
 

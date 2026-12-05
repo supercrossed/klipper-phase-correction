@@ -45,6 +45,10 @@
   anyway. The `moonraker.conf` entry is written to a copy and moved over.
   `web/install-panel.sh -u` removes the nginx block only when both markers
   are there.
+* Wobblescope requests from a command or the panel's Vibration test dialog
+  run in a thread; Klipper keeps serving the printer while Wobblescope
+  answers (before, up to 3 s per request blocked Klipper). SHAKETUNE /
+  WOBBLESCOPE refuse more than 300 speeds (`MAX_SPEED` / `SPEED_INCREMENT`).
 
 ## 0.13.0-beta.2 (2026-12-05)
 

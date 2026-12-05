@@ -1141,7 +1141,9 @@ class PhaseCorrection:
         from . import shaketune, wobblescope
         why = shaketune.unavailable(self.printer)
         return {"shaketune": {"ok": why is None, "why": why},
-                "wobblescope": wobblescope.probe()}
+                "wobblescope": wobblescope.probe(
+                    getattr(self, "wobblescope_url", None) or wobblescope.API,
+                    reactor=self.reactor)}
 
     def cmd_VIBRATION_TEST(self, gcmd):
         tool = gcmd.get("TOOL", self.vibration_test).strip().lower()

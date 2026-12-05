@@ -97,6 +97,8 @@ class Api:
     """Wobblescope's HTTP API.  Requests carry no Origin, which the daemon
     accepts from scripts; the client header names us."""
 
+    reactor = None      # set: requests run in a thread, Klipper keeps going
+
     def __init__(self, base, timeout=10.0):
         # only Wobblescope's own HTTP API: urllib would also open file:,
         # ftp: and data: URLs
@@ -108,7 +110,17 @@ class Api:
         self.timeout = timeout
 
     def call(self, method, path, body=None, timeout=None):
-        """-> (HTTP status, decoded JSON or {})."""
+        """-> (HTTP status, decoded JSON or {}).  With a reactor the
+        request runs in a thread while the reactor keeps serving Klipper
+        (a slow or hanging Wobblescope must not stall the printer)."""
+        # the comparison's worker thread calls directly (it may block)
+        if self.reactor is None or \
+                threading.current_thread() is not threading.main_thread():
+            return self._call(method, path, body, timeout)
+        return off_reactor(self.reactor, self._call, method, path, body,
+                           timeout)
+
+    def _call(self, method, path, body=None, timeout=None):
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(
             self.base + path, data=data, method=method,
@@ -157,11 +169,33 @@ class Api:
         return n, h.hexdigest()
 
 
-def probe(url=API, timeout=0.5):
+def off_reactor(reactor, fn, *args):
+    """fn(*args) in a thread; the calling greenlet pauses in the reactor
+    until it ends (G-code commands and webhooks may pause)."""
+    box = {}
+
+    def work():
+        try:
+            box["out"] = fn(*args)
+        except Exception as e:      # re-raised in the caller
+            box["err"] = e
+    t = threading.Thread(target=work, name="phase_correction-http")
+    t.daemon = True
+    t.start()
+    while t.is_alive():
+        reactor.pause(reactor.monotonic() + 0.02)
+    if "err" in box:
+        raise box["err"]
+    return box["out"]
+
+
+def probe(url=API, timeout=0.5, reactor=None):
     """Is Wobblescope usable here?  -> {"ok", "why", "version"}.  Quick
     (localhost; the panel asks before its dialog, in Klipper's reactor)."""
     try:
-        status, st = Api(url).call("GET", "/status", timeout=timeout)
+        api = Api(url)
+        api.reactor = reactor
+        status, st = api.call("GET", "/status", timeout=timeout)
     except WobblescopeError as e:
         return {"ok": False, "why": str(e), "version": None}
     version = st.get("version")
@@ -198,6 +232,8 @@ class WobblescopeComparison:
         self.warmup = gcmd.get_int("WARMUP", 1, minval=0, maxval=1)
         self.params = {k: gcmd.get_float(k, d, above=0.0)
                        for k, _, d in PARAMS}
+        shaketune.check_steps(self.params, lo=self.params["MIN_SPEED"],
+                              gcmd=gcmd)
         self.angular = gcmd.get_float("ANGULAR_STEP", 0.0, minval=0.0)
         if self.angular not in ANGULAR_STEPS:
             raise gcmd.error("ANGULAR_STEP: 0 (the motors alone), 45, 22.5 "
@@ -209,6 +245,8 @@ class WobblescopeComparison:
                                   getattr(pc, "wobblescope_url", None) or API)
         except WobblescopeError as e:
             raise gcmd.error(str(e))
+        if api is None:
+            self.api.reactor = self.reactor
         self.session = time.strftime("%Y%m%d-%H%M%S")
         self.abort_reason = None
         self.thread = None
