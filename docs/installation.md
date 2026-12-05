@@ -61,7 +61,7 @@ through Moonraker; if Moonraker cannot be reached it warns and goes on).
 ### A specific release: `--version`
 
 ```bash
-~/klipper-phase-correction/install.sh --version v0.12.0   # that release
+~/klipper-phase-correction/install.sh --version v0.12.1   # that release
 ~/klipper-phase-correction/install.sh --version main      # back to the newest
 ```
 

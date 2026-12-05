@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.1 (2026-12-05)
 
 * **Vibration test button** in the web panel (next to Verify): the OFF/ON
   comparison with Shake&Tune or Wobblescope. The dialog shows which tool
