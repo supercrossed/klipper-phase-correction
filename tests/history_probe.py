@@ -27,7 +27,7 @@ def sources(chelper):
     if not m:
         raise SystemExit("SOURCE_FILES not found in %s" % chelper)
     return [os.path.join(chelper, s)
-            for s in re.findall(r'"([^"]+\.c)"', m.group(1))]
+            for s in re.findall(r"""["']([^"']+\.c)["']""", m.group(1))]
 
 
 def probe(tree):
