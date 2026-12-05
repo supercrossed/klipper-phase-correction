@@ -37,6 +37,9 @@
 * Wobblescope: `URL=` accepts only `http(s)://host...` (urllib would
   also open `file:` / `ftp:` URLs); API replies, session downloads and
   unpacked sample files have size limits (4 MB, 2 GB, 256 MB).
+* Panel, History: naming a test reads `labels.json` fresh and changes only
+  that name, so two open tabs (or a failed load) no longer wipe each
+  other's names.
 
 ## 0.13.0-beta.2 (2026-12-05)
 
