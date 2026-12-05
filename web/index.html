@@ -1673,7 +1673,7 @@ function spInfo(type) {
   // plugin's kinematics solution); none without numpy: CoreXY guess, else 1
   const guess = s.kinematics === "corexy" ? Math.SQRT1_2 : 1;
   const un = names.length ? names.map(n => d[n].un || guess) : [guess];
-  const sec = (s.sec_per_speed || {})[type] || (type === "verify" ? 34 : 37);
+  const sec = (s.sec_per_speed || {})[type] || (type === "verify" ? 25 : 30);
   return { def, hwDef, configured: !!s[type], max: s.max_speed || 250, maxPoints: s.max_points || 15,
     vmax: (S.status.toolhead || {}).max_velocity || null, un, sec };
 }

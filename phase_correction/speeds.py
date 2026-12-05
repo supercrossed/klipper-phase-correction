@@ -20,6 +20,6 @@ def default_speeds(period_mm, fe):
 # Measured durations (black2, 300 mm bed) for the time estimates of the
 # commands and the panels: one calibration speed (both directions, probes
 # and refine runs included), one verification or MSLUT cruise.
-CAL_SEC_PER_SPEED = 37.0
-VER_SEC_PER_RUN = 2.8
+CAL_SEC_PER_SPEED = 30.0   # 5. 12. 2026, settle + ping-pong: 705 s / 24 speeds
+VER_SEC_PER_RUN = 2.1     # 5. 12. 2026: 802 s / 384 runs
 LUT_SEC_PER_RUN = 4.0
