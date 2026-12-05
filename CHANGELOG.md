@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (2026-12-05)
 
 * **Panel, Past tests**: a thumbnail of each run's report image, a larger
   preview on hover, and a viewer that opens the image full size and
