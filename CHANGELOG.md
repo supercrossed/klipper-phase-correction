@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0-beta.3 (2026-12-05)
 
 * `JOINT=1` / `VERIFY MOVES=1` (0.13.0-beta.2): non-linear kinematics are
   refused again with their own error; only a motor that cannot turn alone
