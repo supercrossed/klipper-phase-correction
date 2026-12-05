@@ -108,6 +108,41 @@ How to read it:
   to that run's maximum and are **not** comparable between runs; use the
   count on OFF's scale.
 
+## Wobblescope sessions
+
+[Wobblescope](https://github.com/mjonuschat/wobblescope) records the same
+vibrations profile in its own way (only the constant-speed part counts,
+longer strokes above 100 mm/s, optionally more directions). Its sessions
+go through the same comparison; never mix them with Shake&Tune recordings.
+
+1. In Wobblescope, run the vibrations test with the correction off and on
+   in turn, everything else the same: OFF, ON, ON, OFF (better a warm-up
+   run first). Switch with `PHASE_CORRECTION_DISABLE` / `ENABLE` between
+   the tests. "Angular resolution 45°" adds the pure X and Y moves, where
+   both motors run corrected together: neither Shake&Tune nor VERIFY
+   measures those.
+2. Download each session (History, the session's download; a `.zip`), or
+   use the session folders under Wobblescope's `storage_dir`.
+3. Compare, labelled in recording order:
+
+   ```
+   python3 phase_correction/shaketune_compare.py \
+       off:sessionA.zip on:sessionB.zip on:sessionC.zip off:sessionD.zip \
+       --period 0.8 --title "my printer" --out compare
+   ```
+
+   Kinematics, speeds and stroke timing come from the sessions (they must
+   all have the same settings). `--chip "adxl345 toolhead"` picks the
+   accelerometer when a session recorded several.
+
+The summary has the same lines as for Shake&Tune; the "whole-step energy"
+is Shake&Tune's formula on each Wobblescope step (Wobblescope's own number
+is close to the constant-speed total). A session with more directions
+adds a block for the directions where both motors move, with pure X / Y
+on its own line, and its curve replaces Shake&Tune's "Maximum" plot.
+Wobblescope session formats 1-3 (Wobblescope 0.4) are read; a newer one is
+refused with a message.
+
 ## Sharing results
 
 Send the `.stdata` files with the manifest (or which was OFF and which ON),

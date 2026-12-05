@@ -15,6 +15,18 @@ labelled with the correction state it was recorded in, in recording order:
 
 The i-th "off" file is paired with the i-th "on" file.
 
+Wobblescope (github.com/mjonuschat/wobblescope) vibrations sessions work
+the same way: a session directory (with its meta.json) or the session
+download (.zip) per run, never mixed with .stdata files:
+
+    shaketune_compare.py off:sessA.zip on:sessB.zip on:sessC.zip off:sessD.zip
+
+The kinematics, speeds and stroke timing come from each session's
+meta.json (all runs must share them).  A session measured at more angles
+(Wobblescope's "angular resolution") also gets the directions where both
+motors run together, e.g. pure X and Y on CoreXY: those are summarised
+separately.  `--chip` picks the accelerometer when a session has several.
+
 What it computes, per file, motor direction and speed:
   1. Shake&Tune's own number: Klipper's Welch PSD of the whole recording
      (ramps and turnarounds included), X+Y+Z, integrated 0..max_freq.  The
@@ -47,9 +59,12 @@ import argparse
 import io
 import json
 import math
+import os
 import re
+import struct
 import subprocess
 import sys
+import zipfile
 
 import numpy as np
 
@@ -93,6 +108,174 @@ def angle_speed(name):
     if not m:
         raise ValueError("not a vibrations-profile measurement: %r" % name)
     return (float("%s.%s" % m.group(1, 2)), float("%s.%s" % m.group(3, 4)))
+
+
+# ------------------------------------------------- Wobblescope sessions
+WS_FORMATS = (1, 2, 3)   # meta.json format_version this reader knows
+WS_PAUSE = 0.3           # s after the last stroke of every step
+
+
+def is_wobblescope(path):
+    return (os.path.isdir(path) or path.lower().endswith(".zip")
+            or os.path.basename(path) == "meta.json")
+
+
+def zstd_decompress(raw):
+    try:
+        import zstandard
+        return zstandard.ZstdDecompressor().decompressobj().decompress(raw)
+    except ImportError:
+        return subprocess.run(["zstd", "-dc"], input=raw, check=True,
+                              stdout=subprocess.PIPE).stdout
+
+
+def ws_samples(raw):
+    """Wobblescope sample file: one zstd frame around b"WSSAMPLE", u32
+    version, u64 count n, then the columns t, x, y, z as n f64 each (all
+    little-endian).  Returns samples[n, 4]."""
+    buf = zstd_decompress(raw)
+    if buf[:8] != b"WSSAMPLE":
+        raise ValueError("not a Wobblescope sample file")
+    n = struct.unpack_from("<Q", buf, 12)[0]
+    if len(buf) < 20 + 32 * n:
+        raise ValueError("Wobblescope sample file truncated")
+    cols = np.frombuffer(buf, dtype="<f8", count=4 * n, offset=20)
+    return cols.reshape(4, n).T.astype(float)
+
+
+def ws_open(path):
+    """(meta, read(name) -> bytes) of a session directory, its meta.json
+    or its download (.zip)."""
+    if path.lower().endswith(".zip"):
+        zf = zipfile.ZipFile(path)
+        names = {os.path.basename(n): n for n in zf.namelist()}
+        if "meta.json" not in names:
+            raise ValueError("%s: no meta.json in the zip" % path)
+        meta = json.loads(zf.read(names["meta.json"]))
+        return meta, lambda name: zf.read(names[name])
+    d = os.path.dirname(path) if os.path.basename(path) == "meta.json" \
+        else path
+    with open(os.path.join(d, "meta.json"), encoding="utf-8") as fh:
+        meta = json.load(fh)
+
+    def read(name):
+        if os.path.basename(name) != name:
+            raise ValueError("bad sample file name %r" % name)
+        with open(os.path.join(d, name), "rb") as fh:
+            return fh.read()
+    return meta, read
+
+
+def ws_pair_angles(kinematics):
+    if kinematics in ("corexy", "limited_corexy"):
+        return [45.0, 135.0]
+    if kinematics in ("cartesian", "limited_cartesian", "corexz",
+                      "limited_corexz"):
+        return [0.0, 90.0]
+    raise ValueError("Wobblescope session with kinematics %r: not supported"
+                     % kinematics)
+
+
+def ws_profile(run, speed, stroke_mm):
+    """port: wobblescope session/src/moves.rs VibrationsRun::move_profile_for
+    -> (moves, ramp s, cruise s)."""
+    actual = min(speed, run.get("max_velocity") or float("inf"))
+    mult = 1.0 if speed >= 100 else 0.2 + 0.8 * speed / 100.0
+    length = stroke_mm if stroke_mm else run["size"] * mult
+    ramp_d = actual * actual / run["accel"]
+    if ramp_d < length:
+        ramp, cruise = actual / run["accel"], (length - ramp_d) / actual
+    else:
+        ramp, cruise = math.sqrt(length / run["accel"]), 0.0
+    reps = 1 if speed < 150 else (2 if speed < 250 else 3)
+    return 2 * reps, ramp, cruise
+
+
+def ws_cruise_ranges(t, profile):
+    """port: wobblescope core/src/vibrations/cruise.rs
+    constant_speed_stretches (strokes laid out backwards from the pause at
+    the end of the step), then trimmed by CRUISE_MARGIN like the
+    Shake&Tune path."""
+    moves, ramp, cruise = profile
+    out = []
+    if cruise - 2 * CRUISE_MARGIN < MIN_CRUISE or len(t) < 2:
+        return out
+    rate = (len(t) - 1) / (t[-1] - t[0])
+    end = len(t) - WS_PAUSE * rate
+    stroke = (2 * ramp + cruise) * rate
+    for i in range(moves):
+        c_end = end - (moves - 1 - i) * stroke - ramp * rate
+        i0 = int(round(c_end - (cruise - CRUISE_MARGIN) * rate))
+        i1 = int(round(c_end - CRUISE_MARGIN * rate))
+        if i0 >= 0 and i1 <= len(t) and i1 - i0 > 16:
+            out.append((i0, i1))
+    return out
+
+
+def read_wobblescope(path, chip=None):
+    """Session settings and the steps of one chip:
+    (settings, [(angle, speed, samples[n,4], profile)])."""
+    meta, read = ws_open(path)
+    ver = meta.get("format_version")
+    if ver not in WS_FORMATS:
+        raise ValueError("%s: Wobblescope session format %r is not supported "
+                         "(known: %s); update phase_correction"
+                         % (path, ver, WS_FORMATS))
+    run = meta.get("vibrations_run")
+    if not run:
+        raise ValueError("%s: not a Wobblescope vibrations session" % path)
+    chips = [c["name"] for c in meta.get("chips", [])]
+    if not chips:
+        raise ValueError("%s: no accelerometer in the session" % path)
+    if chip is None:
+        chip = chips[0]
+    if chip not in chips:
+        raise ValueError("%s: no chip %r (has: %s)" % (path, chip,
+                                                       ", ".join(chips)))
+    ci = chips.index(chip)
+    pair = ws_pair_angles(run["kinematics"])
+    steps = []
+    for k, seg in enumerate(meta.get("segments", [])):
+        if run.get("angular_step"):
+            ax = seg.get("axis")
+            if not (isinstance(ax, dict) and "Angle" in ax):
+                raise ValueError("%s: segment %d is not at a bed angle"
+                                 % (path, k))
+            angle = ax["Angle"] / 1000.0
+        elif k < len(pair):
+            angle = pair[k]
+        else:
+            break
+        f = next((f for f in seg.get("files", []) if f["chip"] == ci), None)
+        if f is None or not seg.get("steps"):
+            continue
+        data = ws_samples(read(f["sample_file"]))
+        t = data[:, 0]
+        for st in seg["steps"]:
+            w = st["window"]
+            i0, i1 = np.searchsorted(t, [w["start"], w["end"]])
+            steps.append((angle, float(st["speed"]), data[i0:i1],
+                          ws_profile(run, st["speed"], st.get("stroke_mm"))))
+    keys = ("kinematics", "size", "accel", "min_speed", "max_speed",
+            "speed_increment", "max_velocity", "angular_step")
+    settings = {k: run.get(k) for k in keys}
+    settings["chip"] = chip
+    return settings, steps
+
+
+def motor_ratios(angle, kinematics):
+    """Motor speed / toolhead speed of each motor that moves at `angle`
+    (degrees in the XY plane), duplicates merged."""
+    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    if kinematics in ("corexy", "limited_corexy"):
+        r = [abs(c + s), abs(c - s)]
+    else:
+        r = [abs(c), abs(s)]
+    out = []
+    for x in r:
+        if x > 1e-6 and not any(abs(x - y) < 1e-9 for y in out):
+            out.append(x)
+    return out
 
 
 # ------------------------------------------------- Shake&Tune's own energy
@@ -171,12 +354,17 @@ def blackman_harris(n):
             - 0.01168 * np.cos(3 * k))
 
 
-def cruise_split(data, speed, motor_ratio, period, harmonics, max_freq,
-                 size, accel):
+def cruise_split(data, speed, ratios, period, harmonics, max_freq,
+                 size, accel, ranges=None):
     """Energy [(mm/s^2)^2] and squared displacement [mm^2] of the cruise
-    parts, total and within the motor-harmonic band."""
+    parts, total and within the motor-harmonic band.  `ratios`: motor
+    speed / toolhead speed of each moving motor; `ranges`: the cruise
+    sample ranges when known (Wobblescope), else the Shake&Tune model."""
     t = data[:, 0]
-    ranges, mismatch = cruise_ranges(t, speed, size, accel)
+    if ranges is None:
+        ranges, mismatch = cruise_ranges(t, speed, size, accel)
+    else:
+        mismatch = 0.0
     res = dict(e_tot=np.nan, e_harm=np.nan, d_tot=np.nan, d_harm=np.nan,
                e_far=np.nan, d_far=np.nan,
                mismatch=mismatch, cruises=len(ranges))
@@ -201,27 +389,31 @@ def cruise_split(data, speed, motor_ratio, period, harmonics, max_freq,
             to_disp = np.where(f > 0, (2 * np.pi * f) ** -4.0, 0.0)
         acc["e_tot"] += psd[band].sum() * df
         acc["d_tot"] += (psd * to_disp)[band].sum() * df
-        fe = speed * motor_ratio / period
         near = np.zeros(len(f), bool)
-        for h in range(1, ORDERS + 1):
-            fh = h * fe
-            near |= np.abs(f - fh) <= GUARD * max(4.5 * df, 0.015 * fh)
+        for ratio in ratios:
+            fe = speed * ratio / period
+            for h in range(1, ORDERS + 1):
+                fh = h * fe
+                near |= np.abs(f - fh) <= GUARD * max(4.5 * df, 0.015 * fh)
         far = band & ~near
         acc["e_far"] += psd[far].sum() * df
         acc["d_far"] += (psd * to_disp)[far].sum() * df
-        for h in harmonics:
-            fh = h * speed * motor_ratio / period
-            if not F_LO <= fh <= max_freq:
-                continue
-            bw = max(4.5 * df, 0.015 * fh)
-            off = np.abs(f - fh)
-            line = (off <= bw) & band
-            # broadband floor under the line, from the flanks on both sides
-            flank = (off > bw) & (off <= 3 * bw) & band
-            floor = np.median(psd[flank]) if flank.any() else 0.0
-            for key, wgt in (("e_harm", 1.0), ("d_harm", to_disp)):
-                val = ((psd - floor) * wgt)[line].sum() * df
-                acc[key] += max(val, 0.0)
+        taken = np.zeros(len(f), bool)   # a bin counts for one line only
+        for ratio in ratios:
+            for h in harmonics:
+                fh = h * speed * ratio / period
+                if not F_LO <= fh <= max_freq:
+                    continue
+                bw = max(4.5 * df, 0.015 * fh)
+                off = np.abs(f - fh)
+                line = (off <= bw) & band & ~taken
+                taken |= line
+                # broadband floor under the line, from the flanks
+                flank = (off > bw) & (off <= 3 * bw) & band
+                floor = np.median(psd[flank]) if flank.any() else 0.0
+                for key, wgt in (("e_harm", 1.0), ("d_harm", to_disp)):
+                    val = ((psd - floor) * wgt)[line].sum() * df
+                    acc[key] += max(val, 0.0)
     for k in acc:
         res[k] = acc[k] / len(ranges)
     return res
@@ -312,17 +504,32 @@ def fmt_change(c):
 
 
 # ------------------------------------------------------------------- main
-def analyse_file(path, args, motor_ratio):
+def analyse_file(path, args):
+    """{(angle, speed): row} and, for a Wobblescope session, its settings."""
     rows = {}
+    if is_wobblescope(path):
+        settings, steps = read_wobblescope(path, args.chip)
+        kin = settings["kinematics"]
+        for angle, speed, data, profile in steps:
+            if data.ndim != 2 or len(data) < 64:
+                continue
+            r = cruise_split(data, speed, motor_ratios(angle, kin),
+                             args.period, args.harmonics, args.max_freq,
+                             args.size, args.accel,
+                             ranges=ws_cruise_ranges(data[:, 0], profile))
+            r["st"] = st_energy(data, args.max_freq)
+            rows[(angle, speed)] = r
+        return rows, settings
     for name, data in read_stdata(path):
         if data.ndim != 2 or len(data) < 64:
             continue
         angle, speed = angle_speed(name)
-        r = cruise_split(data, speed, motor_ratio, args.period,
-                         args.harmonics, args.max_freq, args.size, args.accel)
+        r = cruise_split(data, speed, motor_ratios(angle, args.kinematics),
+                         args.period, args.harmonics, args.max_freq,
+                         args.size, args.accel)
         r["st"] = st_energy(data, args.max_freq)
         rows[(angle, speed)] = r
-    return rows
+    return rows, None
 
 
 def estimate(args):
@@ -374,6 +581,9 @@ def main():
                     help="toolhead speed up to which the correction is fully"
                     " applied; the summary is restricted to it")
     ap.add_argument("--title", default="")
+    ap.add_argument("--chip", default=None,
+                    help="Wobblescope: the accelerometer (Klipper section "
+                    "name, e.g. 'adxl345'); default the session's first")
     ap.add_argument("--estimate", action="store_true")
     args = ap.parse_args()
     if args.estimate:
@@ -387,13 +597,32 @@ def main():
     arms = [a for a, _ in runs]
     if "off" not in arms or "on" not in arms:
         ap.error("need at least one off: and one on: file")
-    motor_ratio = math.sqrt(2.0) if args.kinematics == "corexy" else 1.0
-    main_angles = (45.0, 135.0) if args.kinematics == "corexy" else (0.0, 90.0)
-
-    data = []
+    ws = [is_wobblescope(p) for _, p in runs]
+    if any(ws) and not all(ws):
+        ap.error("do not mix Wobblescope sessions and Shake&Tune .stdata "
+                 "files: the two tools measure differently")
+    source = "Wobblescope" if all(ws) else "Shake&Tune"
+    data, settings = [], []
     for arm, path in runs:
         sys.stderr.write("reading %s (%s)\n" % (path, arm))
-        data.append(analyse_file(path, args, motor_ratio))
+        try:
+            rows, st = analyse_file(path, args)
+        except (ValueError, OSError, KeyError, zipfile.BadZipFile) as e:
+            sys.exit("%s: %s" % (path, e))
+        data.append(rows)
+        settings.append(st)
+    if source == "Wobblescope":
+        diff = sorted(k for k in settings[0] if k != "chip" and any(
+            st.get(k) != settings[0].get(k) for st in settings[1:]))
+        if diff:
+            sys.exit("the sessions were recorded with different settings "
+                     "(%s): compare only runs with the same settings"
+                     % ", ".join("%s %s" % (k, "/".join(
+                         str(st.get(k)) for st in settings)) for k in diff))
+        kin = settings[0]["kinematics"]
+        args.kinematics = "corexy" if kin.endswith("corexy") else "cartesian"
+        args.size, args.accel = settings[0]["size"], settings[0]["accel"]
+    main_angles = (45.0, 135.0) if args.kinematics == "corexy" else (0.0, 90.0)
     for rows, (arm, path) in zip(data, runs):
         missing = [a for a in main_angles
                    if not any(k[0] == a for k in rows)]
@@ -465,6 +694,25 @@ def main():
         "disp_total": change(None, fn=lambda i: math.sqrt(area(i, "d_tot"))),
         "spread_off": spread("st", "off"), "spread_on": spread("st", "on"),
     }
+    # directions beyond the two motor-alone ones (Wobblescope's angular
+    # resolution): with both motors moving, e.g. pure X and Y on CoreXY
+    extra = sorted(set.intersection(*[
+        set(a for (a, s) in rows) for rows in data]) - set(main_angles))
+    extra = [a for a in extra if all((a, s) in rows for rows in data
+                                     for s in speeds)]
+    if extra:
+        summary["extra_angles"] = extra
+        summary["extra_harm"] = change("e_harm", tuple(extra))
+        summary["extra_orders"] = change(
+            None, fn=lambda i: area(i, "e_tot", extra)
+            - area(i, "e_harm", extra) - area(i, "e_far", extra))
+        summary["extra_other"] = change("e_far", tuple(extra))
+        summary["extra_total"] = change("e_tot", tuple(extra))
+        summary["extra_st"] = change("st", tuple(extra))
+        xy = [a for a in (0.0, 90.0) if a in extra]
+        if xy:
+            summary["xy_harm"] = change("e_harm", tuple(xy))
+            summary["xy_total"] = change("e_tot", tuple(xy))
     harm_share = np.mean([area(i, "e_harm") / area(i, "e_tot")
                           for i in idx["off"]])
     far_share = np.mean([area(i, "e_far") / area(i, "e_tot")
@@ -507,14 +755,17 @@ def main():
 
     rng_txt = "%g-%g mm/s" % (speeds[keep][0], speeds[keep][-1])
     lines = [
-        "Shake&Tune vibrations profile, phase correction OFF vs ON"
+        "%s vibrations profile, phase correction OFF vs ON" % source
         + (" - " + args.title if args.title else ""),
         "runs in recording order: %s; %d speeds, %s toolhead speed, "
         "SIZE=%g ACCEL=%g" % (",".join(arms), int(keep.sum()), rng_txt,
                                args.size, args.accel),
         "",
-        "Shake&Tune's energy (whole recording, all axes, 0-%g Hz), area "
-        "under the per-motor curves:" % args.max_freq,
+        ("Shake&Tune's energy (whole recording, all axes, 0-%g Hz), area "
+         "under the per-motor curves:" if source == "Shake&Tune" else
+         "Energy of each whole step as Shake&Tune computes it (ramps "
+         "included, all axes, 0-%g Hz; Wobblescope's own number uses the "
+         "constant-speed part, below):") % args.max_freq,
         "  motor A (%g deg): %s" % (main_angles[0],
                                     fmt_change(summary["st_motor_a"])),
         "  motor B (%g deg): %s" % (main_angles[1],
@@ -549,6 +800,24 @@ def main():
                                       peaks["off"]["common"],
                                       peaks["on"]["common"]),
     ]
+    if extra:
+        lines[lines.index("As displacement (acceleration / (2 pi f)^2, "
+                          "RMS over the speeds):"):0] = [
+            "Directions with both motors moving (%s deg), constant-speed "
+            "part:" % ", ".join("%g" % a for a in extra),
+            "  at the motor harmonics: %s" % fmt_change(summary["extra_harm"]),
+            "  other motor orders: %s" % fmt_change(summary["extra_orders"]),
+            "  far from every motor order (control): %s"
+            % fmt_change(summary["extra_other"]),
+            "  total: %s" % fmt_change(summary["extra_total"])]
+        if "xy_harm" in summary:
+            lines.insert(lines.index("As displacement (acceleration / (2 pi "
+                                     "f)^2, RMS over the speeds):"),
+                         "  pure X / Y moves only: harmonics %s, total %s"
+                         % (fmt_change(summary["xy_harm"]),
+                            fmt_change(summary["xy_total"])))
+        lines.insert(lines.index("As displacement (acceleration / (2 pi f)^2,"
+                                 " RMS over the speeds):"), "")
     lines += ["", "Notes:"] + ["  * " + n for n in notes] if notes else []
     text = "\n".join(lines)
     print(text)
@@ -570,7 +839,9 @@ def main():
         return v
 
     report = dict(
-        schema=1, tool="phase_correction shaketune_compare", arms=arms,
+        schema=1, tool="phase_correction shaketune_compare", source=source,
+        arms=arms, wobblescope=settings[0] if source == "Wobblescope"
+        else None,
         files=[p for _, p in runs], params=dict(
             size=args.size, accel=args.accel, max_freq=args.max_freq,
             period=args.period, kinematics=args.kinematics,
@@ -580,7 +851,8 @@ def main():
         runs=[{"arm": arm, "file": path, "curves": {
             "%g" % a: {k: curve(i, a, k) for k in
                        ("st", "e_tot", "e_harm", "d_tot", "d_harm")}
-            for a in main_angles}} for i, (arm, path) in enumerate(runs)])
+            for a in list(main_angles) + extra}}
+            for i, (arm, path) in enumerate(runs)])
     with open(args.out + ".json", "w") as fh:
         json.dump(clean(report), fh)
     try:
@@ -591,11 +863,11 @@ def main():
         sys.stderr.write("matplotlib not found: no PNG\n")
         return
     plot(plt, args, speeds, idx, npairs, curve, main_angles, glob, ratio,
-         summary, peaks, arms)
+         summary, peaks, arms, source)
 
 
 def plot(plt, args, speeds, idx, npairs, curve, main_angles, glob, ratio,
-         summary, peaks, arms):
+         summary, peaks, arms, source="Shake&Tune"):
     col = {"off": "#f47230", "on": "#257de0"}
     ink, ink2, grid = "#191919", "#666666", "#e6e6e6"
     plt.rcParams.update({"font.size": 10, "axes.edgecolor": grid,
@@ -641,8 +913,9 @@ def plot(plt, args, speeds, idx, npairs, curve, main_angles, glob, ratio,
     for ax, name, key in ((axes[0, 0], "A", "st_motor_a"),
                           (axes[0, 1], "B", "st_motor_b")):
         ax.set_ylim(0, max(t1, t2) * 1.08)
-        style(ax, "Motor %s alone - Shake&Tune's energy, same scale   %s"
-              % (name, pct(summary[key]["change"])), en)
+        style(ax, "Motor %s alone - %s, same scale   %s"
+              % (name, "Shake&Tune's energy" if source == "Shake&Tune"
+                 else "whole-step energy", pct(summary[key]["change"])), en)
     axes[0, 0].legend(loc="upper left", frameon=False)
 
     both = lambda key: (lambda i: sum(curve(i, a, key) for a in main_angles))
@@ -656,13 +929,23 @@ def plot(plt, args, speeds, idx, npairs, curve, main_angles, glob, ratio,
           % pct(summary["cruise_other"]["change"]), en)
 
     ax = axes[2, 0]
-    for arm in ("off", "on"):
-        ax.plot(glob[arm]["grid"], glob[arm]["max_s"], color=col[arm],
-                linewidth=2, label="correction %s" % arm.upper())
-    ax.set_ylim(0, max(glob[a]["max_s"].max() for a in glob) * 1.08)
-    style(ax, "Shake&Tune's \"Maximum\" curve (worst direction, computed)",
-          en)
-    ax.legend(loc="upper left", frameon=False)
+    extra = summary.get("extra_angles")
+    if extra:
+        # both motors moving (pure X / Y on CoreXY): what neither
+        # Shake&Tune's motor-alone directions nor VERIFY measure
+        t5 = band(ax, lambda i: sum(curve(i, a, "e_harm") for a in extra))
+        ax.set_ylim(0, t5 * 1.08)
+        style(ax, "Both motors moving (%s deg), at the harmonics   %s"
+              % (", ".join("%g" % a for a in extra),
+                 pct(summary["extra_harm"]["change"])), en)
+    else:
+        for arm in ("off", "on"):
+            ax.plot(glob[arm]["grid"], glob[arm]["max_s"], color=col[arm],
+                    linewidth=2, label="correction %s" % arm.upper())
+        ax.set_ylim(0, max(glob[a]["max_s"].max() for a in glob) * 1.08)
+        style(ax, "Shake&Tune's \"Maximum\" curve (worst direction, "
+              "computed)", en)
+        ax.legend(loc="upper left", frameon=False)
 
     ax = axes[2, 1]
     ax.axhline(0, color=ink2, linewidth=1)
@@ -676,12 +959,13 @@ def plot(plt, args, speeds, idx, npairs, curve, main_angles, glob, ratio,
     ax.legend(loc="upper right", frameon=False)
 
     c = summary["st_both"]
-    head = "Phase correction OFF vs ON - Shake&Tune vibrations profile"
+    head = "Phase correction OFF vs ON - %s vibrations profile" % source
     if args.title:
         head += " - " + args.title
     fig.text(0.07, 0.978, head, fontsize=15, fontweight="bold", color=ink,
              va="top")
-    sub = ("Shake&Tune energy, both motors: %s = %s as amplitude.   At the "
+    sub = (("Shake&Tune energy" if source == "Shake&Tune" else
+            "Whole-step energy") + ", both motors: %s = %s as amplitude.   At the "
            "motor harmonics: %s, control (unrelated vibration): %s" % (
                fmt_change(c), amp(c), pct(summary["cruise_harm"]["change"]),
                pct(summary["cruise_other"]["change"])))

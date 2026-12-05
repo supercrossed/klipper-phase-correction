@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Shake&Tune comparison reads Wobblescope sessions** (folder or
+  download `.zip`): the same OFF/ON summary on one scale, settings taken
+  from the sessions, and with Wobblescope's angular resolution the
+  directions where both motors move together (pure X / Y on CoreXY) as a
+  separate block. docs/shaketune.md.
 * **Panel: Past tests tab**: every calibration, verification and
   Shake&Tune run in the results folder with its JSON, PNG and other files
   to download, and a name of your own for each run (kept in
