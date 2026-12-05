@@ -66,7 +66,10 @@ class MotorChipSetting(unittest.TestCase):
                          {"stepper_x": "adxl345", "stepper_y": "adxl345 bed"})
         self.assertEqual(v("motor_accel_chips",
                            {"stepper_x": "auto", "stepper_y": None}), {})
-        for bad in ("stepper_x", {"bad name": "adxl345"}, [1]):
+        # generic_cartesian names have a space (audit #28)
+        self.assertEqual(v("motor_accel_chips", {"stepper a0": "adxl345"}),
+                         {"stepper a0": "adxl345"})
+        for bad in ("stepper_x", {"bad=name": "adxl345"}, {"a,b": "x"}, [1]):
             with self.assertRaises(settings.SettingsError):
                 v("motor_accel_chips", bad)
         with self.assertRaises(settings.SettingsError):
@@ -76,6 +79,9 @@ class MotorChipSetting(unittest.TestCase):
         self.assertEqual(settings.cfg_line("motor_accel_chips",
                                            {"stepper_y": "adxl345 bed"}),
                          "accel_chip_stepper_y: adxl345 bed")
+        self.assertEqual(settings.cfg_line("motor_accel_chips",
+                                           {"stepper a0": "adxl345"}),
+                         "accel_chip_stepper_a0: adxl345")
 
 
 if __name__ == "__main__":

@@ -139,6 +139,13 @@ On a plain IDEX (cartesian dual carriage) the X motors of each carriage get
   `accel_chip_stepper_b0` for `[stepper b0]`).
 * `JOINT=1` (the joint calibration) and `VERIFY MOVES=1` need
   `CARRIAGES=COPY` with `[dual_carriage]` (both carriages move together).
+* Kalico (and older Klipper) address the carriages by index
+  (`SET_DUAL_CARRIAGE CARRIAGE=0|1`); the plugin handles both forms.
+  Kalico refuses COPY for carriage 0, so in COPY the first carriage of the
+  config is always the PRIMARY one. Not yet tested on a Kalico IDEX.
+* Motor names with a space (`stepper a0` of `generic_cartesian`) work in
+  the panel and the settings; on the command line quote them
+  (`STEPPER="stepper a0"`) or write `STEPPER=stepper_a0`.
 
 First result (Phoenix MINI, hybrid CoreXY IDEX, mainline Klipper, verify
 3 repeats, motor harmonics as displacement OFF → ON): a0+a1 −89 %,

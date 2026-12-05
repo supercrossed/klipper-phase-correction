@@ -110,6 +110,57 @@ class Pure(unittest.TestCase):
         setup = idex.copy_setup(idex.pairs((x, u)), ["x", "u"])
         self.assertEqual(idex.label(setup), "x PRIMARY + u COPY")
 
+    def test_kalico_indexed_rails(self):
+        # audit #28: Kalico's DualCarriages has dc = (rail_0, rail_1) and a
+        # module-wide safe_dist instead of Klipper's dc_rails
+        class Rail:
+            def __init__(self, lo, hi):
+                self.r = (lo, hi)
+
+            def get_range(self):
+                return self.r
+
+        class DcRail:
+            def __init__(self, lo, hi, mode):
+                self.rail, self.axis, self.mode = Rail(lo, hi), 0, mode
+
+            def get_rail(self):
+                return self.rail
+
+            def get_axis_position(self, pos):
+                return pos[0] + (100.0 if self.mode == "INACTIVE" else 0.0)
+
+        class Kalico:
+            safe_dist = 50.0
+            dc = (DcRail(0.0, 300.0, "PRIMARY"),
+                  DcRail(10.0, 310.0, "INACTIVE"))
+
+        class Toolhead:
+            def get_position(self):
+                return [20.0, 0.0, 0.0, 0.0]
+
+        class Printer:
+            def lookup_object(self, name, default=None):
+                return Kalico() if name == "dual_carriage" else object()
+
+        ix = idex.Idex(Printer(), Toolhead())
+        self.assertEqual(ix.order(), ["0", "1"])
+        cs = ix.carriages()
+        self.assertEqual([(c.name, c.mode, c.lo, c.hi, c.safe, c.pos)
+                          for c in cs],
+                         [("0", "PRIMARY", 0.0, 300.0, 50.0, 20.0),
+                          ("1", "INACTIVE", 10.0, 310.0, 50.0, 120.0)])
+        self.assertEqual(idex.label(idex.copy_setup(idex.pairs(cs),
+                                                    ix.order())),
+                         "0 PRIMARY + 1 COPY")
+
+        class Unknown:
+            pass
+        Kalico.dc = None
+        Printer.lookup_object = lambda self, n, d=None: Unknown()
+        with self.assertRaises(idex.IdexError):
+            idex.Idex(Printer(), Toolhead())
+
     def test_move_order_always_safe(self):
         rng = random.Random(3)
         for _ in range(2000):

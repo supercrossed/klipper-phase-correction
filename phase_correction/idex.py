@@ -173,6 +173,41 @@ def move_order(a, b, targets):
     return [h, lo]
 
 
+class _IndexedRail:
+    """Kalico / older Klipper: DualCarriages.dc = (rail_0, rail_1), the
+    carriages addressed by index (SET_DUAL_CARRIAGE CARRIAGE=0|1), one
+    safe_dist for the module - seen like Klipper's dc_rails entries."""
+
+    def __init__(self, dcr, module):
+        self._dcr, self._module = dcr, module
+        self.rail = dcr.get_rail()
+        self.axis = dcr.axis
+
+    @property
+    def mode(self):
+        return self._dcr.mode
+
+    @property
+    def safe_dist(self):
+        return getattr(self._module, "safe_dist", None)
+
+    def get_axis_position(self, pos):
+        return self._dcr.get_axis_position(pos)
+
+
+def dc_rails(dc):
+    """{carriage name: rail} of a dual_carriage module (None: unknown API).
+    Klipper: dc_rails by name; Kalico / older Klipper: by index."""
+    rails = getattr(dc, "dc_rails", None)
+    if rails:
+        return rails
+    legacy = getattr(dc, "dc", None)
+    if isinstance(legacy, (tuple, list)) and len(legacy) == 2 and all(
+            hasattr(r, "get_rail") and hasattr(r, "mode") for r in legacy):
+        return {str(i): _IndexedRail(r, dc) for i, r in enumerate(legacy)}
+    return None
+
+
 class Idex:
     """Klipper's [dual_carriage] seen by the calibration."""
 
@@ -183,10 +218,10 @@ class Idex:
         self.gcode = printer.lookup_object("gcode")
         self.saved = False
         self.now = None          # the setup the carriages are in
-        rails = getattr(self.dc, "dc_rails", None)
-        if self.dc is not None and not rails:
-            raise IdexError("this Klipper's dual_carriage module is not "
-                            "supported (no dc_rails)")
+        self.rails = dc_rails(self.dc) if self.dc is not None else None
+        if self.dc is not None and not self.rails:
+            raise IdexError("this firmware's dual_carriage module is not "
+                            "supported (neither dc_rails nor dc)")
 
     @classmethod
     def find(cls, printer, toolhead):
@@ -200,7 +235,7 @@ class Idex:
     def carriages(self):
         pos = self.toolhead.get_position()
         out = []
-        for name, r in self.dc.dc_rails.items():
+        for name, r in self.rails.items():
             lo, hi = r.rail.get_range()
             out.append(Carriage(name, r.axis, lo, hi, r.safe_dist,
                                 r.get_axis_position(pos), r.mode))
@@ -245,7 +280,7 @@ class Idex:
 
     def order(self):
         """Carriage names in config order."""
-        return list(self.dc.dc_rails)
+        return list(self.rails)
 
     def go(self, setup, targets, speed):
         """Move the carriages to 'targets' one by one (each as PRIMARY, so

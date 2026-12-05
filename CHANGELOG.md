@@ -21,6 +21,14 @@
   writes the firmware's step generation struct, not after (a read-only
   peek compared with the firmware's accessors; checked on Klipper and
   Kalico).
+* IDEX on Kalico (and older Klipper): its `[dual_carriage]` module
+  (carriages by index, one `safe_distance`) is supported; before, every
+  calibration stopped with "dual_carriage module is not supported".
+  Untested on a Kalico IDEX so far.
+* Motor names with a space (`stepper a0` of `generic_cartesian`): the panel
+  quotes them in `PHASE_CORRECTION_LIVE` and the per-run accelerometer
+  choice, the per-motor accelerometer setting accepts them and writes
+  `accel_chip_stepper_a0` for printer.cfg.
 
 ## 0.13.0-beta.3 (2026-12-05)
 

@@ -1516,6 +1516,12 @@ function bindGoto() {
 }
 function setTab(t) { S.tab = t; try { localStorage.setItem("ps-tab", t); } catch (e) {} render(); }
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => setTab(t.dataset.tab));
+// a G-code parameter value: quoted when it has a space ("stepper a0" of
+// generic_cartesian; Klipper splits extended parameters like a shell)
+function gq(v) {
+  v = String(v);
+  return /^[\w.-]+$/.test(v) ? v : `"${v.replace(/"/g, "")}"`;
+}
 async function gcode(script) {
   S.cmdError = null;
   try { await rpc("printer.gcode.script", { script }); }
@@ -2064,8 +2070,7 @@ function accelForm() {
   const bind = el => el.querySelectorAll("[data-ac]").forEach(s => s.onchange = () => {
     if (s.value) sel[s.dataset.ac] = s.value; else delete sel[s.dataset.ac];
     el.querySelector("#ac-head").textContent = head(); });
-  const q = v => /^[\w.-]+$/.test(v) ? v : `"${v}"`;
-  const args = only => Object.entries(sel).filter(([n]) => !only || n === only).map(([n, c]) => ` ACCEL_CHIP_${n.toUpperCase()}=${q(c)}`).join("");
+  const args = only => Object.entries(sel).filter(([n]) => !only || n === only).map(([n, c]) => ` ACCEL_CHIP_${n.toUpperCase().replace(/ /g, "_")}=${gq(c)}`).join("");
   return { html, bind, args };
 }
 function spForm(type) {
@@ -2171,7 +2176,7 @@ document.getElementById("b-live").onclick = async () => {
   const r = read(body);
   try { localStorage.setItem("ps-live-stepper", r.stepper); } catch (e) {}
   S.log = []; S.stopping = false; setTab("overview");
-  gcode(`PHASE_CORRECTION_LIVE STEPPER=${r.stepper}${r.speed !== defSpeed ? ` SPEED=${r.speed}` : ""}${r.strokes !== defStrokes ? ` STROKES=${r.strokes}` : ""}${calibrated(r.stepper) ? "" : " MODE=off"}${af.args(r.stepper)}`);
+  gcode(`PHASE_CORRECTION_LIVE STEPPER=${gq(r.stepper)}${r.speed !== defSpeed ? ` SPEED=${r.speed}` : ""}${r.strokes !== defStrokes ? ` STROKES=${r.strokes}` : ""}${calibrated(r.stepper) ? "" : " MODE=off"}${af.args(r.stepper)}`);
 };
 document.getElementById("b-verify").onclick = async () => {
   const f = spForm("verify"), af = accelForm();

@@ -95,7 +95,9 @@ def _chip_map(v):
     out = {}
     for k, c in v.items():
         k = str(k).strip()
-        if not k or len(k) > 64 or " " in k:
+        # generic_cartesian names have a space ("stepper a0"); "=" and ","
+        # would break the "name=chip, ..." form
+        if not k or len(k) > 64 or any(c in k for c in "=,\"\n\r\t"):
             raise SettingsError("bad stepper name %r" % k)
         if c is None or str(c).strip().lower() in ("", "auto", "none"):
             continue
@@ -240,8 +242,10 @@ def cfg_line(key, value):
         return "%s: %s" % (key, "True" if value else "False")
     if isinstance(value, dict):
         # one printer.cfg line per motor
-        return "\n".join("accel_chip_%s: %s" % kv for kv in
-                         sorted(value.items())) or "#accel_chip_<stepper>:"
+        # "stepper a0" (generic_cartesian) -> accel_chip_stepper_a0
+        return "\n".join("accel_chip_%s: %s" % (k.replace(" ", "_"), c)
+                         for k, c in sorted(value.items())) or \
+            "#accel_chip_<stepper>:"
     if isinstance(value, list):
         return "%s: %s" % (key, ", ".join("%g" % x for x in value))
     if isinstance(value, float):
