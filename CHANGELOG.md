@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+* **Update channels.** `install.sh` now registers the plugin with
+  `channel: stable`: Moonraker offers tagged releases only, not every
+  commit on main. `install.sh --channel stable|beta|dev` switches (also an
+  entry it added earlier). Installations of 0.12.2 and older stay on `dev`
+  until `install.sh --channel stable`. Pre-releases are tagged
+  `vX.Y.Z-beta.N` (channel `beta`). See docs/releasing.md.
+* Release tooling: `tools/release.sh` (checks, version bump, CHANGELOG
+  heading, tests, tag, GitHub release) and GitHub Actions: tests on every
+  push (Python 3.9/3.11/3.13, panel and shell syntax) and a nightly check
+  against the newest Klipper and Kalico (`tests/nightly.sh`).
 * README: FAQ on reporting a problem and sharing logs (GitHub issue or the
   klipper-phase-correction thread in #voc_works on the Voron Discord, which files
   to attach and where they are), updating, where results are, missing PNG,

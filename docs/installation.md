@@ -120,15 +120,17 @@ type: git_repo
 path: ~/klipper-phase-correction
 origin: https://github.com/tetsu97/klipper-phase-correction.git
 primary_branch: main
-channel: dev
+channel: stable
 managed_services: klipper
 info_tags:
   desc=Phase correction (Klipper plugin)
 ```
 
-`channel: dev` is the default for git repositories in current Moonraker; it
-is written out because a `stable` or `beta` channel only follows tagged
-releases.
+`channel: stable` offers tagged releases only; `beta` also pre-releases
+(`vX.Y.Z-beta.N`), `dev` every commit on `main`. `install.sh --channel
+stable|beta|dev` sets it (also in an entry it added earlier: installations
+of 0.12.2 and older have `dev`). Details: [releases and update
+channels](releasing.md).
 
 The plugin then appears in Mainsail's update list. Update while the printer
 is idle: Moonraker restarts Klipper afterwards. Moonraker looks for new

@@ -190,6 +190,9 @@ sudo systemctl restart klipper
 ```
 
 Restart the Klipper *service*; the `RESTART` command does not reload the plugin's code.
+Moonraker offers tagged releases (`channel: stable`); installations of 0.12.2 and older
+follow every commit (`dev`) until `~/klipper-phase-correction/install.sh --channel stable`.
+Testers can choose `beta`: [releases and update channels](docs/releasing.md).
 If you installed a specific release with `install.sh --version`, Moonraker stays on it;
 `~/klipper-phase-correction/install.sh --version main` goes back to the newest. More in
 [installation and updates](docs/installation.md#updates).
@@ -348,6 +351,7 @@ correction stays off for that motor and the plugin says why; recalibrate it.
 [Troubleshooting](docs/troubleshooting.md) ·
 [Offline tools](docs/tools.md) ·
 [Upstream hooks](docs/upstream_hooks.md) ·
+[Releases and update channels](docs/releasing.md) ·
 [Tests](tests/README.md) ·
 [Changelog](CHANGELOG.md)
 

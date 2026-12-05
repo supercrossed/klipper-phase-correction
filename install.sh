@@ -15,6 +15,11 @@
 #                                 updates to it (pinned_commit)
 #   ./install.sh --version main   back to the newest commit, no pin
 #   ./install.sh --force          also while a print or measurement runs
+#   ./install.sh --channel beta   update channel of the Moonraker entry:
+#                                 stable (default: tagged releases only),
+#                                 beta (also -beta.N pre-releases) or dev
+#                                 (every commit on main); also changes the
+#                                 channel of an entry install.sh added before
 #   ./install.sh --matplotlib     also install matplotlib into Klipper's
 #                                 Python (optional: the PNG graphs of the
 #                                 reports; asked when run in a terminal)
@@ -34,7 +39,7 @@ SECTION="[update_manager phase_correction]"
 BEGIN="# >>> phase_correction update entry (added by install.sh) >>>"
 END="# <<< phase_correction update entry <<<"
 
-UNINSTALL=0; MOONRAKER_REG=1; PANEL=1; CHECK=0; VERSION=""; FORCE=0; MPL=""
+UNINSTALL=0; MOONRAKER_REG=1; PANEL=1; CHECK=0; VERSION=""; FORCE=0; MPL=""; CHANNEL=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -u) UNINSTALL=1 ;;
@@ -43,6 +48,10 @@ while [ $# -gt 0 ]; do
         --panel) PANEL=1 ;;             # the default; kept for old docs
         --no-panel) PANEL=0 ;;
         --force) FORCE=1 ;;
+        --channel)
+            [ $# -ge 2 ] || { echo "[ERROR] --channel needs stable, beta or dev"; exit 1; }
+            CHANNEL=$2; shift ;;
+        --channel=*) CHANNEL=${1#--channel=} ;;
         --matplotlib) MPL=1 ;;
         --no-matplotlib) MPL=0 ;;
         --version)
@@ -82,6 +91,11 @@ matplotlib_check() {
              "./install.sh --matplotlib"
     fi
 }
+
+case "${CHANNEL}" in
+    ""|stable|beta|dev) ;;
+    *) echo "[ERROR] --channel: stable, beta or dev (not ${CHANNEL})"; exit 1 ;;
+esac
 
 if [ "$(id -u)" -eq 0 ]; then
     echo "[ERROR] do not run as root"; exit 1
@@ -236,7 +250,9 @@ register_moonraker() {
              "(or set MOONRAKER_CONF=)"; return
     fi
     if grep -qF "${SECTION}" "${conf}"; then
-        echo "[MOONRAKER] ${SECTION} already in ${conf}"; return
+        echo "[MOONRAKER] ${SECTION} already in ${conf}"
+        set_channel "${conf}"
+        return
     fi
     grep -qE '^\[update_manager\]' "${conf}" || \
         echo "[WARN] ${conf} has no [update_manager] section; Moonraker's" \
@@ -257,8 +273,8 @@ register_moonraker() {
         echo "path: ${path}"
         echo "origin: ${origin}"
         echo "primary_branch: ${branch}"
-        # every commit on main is a release; stable/beta would wait for tags
-        echo "channel: dev"
+        # stable: tagged releases only; beta: also vX.Y.Z-beta.N; dev: main
+        echo "channel: ${CHANNEL:-stable}"
         echo "managed_services: klipper"
         echo "info_tags:"
         echo "  desc=Phase correction (Klipper plugin)"
@@ -266,6 +282,56 @@ register_moonraker() {
         echo "${END}"
     } >> "${conf}"
     echo "[MOONRAKER] added ${SECTION} to ${conf} (backup next to it)"
+    restart_moonraker
+}
+# the channel of an entry this script added (between the markers);
+# without --channel only reports it
+set_channel() {
+    local conf=$1 cur
+    cur=$(python3 - "${conf}" "${BEGIN}" "${END}" <<'PY'
+import sys
+path, begin, end = sys.argv[1:]
+lines = open(path).read().split("\n")
+if begin in lines and end in lines[lines.index(begin):]:
+    i = lines.index(begin)
+    for x in lines[i:lines.index(end, i)]:
+        if x.split(":")[0].strip() == "channel":
+            print(x.split(":", 1)[1].strip())
+            break
+    else:
+        print("dev")              # Moonraker's default for git_repo
+else:
+    print("?")                    # added by hand: not touched
+PY
+)
+    if [ "${cur}" = "?" ]; then
+        [ -n "${CHANNEL}" ] && echo "[NOTE] the entry was not added by" \
+            "install.sh; set 'channel: ${CHANNEL}' in it by hand"
+        return 0
+    fi
+    if [ -z "${CHANNEL}" ] || [ "${CHANNEL}" = "${cur}" ]; then
+        echo "[MOONRAKER] update channel: ${cur}"
+        [ "${cur}" = dev ] && [ -z "${CHANNEL}" ] && echo "[NOTE] channel dev" \
+            "offers every commit on main; for tagged releases only:" \
+            "./install.sh --channel stable"
+        return 0
+    fi
+    backup "${conf}"
+    python3 - "${conf}" "${BEGIN}" "${END}" "${CHANNEL}" <<'PY'
+import sys
+path, begin, end, channel = sys.argv[1:]
+lines = open(path).read().split("\n")
+i = lines.index(begin)
+j = lines.index(end, i)
+for k in range(i, j):
+    if lines[k].split(":")[0].strip() == "channel":
+        lines[k] = "channel: " + channel
+        break
+else:
+    lines.insert(j, "channel: " + channel)
+open(path, "w").write("\n".join(lines))
+PY
+    echo "[MOONRAKER] update channel ${cur} -> ${CHANNEL} (backup next to it)"
     restart_moonraker
 }
 unregister_moonraker() {
