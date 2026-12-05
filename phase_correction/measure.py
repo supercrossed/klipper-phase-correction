@@ -245,29 +245,37 @@ def move_vector(rows, name):
     return np.array([dx / r, dy / r, 0.0])
 
 
+def detrend(a):
+    """Samples (n, or n x 3) minus their straight-line fit: the offset
+    (gravity on Z: ~9.8 m/s^2) leaks into a lock-in over a non-integer
+    number of periods; on raw black2 strokes it was 2/3 of the Z harmonic
+    value (median) above 45 Hz, 8x the half-to-half scatter (audit #19).
+    Along the motor's direction it changes the values by ~0.1 noise."""
+    a = np.asarray(a, dtype=float)
+    if len(a) < 3:
+        return a
+    x = np.arange(len(a), dtype=float)
+    k = np.polyfit(x, a, 1)
+    return a - (np.outer(x, k[0]) + k[1] if a.ndim == 2 else k[0] * x + k[1])
+
+
 def harmonic_lockin(a, theta, hs, fe):
     """{h: complex lock-in amplitude} of the samples a (n, or n x 3) at the
-    electrical angle theta; harmonics below WINDOW_BELOW_HZ detrended and
+    electrical angle theta, detrended; harmonics below WINDOW_BELOW_HZ also
     Hann weighted (unit mean, so the amplitude scale is unchanged)."""
-    a = np.asarray(a, dtype=float)
-    col = (lambda x: x[:, None]) if a.ndim == 2 else (lambda x: x)
-    win = None
+    ad = detrend(a)
+    col = (lambda x: x[:, None]) if ad.ndim == 2 else (lambda x: x)
+    w = None
     out = {}
     for h in hs:
         e = np.exp(-1j * h * theta)
-        if h * fe < WINDOW_BELOW_HZ and len(a) > 2:
-            if win is None:
-                n = len(a)
-                x = np.arange(n, dtype=float)
-                k = np.polyfit(x, a, 1)
-                trend = np.outer(x, k[0]) + k[1] if a.ndim == 2 \
-                    else k[0] * x + k[1]
-                w = np.hanning(n + 2)[1:-1]
-                win = (a - trend, w / w.mean())
-            ad, w = win
+        if h * fe < WINDOW_BELOW_HZ and len(ad) > 2:
+            if w is None:
+                w = np.hanning(len(ad) + 2)[1:-1]
+                w = w / w.mean()
             out[h] = 2.0 * np.mean(ad * col(w * e), axis=0)
         else:
-            out[h] = 2.0 * np.mean(a * col(e), axis=0)
+            out[h] = 2.0 * np.mean(ad * col(e), axis=0)
     return out
 
 
@@ -997,7 +1005,8 @@ class Runner:
         th = cap.theta[idx]
         fe = v / m.period
         out = harmonic_lockin(a, th, hs, fe)
-        noise = [abs(2.0 * np.mean(a * np.exp(-1j * q * th)))
+        ad = detrend(a)
+        noise = [abs(2.0 * np.mean(ad * np.exp(-1j * q * th)))
                  for q in NOISE_ORDERS if q * fe <= m.fmax()] or [0.0]
         if axes:
             pt = axes_lockin(cap.xyz[idx], th, m.u, self.pc.harmonics, v,
@@ -1016,6 +1025,7 @@ class Runner:
         th = cap.theta[idx]
         fe = v / m.period
         out = harmonic_lockin(xyz, th, hs, fe)
+        xyz = detrend(xyz)
         noise = [np.abs(2.0 * np.mean(
             xyz * np.exp(-1j * q * th)[:, None], axis=0)) ** 2
             for q in NOISE_ORDERS if q * fe <= m.fmax()] or [np.zeros(3)]
@@ -1028,7 +1038,7 @@ class Runner:
         """Keep one cruise: corrections per stepper {name: {h: c}}, the
         3-axis lock-in of every measurable harmonic, noise, timing."""
         hs = [h for h in self.pc.harmonics if m.measurable(h, v)]
-        xyz = np.asarray(cap.xyz, dtype=float)[idx]
+        xyz = detrend(np.asarray(cap.xyz, dtype=float)[idx])
         th = cap.theta[idx]
         z3 = {str(h): [[round(float(x.real), 6), round(float(x.imag), 6)]
                        for x in 2.0 * np.mean(

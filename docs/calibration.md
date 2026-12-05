@@ -197,7 +197,11 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
 
   Harmonics below 45 Hz (H1 up to 36 mm/s) are read with a Hann window
   over the detrended cruise: with few cycles per cruise, slow toolhead
-  motion otherwise leaks into them.
+  motion otherwise leaks into them. The higher ones are read over the
+  detrended cruise too (since 0.13.0-beta.4): the accelerometer's offset,
+  on Z the gravity, leaked into them before. That mattered for the
+  three-axis reading (`JOINT=1`, `AXES=3d/auto`); along the motor's
+  direction the values stay the same.
 * Skips are normal: on the test printer 55–63 of 84 points per motor are
   accepted, the rest are mostly tiny harmonics.
 * A skipped point is not stored. Between stored speeds the table is

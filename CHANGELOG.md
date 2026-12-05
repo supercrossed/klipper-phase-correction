@@ -29,6 +29,15 @@
   quotes them in `PHASE_CORRECTION_LIVE` and the per-run accelerometer
   choice, the per-motor accelerometer setting accepts them and writes
   `accel_chip_stepper_a0` for printer.cfg.
+* **Lock-in above 45 Hz without the sensor offset** (audit #19): the
+  cruise is detrended for every harmonic and for the noise estimate. On
+  the Z axis gravity leaked in over the non-integer number of periods:
+  on raw strokes of the test printer the old value was off by 2/3 of
+  the Z harmonic (median) and scattered 8x more between the two halves of
+  a cruise at 45-100 Hz. This affected the three-axis reading of
+  `JOINT=1` (four-motor hybrid, IDEX COPY) and `AXES=3d/auto`; along the
+  motor's direction (the default calibration) the change is about 0.1 of
+  the noise.
 
 ## 0.13.0-beta.3 (2026-12-05)
 
