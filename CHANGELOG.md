@@ -10,6 +10,15 @@
 * "no usable calibration speed" now says why (the reason for the lowest
   speed, e.g. the motor travel left around the centre) and what to change;
   troubleshooting entry added.
+* **`PHASE_CORRECTION_WOBBLESCOPE`**: the OFF/ON comparison with
+  Wobblescope's vibrations test, driven through Wobblescope's API: a
+  warm-up and mirrored OFF/ON pairs, the correction switched between the
+  tests, the sessions downloaded, pinned in Wobblescope and compared
+  (`wobblescope-<date>-compare.*`, in Past tests). It runs in the
+  background because Wobblescope moves the printer through the G-code
+  queue; `PHASE_CORRECTION_STOP` (new, also for the other measurements)
+  or the panel ends it after the running test. Tested against a fake
+  Wobblescope daemon, not yet on a printer.
 * **Shake&Tune comparison reads Wobblescope sessions** (folder or
   download `.zip`): the same OFF/ON summary on one scale, settings taken
   from the sessions, and with Wobblescope's angular resolution the

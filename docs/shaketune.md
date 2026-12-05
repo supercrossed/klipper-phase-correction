@@ -115,6 +115,55 @@ vibrations profile in its own way (only the constant-speed part counts,
 longer strokes above 100 mm/s, optionally more directions). Its sessions
 go through the same comparison; never mix them with Shake&Tune recordings.
 
+### Automatic: PHASE_CORRECTION_WOBBLESCOPE
+
+With the Wobblescope daemon running on the printer (its default address
+`http://127.0.0.1:7140`), one command does the whole comparison:
+
+```
+G28
+PHASE_CORRECTION_WOBBLESCOPE ESTIMATE=1    ; prints the run time, moves nothing
+PHASE_CORRECTION_WOBBLESCOPE               ; warm-up + OFF ON ON OFF
+PHASE_CORRECTION_WOBBLESCOPE ANGULAR_STEP=45   ; + pure X / Y (both motors)
+```
+
+It starts Wobblescope's vibrations test through Wobblescope's API, waits
+for each session, switches the correction between the tests at a
+standstill, then downloads the sessions, **pins** them in Wobblescope (so
+its storage limit does not delete them) and compares them:
+`wobblescope-<date>.json` (manifest: correction state and temperatures of
+every run, Wobblescope's session ids and SHA-256 of the downloads) and
+`wobblescope-<date>-compare.txt / .json / .png` in the reports folder, in
+the panel's *Past tests*. The console gets a one-line summary.
+
+Unlike SHAKETUNE the command **returns at once** and the comparison runs
+in the background: Wobblescope moves the printer through the G-code
+queue, which must stay free. Meanwhile:
+
+* the panel shows the run and its *Stop after this test* button;
+  `PHASE_CORRECTION_STOP` does the same from the console. A running
+  Wobblescope test is not interrupted (use Wobblescope's own stop);
+* `PHASE_CORRECTION_ENABLE` / `DISABLE` and the other measurements are
+  refused, the comparison switches the correction itself;
+* do not start other moves; Wobblescope refuses a test while the toolhead
+  is busy.
+
+| Option | Default | |
+|---|---|---|
+| `PAIRS`, `WARMUP` | 2, 1 | as SHAKETUNE |
+| `MIN_SPEED`, `MAX_SPEED`, `SPEED_INCREMENT` | 2, 200, 2 | mm/s, Wobblescope's test |
+| `SIZE`, `Z_HEIGHT`, `ACCEL`, `TRAVEL_SPEED` | 100, 20, 3000, 120 | as in Wobblescope |
+| `ANGULAR_STEP` | 0 | 0: the two motor directions; 45, 22.5 or 15: more directions |
+| `CHIP` | the accelerometer phase correction uses | Klipper section name as Wobblescope lists it, e.g. `adxl345 toolhead` |
+| `URL` | `http://127.0.0.1:7140/api` | Wobblescope's API |
+
+The comparison needs the `zstd` command (`sudo apt install zstd`) or
+`zstandard` in the klippy environment to read the sessions; the command
+checks it first. The sessions are downloaded to a temporary folder (about
+100 MB per run) and removed after the comparison.
+
+### By hand
+
 1. In Wobblescope, run the vibrations test with the correction off and on
    in turn, everything else the same: OFF, ON, ON, OFF (better a warm-up
    run first). Switch with `PHASE_CORRECTION_DISABLE` / `ENABLE` between

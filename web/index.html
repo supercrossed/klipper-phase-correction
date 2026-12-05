@@ -964,17 +964,18 @@ function viewLive(p, done) {
   const recent = p.recent || [];
   const MODES = { ver: "verification", cal: "calibration", lut: "lut" };
   const mode = done ? (MODES[recent[recent.length - 1].m] || "calibration") : pr.mode;
-  const title = { verification: "Verification", calibration: "Calibration", lut: "MSLUT calibration" }[mode] || "Measurement";
+  const title = { verification: "Verification", calibration: "Calibration", lut: "MSLUT calibration", shaketune: "Shake&Tune comparison", wobblescope: "Wobblescope comparison" }[mode] || "Measurement";
+  const cmp = mode === "shaketune" || mode === "wobblescope";
   const stepper = done ? recent[recent.length - 1].s : pr.stepper;
   const items = recent.filter(r => r.s === stepper);
   let h = `<div class="card">`;
   if (!done) {
     const frac = pr.total ? (pr.index - 1) / pr.total : 0;
-    h += `<div class="row" style="justify-content:space-between"><div><h3>${title} running · ${esc(stepper)}</h3>
-      <div class="sub" style="margin:0">Point ${pr.index} of ${pr.total} · ${fmt(pr.speed, 0)} mm/s ${pr.dir > 0 ? "→ forward" : "← reverse"}${mode === "verification" ? ` · arm <b>${esc(pr.arm || (pr.on ? "on" : "off"))}</b> · repeat ${pr.repeat}/${pr.repeats}` : ""}</div></div>
+    h += `<div class="row" style="justify-content:space-between"><div><h3>${title} running${cmp ? "" : " · " + esc(stepper)}</h3>
+      <div class="sub" style="margin:0">${cmp ? `Run ${pr.index} of ${pr.total} · ${pr.stepper === "warm" ? "warm-up (correction on, not compared)" : `correction <b>${pr.stepper === "off" ? "OFF" : "ON"}</b>`}${mode === "wobblescope" ? " · the test itself runs in Wobblescope" : ""}` : `Point ${pr.index} of ${pr.total} · ${fmt(pr.speed, 0)} mm/s ${pr.dir > 0 ? "→ forward" : "← reverse"}`}${mode === "verification" ? ` · arm <b>${esc(pr.arm || (pr.on ? "on" : "off"))}</b> · repeat ${pr.repeat}/${pr.repeats}` : ""}</div></div>
       <div style="text-align:right"><div class="big">${pr.eta != null ? fmtTime(pr.eta) : "…"}</div><div class="muted small">remaining · ${fmtTime(pr.elapsed || 0)} elapsed</div></div></div>
       <div class="progress"><div style="width:${(100 * frac).toFixed(1)}%"></div></div>
-      ${mode === "live" ? "" : `<div class="row" style="justify-content:flex-end;margin-top:8px;gap:8px">${canStop() ? `<button class="btn" id="b-run-stop" ${S.stopping ? "disabled" : ""} title="${mode === "calibration" ? "ends before the next point; the previous calibration is kept" : "ends before the next point; no report, the correction state is restored"}">${S.stopping ? "Stopping after this point…" : "Stop after this point"}</button>` : `<span class="muted small">cannot be cancelled otherwise</span>`}<button class="btn crit" id="b-estop" title="Klipper shuts down at once and needs FIRMWARE_RESTART">${S.estopArm ? "Click again: emergency stop" : "Emergency stop"}</button></div>`}`;
+      ${mode === "live" ? "" : `<div class="row" style="justify-content:flex-end;margin-top:8px;gap:8px">${canStop() ? `<button class="btn" id="b-run-stop" ${S.stopping ? "disabled" : ""} title="${cmp ? "ends after the running test; the runs so far are compared" : mode === "calibration" ? "ends before the next point; the previous calibration is kept" : "ends before the next point; no report, the correction state is restored"}">${S.stopping ? (cmp ? "Stopping after this test…" : "Stopping after this point…") : cmp ? "Stop after this test" : "Stop after this point"}</button>` : `<span class="muted small">cannot be cancelled otherwise</span>`}<button class="btn crit" id="b-estop" title="Klipper shuts down at once and needs FIRMWARE_RESTART">${S.estopArm ? "Click again: emergency stop" : "Emergency stop"}</button></div>`}`;
   } else {
     const out = runOutcome(p, mode);
     h += `<h3>${title} · last run · ${esc(stepper)}</h3><div class="sub">${items.length} measurements · ${out || (S.cmdError ? "<b>ended with an error</b> (above)" : `ended; the report is in the ${mode === "verification" ? "Verification" : mode === "lut" ? "console" : "Calibration"} tab when it was written`)}</div>`;
@@ -1467,9 +1468,9 @@ const NO_CANCEL = () => canStop()
 // Moonraker's file upload); the report files themselves are never renamed,
 // so links, REFIT REPORT= and the plugin keep finding them.
 const LABELS = "labels.json";
-const RUN_RE = /^(raw-calibration|raw-verify|calibration|verify|shaketune|lut|direct)-(\d{8}-\d{6})/;
+const RUN_RE = /^(raw-calibration|raw-verify|calibration|verify|shaketune|wobblescope|lut|direct)-(\d{8}-\d{6})/;
 const RUN_KIND = { "raw-calibration": "calibration", "raw-verify": "verify" };
-const KIND_NAME = { calibration: "Calibration", verify: "Verification", shaketune: "Shake&Tune", lut: "LUT", direct: "Direct test" };
+const KIND_NAME = { calibration: "Calibration", verify: "Verification", shaketune: "Shake&Tune", wobblescope: "Wobblescope", lut: "LUT", direct: "Direct test" };
 function runKey(name) {
   const m = RUN_RE.exec(name || "");
   return m ? (RUN_KIND[m[1]] || m[1]) + "-" + m[2] : null;

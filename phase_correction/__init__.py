@@ -200,6 +200,8 @@ class PhaseCorrection:
         # ends before its next point
         self.stop_request = False
         self.last_run = None          # outcome of the last measurement
+        # a comparison that runs beside the G-code queue (WOBBLESCOPE)
+        self.background = None
         self.run_warnings = []        # notes of the running measurement
         self._ids = {}                # stepper -> tables_id (cache)
         self.has_numpy = importlib.util.find_spec("numpy") is not None
@@ -214,10 +216,13 @@ class PhaseCorrection:
                        ("homing:home_rails_end", self._homing_reset),
                        ("gcode:command_error", self._homing_reset)):
             self.printer.register_event_handler(ev, cb)
+        for ev in ("klippy:shutdown", "klippy:disconnect"):
+            self.printer.register_event_handler(
+                ev, lambda ev=ev: self._abort_background(ev))
         gcode = self.printer.lookup_object("gcode")
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
                 "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE",
-                "SHAKETUNE"]
+                "SHAKETUNE", "WOBBLESCOPE", "STOP"]
         if self.debug:
             # tests and research: change the live state without calibration
             cmds += ["SET", "TABLE", "REF", "DIRECT_TEST"]
@@ -269,7 +274,8 @@ class PhaseCorrection:
         """Set ({key: value}, None = automatic) and/or reset (keys, or
         True for all) panel overrides; validated as a whole, then saved.
         -> list of changed keys."""
-        if self.progress is not None or self.calibrating is not None:
+        if self.progress is not None or self.calibrating is not None \
+                or self.background is not None:
             raise settings.SettingsError(
                 "not while a measurement is running")
         new = dict(self.overrides)
@@ -879,7 +885,18 @@ class PhaseCorrection:
     cmd_ENABLE_help = ("Enable phase correction (FORCE=1 ignores profile check, "
                        "ALLOW_PRINT=1 allows it during a print)")
 
+    def _not_in_background(self, gcmd):
+        if self.background is not None:
+            raise gcmd.error("a Wobblescope comparison is running and "
+                             "switches the correction itself; stop it "
+                             "first (PHASE_CORRECTION_STOP)")
+
+    def _abort_background(self, why):
+        if self.background is not None:
+            self.background.abort("Klipper %s" % why.split(":")[-1])
+
     def cmd_ENABLE(self, gcmd):
+        self._not_in_background(gcmd)
         if self.broken:
             raise gcmd.error("phase_correction disabled: %s" % self.broken)
         self.check_not_printing(gcmd, allow=True)
@@ -907,6 +924,7 @@ class PhaseCorrection:
                         "ALLOW_PRINT=1 allows it during a print)")
 
     def cmd_DISABLE(self, gcmd):
+        self._not_in_background(gcmd)
         self.check_not_printing(gcmd, allow=True)
         self.user_choice = False
         self.set_enabled(False)
@@ -915,7 +933,8 @@ class PhaseCorrection:
 
     MODES = {"calibrate": "calibration", "verify": "verification",
              "lut_calibrate": "lut", "live": "live", "direct_test": "direct",
-             "joint_calibrate": "calibration", "shaketune": "shaketune"}
+             "joint_calibrate": "calibration", "shaketune": "shaketune",
+             "wobblescope": "wobblescope"}
 
     def _measure(self, gcmd, module, cls):
         """Run a measurement; its module (numpy) is imported on demand.
@@ -924,6 +943,7 @@ class PhaseCorrection:
                "started": time.strftime("%Y-%m-%d %H:%M:%S"),
                "stepper": gcmd.get("STEPPER", None)}
         before = self.last_report
+        self._not_in_background(gcmd)
         self.run_warnings = []
         self.stop_request = False
         error = None
@@ -987,6 +1007,34 @@ class PhaseCorrection:
 
     def cmd_SHAKETUNE(self, gcmd):
         self._measure(gcmd, "shaketune", "ShakeTuneComparison")
+
+    cmd_WOBBLESCOPE_help = ("OFF/ON comparison with Wobblescope's vibrations "
+                            "test (moves the printer, ~1 h; runs in the "
+                            "background): [PAIRS=2] [WARMUP=1] "
+                            "[ANGULAR_STEP=0|45] [CHIP=] [ESTIMATE=1] ...")
+
+    def cmd_WOBBLESCOPE(self, gcmd):
+        # not _measure(): the command returns while the comparison runs
+        # (Wobblescope moves the printer through the G-code queue); the
+        # worker sets last_run when it ends
+        self._not_in_background(gcmd)
+        if self.broken:
+            raise gcmd.error("phase_correction disabled: %s" % self.broken)
+        from . import wobblescope
+        self.run_warnings = []
+        wobblescope.WobblescopeComparison(self, gcmd).run()
+
+    cmd_STOP_help = ("Stop the running measurement before its next point "
+                     "(a Wobblescope comparison after the running test)")
+
+    def cmd_STOP(self, gcmd):
+        if not self.progress:
+            gcmd.respond_info("no phase correction measurement is running")
+            return
+        self.stop_request = True
+        gcmd.respond_info("phase correction %s: stopping after %s" % (
+            self.progress.get("mode", ""), "the running test"
+            if self.background is not None else "this point"))
 
     cmd_LIVE_help = ("Live view of the motor harmonics, correction off/on "
                      "in turns (moves the printer): [STEPPER=] [SPEED=40] "
