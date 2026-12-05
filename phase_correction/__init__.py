@@ -210,7 +210,8 @@ class PhaseCorrection:
                                             self._sync_mcu_position)
         gcode = self.printer.lookup_object("gcode")
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
-                "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE"]
+                "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE",
+                "SHAKETUNE"]
         if self.debug:
             # tests and research: change the live state without calibration
             cmds += ["SET", "TABLE", "REF", "DIRECT_TEST"]
@@ -893,7 +894,7 @@ class PhaseCorrection:
 
     MODES = {"calibrate": "calibration", "verify": "verification",
              "lut_calibrate": "lut", "live": "live", "direct_test": "direct",
-             "joint_calibrate": "calibration"}
+             "joint_calibrate": "calibration", "shaketune": "shaketune"}
 
     def _measure(self, gcmd, module, cls):
         """Run a measurement; its module (numpy) is imported on demand.
@@ -958,6 +959,13 @@ class PhaseCorrection:
 
     def cmd_VERIFY(self, gcmd):
         self._measure(gcmd, "verify", "Verification")
+
+    cmd_SHAKETUNE_help = ("OFF/ON comparison with Shake&Tune's vibrations "
+                          "profile (moves the printer, ~1 h): [PAIRS=2] "
+                          "[WARMUP=1] [ESTIMATE=1] [MAX_SPEED=200] ...")
+
+    def cmd_SHAKETUNE(self, gcmd):
+        self._measure(gcmd, "shaketune", "ShakeTuneComparison")
 
     cmd_LIVE_help = ("Live view of the motor harmonics, correction off/on "
                      "in turns (moves the printer): [STEPPER=] [SPEED=40] "

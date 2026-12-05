@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **`PHASE_CORRECTION_SHAKETUNE`**: an independent OFF/ON comparison with
+  Shake&Tune's vibrations profile. A warm-up, then OFF/ON pairs in mirrored
+  order, a manifest of every run (state, raw recording + SHA-256,
+  temperatures) and a comparison on one scale: Shake&Tune's energy, the
+  motor harmonics, the other motor orders and a control band far from every
+  motor order. black2: Shake&Tune energy −82 % (−57 % as amplitude),
+  harmonics −89 %, control −6 %, same-state runs within 2 %. See
+  docs/shaketune.md.
 * **IDEX: both carriages and the Y motors.** With `[dual_carriage]` each
   motor group is measured in a carriage mode in which it turns alone
   (hybrid CoreXY IDEX: `a` with x PRIMARY, `b` with u PRIMARY, the Y motors

@@ -1,0 +1,199 @@
+"""PHASE_CORRECTION_SHAKETUNE: run order, duration, and one simulated
+sequence against a fake printer (Shake&Tune replaced by a function that
+writes a recording).
+
+    python -m unittest discover tests
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pc import load  # noqa: E402
+
+shaketune = load("shaketune")
+
+
+class Pure(unittest.TestCase):
+    def test_arms_mirrored(self):
+        self.assertEqual(shaketune.arms(2, 1), ["warm", "off", "on", "on",
+                                                "off"])
+        self.assertEqual(shaketune.arms(3, 0), ["off", "on", "on", "off",
+                                                "off", "on"])
+
+    def test_run_seconds_defaults(self):
+        # black2, 5. 12. 2026: 843-844 s per run with the defaults
+        p = dict(shaketune.PARAMS)
+        self.assertAlmostEqual(shaketune.run_seconds(p), 843.0, delta=2.0)
+
+    def test_compare_args_leave_out_warmup(self):
+        runs = [{"arm": a, "stdata": "/r/%d.stdata" % i}
+                for i, a in enumerate(["warm", "off", "on"])]
+        a = shaketune.compare_args(runs, "/o/x", dict(shaketune.PARAMS),
+                                   0.8, "corexy", "black2")
+        self.assertIn("off:/r/1.stdata", a)
+        self.assertIn("on:/r/2.stdata", a)
+        self.assertNotIn("warm:/r/0.stdata", a)
+        self.assertEqual(a[a.index("--period") + 1], "0.8")
+
+
+class Err(Exception):
+    pass
+
+
+class GCmd:
+    def __init__(self, params):
+        self.params = params
+        self.lines = []
+
+    def get_int(self, k, d, minval=None, maxval=None):
+        return int(self.params.get(k, d))
+
+    def get_float(self, k, d, above=None):
+        return float(self.params.get(k, d))
+
+    def respond_info(self, m):
+        self.lines.append(m)
+
+    def error(self, m):
+        return Err(m)
+
+
+class Reactor:
+    def monotonic(self):
+        return 0.0
+
+    def pause(self, t):
+        pass
+
+
+class Printer:
+    def __init__(self, objs):
+        self.objs = objs
+
+    def get_reactor(self):
+        return Reactor()
+
+    def lookup_object(self, name, default=None):
+        return self.objs.get(name, default)
+
+
+class Gcode:
+    def __init__(self, folder, pc):
+        self.folder, self.pc = folder, pc
+        self.ready_gcode_handlers = {"CREATE_VIBRATIONS_PROFILE": None}
+        self.scripts = []
+        self.n = 0
+
+    def run_script_from_command(self, s):
+        self.scripts.append((s, self.pc.enabled))
+        self.n += 1
+        with open(os.path.join(self.folder, "vibrationsprofile_%02d.stdata"
+                               % self.n), "w") as fh:
+            fh.write("x")
+
+
+class ConfigFile:
+    def __init__(self, folder, keep=True):
+        self.s = {"result_folder": folder, "keep_raw_data": keep}
+
+    def get_status(self, t):
+        return {"settings": {"shaketune": self.s}}
+
+
+class St:
+    def period(self):
+        return 0.8
+
+
+class Pc:
+    def __init__(self, results):
+        self.calibrating = None
+        self.enabled = True
+        self.forced = False
+        self.stop_request = False
+        self.names = ["stepper_x", "stepper_y"]
+        self.steppers = {n: St() for n in self.names}
+        self.results_dir = results
+        self.progress = []
+
+    def check_not_printing(self, g):
+        pass
+
+    def check_profile(self):
+        pass
+
+    def admitted(self, n):
+        return True
+
+    def is_active(self, n):
+        return self.enabled
+
+    def set_enabled(self, on):
+        self.enabled = on
+
+    def set_progress(self, **kw):
+        self.progress.append(kw)
+
+    def meta(self):
+        return {"kinematics": "corexy"}
+
+
+class Sequence(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.st = os.path.join(self.tmp, "st")
+        os.makedirs(os.path.join(self.st, "vibrations"))
+        self.res = os.path.join(self.tmp, "pc")
+        self.spawned = []
+        self._popen = shaketune.subprocess.Popen
+        shaketune.subprocess.Popen = lambda a, **kw: self.spawned.append(a)
+
+    def tearDown(self):
+        shaketune.subprocess.Popen = self._popen
+        shutil.rmtree(self.tmp)
+
+    def make(self, params=None, keep=True):
+        pc = Pc(self.res)
+        gc = Gcode(os.path.join(self.st, "vibrations"), pc)
+        pc.printer = Printer({"gcode": gc,
+                              "configfile": ConfigFile(self.st, keep)})
+        g = GCmd(params or {})
+        return shaketune.ShakeTuneComparison(pc, g), pc, gc, g
+
+    def test_sequence(self):
+        run, pc, gc, g = self.make()
+        pc.enabled = False                     # user had it off
+        run.run()
+        self.assertEqual([on for _, on in gc.scripts],
+                         [True, False, True, True, False])
+        self.assertFalse(pc.enabled)           # restored
+        self.assertTrue(all("SIZE=100" in s for s, _ in gc.scripts))
+        man = json.load(open(os.path.join(
+            self.res, "shaketune-%s.json" % run.session)))
+        self.assertEqual([r["arm"] for r in man["runs"]],
+                         ["warm", "off", "on", "on", "off"])
+        self.assertTrue(all(len(r["sha256"]) == 64 for r in man["runs"]))
+        self.assertEqual(len(self.spawned), 1)
+        files = [a for a in self.spawned[0] if a[:3] in ("off", "on:")]
+        self.assertEqual(len(files), 4)
+
+    def test_estimate_only_moves_nothing(self):
+        run, pc, gc, g = self.make({"ESTIMATE": 1})
+        run.run()
+        self.assertEqual(gc.scripts, [])
+        self.assertTrue(any("about 70 min" in x for x in g.lines), g.lines)
+
+    def test_needs_raw_data(self):
+        run, pc, gc, g = self.make(keep=False)
+        with self.assertRaises(Err) as e:
+            run.run()
+        self.assertIn("keep_raw_data", str(e.exception))
+        self.assertEqual(gc.scripts, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

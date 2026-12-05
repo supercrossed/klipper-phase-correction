@@ -1,0 +1,260 @@
+# PHASE_CORRECTION_SHAKETUNE: an independent OFF/ON comparison with
+# Shake&Tune's vibrations profile (docs/shaketune.md).
+#
+# Runs CREATE_VIBRATIONS_PROFILE a warm-up and then in pairs with the
+# correction off and on, in mirrored order (OFF ON, ON OFF, ...), keeps a
+# manifest of every run (state, raw recording and its SHA-256,
+# temperatures) and starts shaketune_compare.py on the recordings in its
+# own process: shaketune-<session>.txt / .json / .png next to the
+# reports.  Shake&Tune records and computes the energy; the comparison on
+# one scale and the harmonic / control split are ours.
+#
+# No numpy here; the comparison process needs numpy (matplotlib for the
+# PNG, zstandard or the zstd command for the recordings - Shake&Tune
+# installs them).
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import hashlib
+import json
+import logging
+import math
+import os
+import socket
+import subprocess
+import sys
+import time
+
+CMD = "CREATE_VIBRATIONS_PROFILE"
+COMPARE = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                       "shaketune_compare.py")
+DEFAULT_RESULTS = "~/printer_data/config/ShakeTune_results"
+MIN_SPEED = 2.0               # Shake&Tune's lowest speed
+SPEED_OVERHEAD_S = 2.86       # per speed, both directions (black2, 5. 12.)
+FIND_TIMEOUT_S = 60.0         # the recording appears after the command
+PARAMS = (("SIZE", 100.0), ("Z_HEIGHT", 20.0), ("MAX_SPEED", 200.0),
+          ("SPEED_INCREMENT", 2.0), ("ACCEL", 3000.0),
+          ("TRAVEL_SPEED", 120.0))
+
+
+def arms(pairs, warmup):
+    """Run order: warm-up (correction on, not compared), then the pairs in
+    mirrored order so a steady drift cancels: off on, on off, off on ..."""
+    out = ["warm"] if warmup else []
+    for k in range(pairs):
+        out += ["off", "on"] if k % 2 == 0 else ["on", "off"]
+    return out
+
+
+def stroke_s(speed, size, accel):
+    """Duration of one stroke of CREATE_VIBRATIONS_PROFILE (its move plan:
+    shorter strokes below 100 mm/s, accel/decel at ACCEL)."""
+    mult = 1.0 if speed >= 100 else 0.2 + 0.8 * speed / 100.0
+    length = size * mult
+    t_r = speed / accel
+    d_r = 0.5 * speed * t_r
+    if 2 * d_r >= length:
+        return 2 * math.sqrt(length / accel)
+    return 2 * t_r + (length - 2 * d_r) / speed
+
+
+def run_seconds(p):
+    """Estimated duration of one CREATE_VIBRATIONS_PROFILE: the moves of
+    both motor directions plus the per-speed overhead measured on black2
+    (843 s for the defaults)."""
+    n = int((p["MAX_SPEED"] - MIN_SPEED) / p["SPEED_INCREMENT"] + 1e-9) + 1
+    motion = 0.0
+    for i in range(n):
+        v = MIN_SPEED + i * p["SPEED_INCREMENT"]
+        strokes = 2 * (1 if v < 150 else (2 if v < 250 else 3))
+        motion += strokes * stroke_s(v, p["SIZE"], p["ACCEL"])
+    return 2.0 * motion + n * SPEED_OVERHEAD_S
+
+
+def compare_args(runs, out, p, period, kinematics, title):
+    """Command line of shaketune_compare.py (the warm-up is left out)."""
+    files = ["%s:%s" % (r["arm"], r["stdata"]) for r in runs
+             if r["arm"] in ("off", "on") and r.get("stdata")]
+    return [sys.executable, COMPARE] + files + [
+        "--out", out, "--size", "%g" % p["SIZE"],
+        "--accel", "%g" % p["ACCEL"], "--max-speed", "%g" % p["MAX_SPEED"],
+        "--increment", "%g" % p["SPEED_INCREMENT"],
+        "--period", "%.6g" % period, "--kinematics", kinematics,
+        "--title", title]
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+class ShakeTuneComparison:
+    def __init__(self, pc, gcmd):
+        self.pc = pc
+        self.gcmd = gcmd
+        self.printer = pc.printer
+        self.reactor = self.printer.get_reactor()
+        self.gcode = self.printer.lookup_object("gcode")
+        pc.check_not_printing(gcmd)
+        if pc.calibrating is not None:
+            raise gcmd.error("phase correction measurement already running")
+        self.pairs = gcmd.get_int("PAIRS", 2, minval=1, maxval=4)
+        self.warmup = gcmd.get_int("WARMUP", 1, minval=0, maxval=1)
+        self.params = {k: gcmd.get_float(k, v, above=0.0)
+                       for k, v in PARAMS}
+        self.estimate_only = gcmd.get_int("ESTIMATE", 0, minval=0, maxval=1)
+        self.session = time.strftime("%Y%m%d-%H%M%S")
+
+    def info(self, msg):
+        self.gcmd.respond_info(msg)
+
+    # checks ----------------------------------------------------------------
+    def shaketune_settings(self):
+        cf = self.printer.lookup_object("configfile")
+        st = cf.get_status(self.reactor.monotonic())
+        return st.get("settings", {}).get("shaketune")
+
+    def check(self):
+        pc, g = self.pc, self.gcmd
+        handlers = getattr(self.gcode, "ready_gcode_handlers", None) or \
+            getattr(self.gcode, "gcode_handlers", {})
+        sts = self.shaketune_settings()
+        if sts is None or CMD not in handlers:
+            raise g.error("Shake&Tune (%s) is not installed - see "
+                          "docs/shaketune.md" % CMD)
+        if str(sts.get("keep_raw_data", False)).lower() not in ("true", "1"):
+            raise g.error("set keep_raw_data: True in [shaketune] (the "
+                          "comparison needs the raw recordings), then "
+                          "restart Klipper")
+        pc.check_profile()
+        if pc.forced:
+            raise g.error("correction is forced (ENABLE FORCE=1): compare "
+                          "only with a matching calibration")
+        bad = [n for n in pc.names if not pc.admitted(n)]
+        if bad:
+            raise g.error("%s: no matching calibration - calibrate first"
+                          % ", ".join(bad))
+        folder = os.path.expanduser(str(sts.get("result_folder")
+                                        or DEFAULT_RESULTS))
+        self.folder = os.path.join(folder, "vibrations")
+
+    def recordings(self):
+        try:
+            return set(f for f in os.listdir(self.folder)
+                       if f.endswith(".stdata"))
+        except OSError:
+            return set()
+
+    def state(self):
+        """What the run is recorded with: correction state per motor and
+        the temperatures."""
+        pc = self.pc
+        now = self.reactor.monotonic()
+        temps = {}
+        for name in ("heater_bed", "extruder"):
+            obj = self.printer.lookup_object(name, None)
+            if obj is not None:
+                try:
+                    temps[name] = round(obj.get_status(now)["temperature"], 1)
+                except Exception:
+                    pass
+        return {"enabled": pc.enabled,
+                "active": {n: pc.is_active(n) for n in pc.names},
+                "temperatures": temps}
+
+    # run -------------------------------------------------------------------
+    def run(self):
+        self.check()
+        order = arms(self.pairs, self.warmup)
+        one = run_seconds(self.params)
+        self.info("Shake&Tune comparison: runs %s, %s each, about %.0f min "
+                  "in all (%s %s)" % (
+                      " ".join(order), "%.0f min" % (one / 60.0),
+                      len(order) * one / 60.0, CMD,
+                      " ".join("%s=%g" % kv for kv in self.params.items())))
+        if self.estimate_only:
+            return
+        pc = self.pc
+        was_enabled = pc.enabled
+        runs = []
+        t_start = time.time()
+        try:
+            for i, arm in enumerate(order):
+                if pc.stop_request:
+                    self.info("Shake&Tune comparison stopped on request "
+                              "after %d of %d runs" % (i, len(order)))
+                    break
+                el = time.time() - t_start
+                pc.set_progress(mode="shaketune", stepper=arm, index=i + 1,
+                                total=len(order), elapsed=round(el, 1),
+                                eta=round((len(order) - i) * one, 1))
+                pc.set_enabled(arm != "off")
+                before = self.recordings()
+                rec = dict(arm=arm, state=self.state(),
+                           start=time.strftime("%Y-%m-%d %H:%M:%S"))
+                self.info("Shake&Tune comparison: run %d/%d, correction %s"
+                          % (i + 1, len(order), "OFF" if arm == "off"
+                             else "ON"))
+                self.gcode.run_script_from_command(
+                    CMD + " " + " ".join("%s=%g" % kv
+                                         for kv in self.params.items()))
+                rec["end"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                new = self.wait_new(before)
+                if not new:
+                    raise self.gcmd.error(
+                        "no new raw recording in %s after %s - is "
+                        "keep_raw_data: True in [shaketune]?"
+                        % (self.folder, CMD))
+                path = os.path.join(self.folder, sorted(new)[-1])
+                rec["stdata"] = path
+                rec["sha256"] = sha256(path)
+                runs.append(rec)
+        finally:
+            pc.set_progress()
+            try:
+                pc.set_enabled(was_enabled)
+            finally:
+                self.finish(runs)
+
+    def wait_new(self, before):
+        deadline = time.time() + FIND_TIMEOUT_S
+        while True:
+            new = self.recordings() - before
+            if new or time.time() > deadline:
+                return new
+            self.reactor.pause(self.reactor.monotonic() + 1.0)
+
+    def finish(self, runs):
+        pc = self.pc
+        if not runs:
+            return
+        os.makedirs(pc.results_dir, exist_ok=True)
+        base = os.path.join(pc.results_dir, "shaketune-%s" % self.session)
+        kin = (pc.meta() or {}).get("kinematics") or ""
+        kinematics = "corexy" if kin in ("corexy", "limited_corexy") \
+            else "cartesian"
+        period = next(iter(pc.steppers.values())).period()
+        manifest = {"type": "shaketune", "session": self.session,
+                    "command": CMD, "params": self.params,
+                    "pairs": self.pairs, "warmup": bool(self.warmup),
+                    "runs": runs, "kinematics": kinematics,
+                    "period_mm": period, "meta": pc.meta()}
+        with open(base + ".json", "w") as fh:
+            json.dump(manifest, fh, indent=1)
+        compared = [r for r in runs if r["arm"] in ("off", "on")]
+        if not ({"off", "on"} <= set(r["arm"] for r in compared)):
+            self.info("manifest %s.json (no OFF/ON pair to compare)" % base)
+            return
+        args = compare_args(runs, base + "-compare", self.params, period,
+                            kinematics, socket.gethostname())
+        log = os.path.join(pc.results_dir, "report.log")
+        try:
+            with open(log, "a") as fh:
+                subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=fh,
+                                 close_fds=True)
+        except OSError:
+            logging.exception("phase_correction: shaketune compare failed")
+        self.info("manifest %s.json; comparison %s-compare.txt / .png in a "
+                  "minute or two (docs/shaketune.md)" % (base, base))

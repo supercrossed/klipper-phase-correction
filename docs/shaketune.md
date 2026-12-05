@@ -1,0 +1,121 @@
+# Shake&Tune OFF/ON comparison
+
+`PHASE_CORRECTION_VERIFY` is the reference measurement: it measures the
+motor harmonics in micrometres, interleaved and repeated. This page is the
+second opinion with a tool many people know: Shake&Tune's **vibrations
+profile** (`CREATE_VIBRATIONS_PROFILE`), recorded with the correction off
+and on in turn and drawn on **one** scale.
+
+Shake&Tune records the moves and computes the energy. The comparison on a
+common scale, the repeats and the split into "motor harmonics" and
+"everything else" are ours.
+
+## What you need
+
+* Shake&Tune v6 (`CREATE_VIBRATIONS_PROFILE`), with the raw recordings kept:
+
+  ```
+  [shaketune]
+  keep_raw_data: True
+  number_of_results_to_keep: 20     # at least the number of runs
+  ```
+
+  Restart Klipper after the change. Each run leaves a
+  `vibrationsprofile_<date>_<time>.stdata` next to its PNG (tens of MB).
+* A matching calibration: `PHASE_CORRECTION_STATUS` shows every motor
+  active and no profile mismatch, no `FORCE=1`.
+* About an hour with nothing else on the printer.
+
+## Run it
+
+```
+G28
+PHASE_CORRECTION_SHAKETUNE ESTIMATE=1      ; prints the run time, moves nothing
+PHASE_CORRECTION_SHAKETUNE                 ; warm-up + OFF ON ON OFF, ~70 min
+```
+
+| Parameter | Default | |
+|---|---|---|
+| `PAIRS` | 2 | OFF/ON pairs in mirrored order (OFF ON, ON OFF, OFF ON …), 1–4. Three pairs give a usable confidence interval. |
+| `WARMUP` | 1 | one run with the correction on first, not compared (motors and belts warm up most in the first minutes) |
+| `ESTIMATE` | 0 | 1: print the plan and the run time only |
+| `MAX_SPEED`, `SIZE`, `ACCEL`, `SPEED_INCREMENT`, `Z_HEIGHT`, `TRAVEL_SPEED` | 200, 100, 3000, 2, 20, 120 | passed to `CREATE_VIBRATIONS_PROFILE`, the same in every run |
+
+One run with the defaults takes 14 min (black2). The command switches the
+correction itself, restores the state you had, and can be stopped between
+runs from the web panel (or `POST /printer/phase_correction/stop`).
+
+Keep everything else the same during the sequence: no homing, no QGL or
+Z tilt, no `SET_TMC_*`, heaters and fans off or constant, nothing on the
+bed. Do not compare runs across a CoolStep or driver change.
+
+Output in the results folder:
+
+* `shaketune-<session>.json`: the manifest. Per run: OFF/ON, start and end,
+  the `.stdata` file and its SHA-256, the correction state per motor,
+  temperatures.
+* `shaketune-<session>-compare.txt / .json / .png`: the comparison, written
+  a minute or two after the last run (by `shaketune_compare.py` in its own
+  process; errors go to `report.log`).
+
+Shake&Tune's own PNG of every run stays untouched in its folder.
+
+By hand, on recordings you made yourself (label each file in recording
+order):
+
+```
+python3 phase_correction/shaketune_compare.py \
+    off:vibrationsprofile_A.stdata on:vibrationsprofile_B.stdata \
+    on:vibrationsprofile_C.stdata off:vibrationsprofile_D.stdata \
+    --period 0.8 --kinematics corexy --title "my printer" --out compare
+```
+
+## Reading the result
+
+![black2: Shake&Tune OFF vs ON](img/shaketune-black2.png)
+
+The summary always shows these together:
+
+| line | what it is | black2, 5. 12. 2026 |
+|---|---|---|
+| Shake&Tune's energy, both motors | the number on Shake&Tune's plot, whole recording, OFF vs ON on one scale | **−82 %** (CI −84 … −79 %) = −57 % as amplitude |
+| at the motor harmonics H1, H2, H4, H8 | what the correction targets, constant-speed part only | **−89 %** |
+| other motor orders | H3, H5, H6 … and the skirts of the lines; the correction lowers these too | −41 % |
+| far from every motor order (control) | vibration that has nothing to do with the motor; should stay near 0 | −6 % (−9 … −2 %) |
+| same-state runs differ by | OFF vs OFF, ON vs ON: the noise floor | 2 % / 0 % |
+| peaks on OFF's scale | Shake&Tune's peak detection, one threshold for both | 4 → 0 |
+
+How to read it:
+
+* **The control must be small.** If it moved more than a few per cent, or
+  more than the same-state runs differ, something besides the correction
+  changed. A small drop is expected where the motor drove a resonance
+  hard (on black2 at 66 mm/s, where motor B's harmonic sat on a
+  resonance): less excitation, less rattle of everything else.
+* **Energy is amplitude squared.** −82 % energy is −57 % amplitude; say
+  both.
+* Shake&Tune's energy weights high frequencies. The slow speeds where
+  banding forms are nearly invisible on it; VERIFY shows them in µm.
+* The vibrations profile moves one motor at a time; its X and Y curves are
+  computed from the two motor directions.
+* Above the calibrated speed the correction fades out by design.
+* Shake&Tune's own peak counts ("13 bad peaks became 6") are each relative
+  to that run's maximum and are **not** comparable between runs; use the
+  count on OFF's scale.
+
+## Sharing results
+
+Send the `.stdata` files with the manifest (or which was OFF and which ON),
+the compare `.txt`/`.png`, Shake&Tune's native PNGs, and the
+`calibration-*.json` and a `verify-*.json` of the same day. Say what
+printer, motors, drivers, currents and CoolStep setting it was.
+
+A fair one-line description:
+
+> Same printer, same hour, same Shake&Tune test, correction off and on in
+> turn: the vibration at the motors' step-error frequencies fell by X %
+> (Y % as amplitude), the unrelated vibration stayed within Z %, and
+> Shake&Tune's total energy over 2–200 mm/s fell by W %.
+
+Not: a peak count, an energy percentage without the amplitude, anything
+about print quality, or "validated by Shake&Tune".
