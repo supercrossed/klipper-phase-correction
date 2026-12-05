@@ -12,6 +12,9 @@ Fixes from a code audit of 0.12.2 (two independent reviews):
   the calibration speeds, so VERIFY at those speeds did not show it. No
   recalibration needed: loading the profile makes the stored phases
   continuous again (only such members change; their `tables_id` changes).
+  Measured on a Phoenix MINI (Y pair, opposite direction): at 110 mm/s,
+  between two calibration speeds, H2 went from +88 % (worse with the
+  correction) to −82 %.
 * **Very short moves** (under 40 µs, e.g. junction pieces): the end of a
   move under 20 µs got no correction, a short step burst out and back when
   the shift exceeded half a microstep. They now use the move's mean speed.
