@@ -48,7 +48,7 @@ from .speeds import CAL_FE, CAL_SEC_PER_SPEED
 
 PROBE_MAG = 0.010      # rad probe amplitude
 SNR_DIST = 3.0
-CAP = {1: .06, 2: .06, 3: .03, 4: .03, 5: .02, 6: .02, 8: .015}
+CAP = {1: .06, 2: .06, 3: .03, 4: .045, 5: .02, 6: .02, 8: .015}
 RETRY_WHY = ("inconsistent probes", "no improvement")
 RETRY_MIN_UM = 0.5     # re-measure a rejected point once if it matters
 # a refine step runs while the residual is above both thresholds; they are
@@ -63,6 +63,17 @@ REFINE_MAX = 3         # refine steps at most (each measured, kept if better)
 WARM_RATIO = 0.25
 WARM_G_OK = ("", "below noise", "correction too large", "no improvement")
 WARM_SKIP = ("weak probe response",)   # not measurable last time: skipped
+# A harmonic in WEAK_HARMONICS skipped as "weak probe response" while its
+# uncorrected displacement matters (>= RETRY_MIN_UM) is measured once more
+# with a larger probe and a longer cruise.  That is H1 at 20-30 mm/s on
+# every printer so far: the largest error (3-5 um), the frame barely
+# responds at 25-40 Hz.  2.5x the probe and ~3x the cruise give ~4x the
+# probe SNR (inferred from the reports: the TMC2240 printer clears the gate
+# with 12-20 mrad).  25 mrad = 3.2 um at a 0.8 mm period, inside the range
+# of the corrections it has to find (10-30 mrad).
+WEAK_HARMONICS = (1,)
+WEAK_PROBE_MAG = 0.025
+WEAK_CRUISE_S = 3.0
 
 
 def probe_sign(harmonics, h):
@@ -152,15 +163,18 @@ class Calibration(Runner):
             step(sgn, None)
         while want:
             for sgn in sorted(want, reverse=True):
-                cs, active, kind = want[sgn]
-                step(sgn, self.run_at(m, v, sgn, delta, cs, active, kind))
+                cs, active, kind, *length = want[sgn]
+                step(sgn, self.run_at(m, v, sgn, length[0] if length
+                                      else delta, cs, active, kind))
         return out
 
     def point_steps(self, m, v, sgn, delta, base=None, d0=None,
-                    targets=None):
+                    targets=None, probe=PROBE_MAG, length=None):
         """Identify harmonics at one speed/direction - a generator: yields
-        (corrections, harmonics, kind) for every run it wants, receives
-        (lock-in, noise), returns the result per harmonic.
+        (corrections, harmonics, kind[, stroke length]) for every run it
+        wants, receives (lock-in, noise), returns the result per harmonic.
+        probe: probe amplitude (rad); length: stroke length of every run
+        (default: the speed's).
         base: corrections {h: complex} held during the runs; harmonics in
         targets (default: all measurable) are probed around their base value
         (0 if none), all others stay at their base value.  d0: uncorrected
@@ -171,7 +185,8 @@ class Calibration(Runner):
         active = [h for h in self.hs if m.measurable(h, v)]
         fit = [h for h in active if targets is None or h in targets]
         held = {h: base[h] for h in active if h not in fit and h in base}
-        probes = {h: [0j] + [PROBE_MAG * np.exp(
+        run = (length,) if length else ()
+        probes = {h: [0j] + [probe * np.exp(
             probe_sign(self.hs, h) * 2j * math.pi * k / 3) for k in range(3)]
             for h in fit}
         zs = {h: [] for h in fit}
@@ -179,7 +194,7 @@ class Calibration(Runner):
         for k in range(4):
             cs = dict(held)
             cs.update({h: base.get(h, 0j) + probes[h][k] for h in fit})
-            z, nz = yield cs, fit, "probe"
+            z, nz = yield (cs, fit, "probe") + run
             noise.append(nz)
             for h in fit:
                 zs[h].append(z[h])
@@ -228,11 +243,11 @@ class Calibration(Runner):
             d = d0[h] if (d0 and h in d0) else db
             c = b - db / G if abs(G) > 0 else 0j
             why = None
-            if abs(G) * PROBE_MAG <= SNR_PROBE * nz:
+            if abs(G) * probe <= SNR_PROBE * nz:
                 why = "weak probe response"
             elif abs(d) <= SNR_DIST * nz:
                 why = "below noise"
-            elif rr > FIT_RMS_MAX * abs(G) * PROBE_MAG:
+            elif rr > FIT_RMS_MAX * abs(G) * probe:
                 why = "inconsistent probes"
             elif abs(c) > CAP.get(h, .02):
                 why = "correction too large"
@@ -246,14 +261,16 @@ class Calibration(Runner):
             if h in chosen:
                 res[h]["axes"] = chosen[h]
             c1[h] = c if why is None else 0j
-        return (yield from self.check_refine(m, v, fit, res, c1, axes))
+        return (yield from self.check_refine(m, v, fit, res, c1, axes,
+                                             length))
 
-    def check_refine(self, m, v, fit, res, c1, axes):
+    def check_refine(self, m, v, fit, res, c1, axes, length=None):
         """Measure the fitted corrections c1, refine them, judge them
         against the uncorrected displacement; a generator like
         point_steps().  -> res"""
         # r1: measure the fitted correction
-        z1 = axes((yield c1, fit, "check")[0])
+        run = (length,) if length else ()
+        z1 = axes((yield (c1, fit, "check") + run)[0])
 
         def rss(z):
             return sum(displacement_um(z[h], h, v, m.period) ** 2
@@ -278,7 +295,7 @@ class Calibration(Runner):
                         refine.append(h)
             if not refine:
                 break
-            z = axes((yield nxt, fit, "refine")[0])
+            z = axes((yield (nxt, fit, "refine") + run)[0])
             if rss(z) >= rss(best_z):
                 break
             best_c, best_z = nxt, z
@@ -412,7 +429,7 @@ class Calibration(Runner):
             redo = [h for h, r in res.items()
                     if self.warm_failed(r, h, v, m)]
             if not redo:
-                return res
+                return (yield from self.weak_retry(m, v, sgn, res))
             base = {h: r["c"] for h, r in res.items()
                     if r["ok"] and h not in redo}
             self.info("%s %.0f mm/s %s: %s not converged from the previous "
@@ -426,8 +443,9 @@ class Calibration(Runner):
                 if h in res2:
                     res2[h]["warm_fallback"] = True
                     res[h] = res2[h]
-            return res
+            return (yield from self.weak_retry(m, v, sgn, res))
         res = yield from self.point_steps(m, v, sgn, delta)
+        res = yield from self.weak_retry(m, v, sgn, res)
         retry = [h for h, r in res.items()
                  if not r["ok"] and r["why"] in RETRY_WHY
                  and displacement_um(r["d"], h, v, m.period) >= RETRY_MIN_UM]
@@ -449,6 +467,38 @@ class Calibration(Runner):
                 res[h] = r2
             else:
                 res[h]["why"] += " twice"
+        return res
+
+    def weak_retry(self, m, v, sgn, res):
+        """Harmonics of WEAK_HARMONICS skipped as "weak probe response"
+        (this time or, with WARM=1, last time) whose displacement matters:
+        probed once more with WEAK_PROBE_MAG on a WEAK_CRUISE_S cruise,
+        around the corrections that passed.  A generator like
+        point_steps().  -> res"""
+        weak = [h for h, r in res.items()
+                if h in WEAK_HARMONICS and not r["ok"]
+                and (r["why"] or "").startswith("weak probe response")
+                and displacement_um(r["d"], h, v, m.period) >= RETRY_MIN_UM]
+        if not weak:
+            return res
+        length, _ = self.plan(m, v, cruise_s=WEAK_CRUISE_S)
+        base = {h: r["c"] for h, r in res.items() if r["ok"]}
+        self.info("%s %.0f mm/s %s: %s weak, re-measuring with a %.0f mrad "
+                  "probe on a longer cruise" % (
+                      m.name, v, "+" if sgn > 0 else "-",
+                      ", ".join("H%d" % h for h in weak), WEAK_PROBE_MAG * 1e3))
+        # no d0: the long cruise measures the baseline better than the
+        # first run did (the corrected harmonics barely change H1)
+        res2 = yield from self.point_steps(
+            m, v, sgn, None, base=base, targets=weak, probe=WEAK_PROBE_MAG,
+            length=length)
+        for h in weak:
+            r2 = res2.get(h)
+            if r2 is not None and r2["ok"]:
+                r2["weak_retry"] = True
+                res[h] = r2
+            else:
+                res[h]["weak_retry"] = "failed"
         return res
 
     def calibrate_motor(self, m, plan):
@@ -481,6 +531,7 @@ class Calibration(Runner):
                     if r["ok"]:
                         tag = "".join(t for t, on in (
                             ("(retry)", r.get("retried")),
+                            ("(long probe)", r.get("weak_retry") is True),
                             ("(ref)", r.get("refined"))) if on)
                     else:
                         tag = "(skip: %s)" % r["why"]
@@ -497,7 +548,8 @@ class Calibration(Runner):
                         "retried": bool(r.get("retried")),
                         "refined": bool(r.get("refined")),
                         "disp_um": before, "resid_um": after})
-                    for k in ("axes3d", "axes", "warm", "warm_fallback"):
+                    for k in ("axes3d", "axes", "warm", "warm_fallback",
+                              "weak_retry"):
                         if k in r:
                             report[-1][k] = r[k]
                     live[str(h)] = [round(before, 3), round(after, 3),

@@ -174,8 +174,8 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   * `below noise` or `weak probe response` (normal for tiny harmonics);
   * `inconsistent probes` (the four identification runs do not fit a
     linear model);
-  * `correction too large` (above 0.06 rad for H1/H2, 0.03 for H4, 0.015
-    for H8);
+  * `correction too large` (above 0.06 rad for H1/H2, 0.045 for H4,
+    0.015 for H8);
   * `no improvement` (the measured result with the fitted correction was
     not better than without it).
 
@@ -185,13 +185,27 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   again). The second attempt probes around the corrections that already
   passed at that point (`re-measuring H1 around H2`), which helps when one
   large harmonic makes the others non-linear.
+
+  H1 skipped as `weak probe response` with at least 0.5 µm of vibration
+  (typical at 20–30 mm/s: the error is largest there, but the frame barely
+  responds at 25–40 Hz) is measured once more with a 2.5× larger probe
+  (25 mrad) on a cruise of about 3 s (`H1 weak, re-measuring with a 25 mrad
+  probe on a longer cruise`; `(long probe)` when it passed). With
+  `WARM=1` this also runs for points the previous calibration skipped as
+  weak. It adds 20–30 s per such point and direction.
+
+  Harmonics below 45 Hz (H1 up to 36 mm/s) are read with a Hann window
+  over the detrended cruise: with few cycles per cruise, slow toolhead
+  motion otherwise leaks into them.
 * Skips are normal: on the test printer 55–63 of 84 points per motor are
   accepted, the rest are mostly tiny harmonics.
 * A skipped point is not stored. Between stored speeds the table is
-  interpolated. If the lowest speeds are skipped, the correction ramps in
-  from zero at the highest skipped speed (instead of reusing a value
-  measured faster); a harmonic whose last accepted point is well below the
-  top speed tapers to zero above it. Speeds the bed could not fit are not
+  interpolated. If the lowest speeds are skipped, H1 and H2 keep their
+  lowest stored value down to the lowest speed: they barely change with
+  speed, and at 20–30 mm/s H1 is often too weak for the probes to measure
+  while its error is the largest. H4 and H8 ramp in from zero at the
+  highest skipped speed instead. A harmonic whose last accepted point is
+  well below the top speed tapers to zero above it. Speeds the bed could not fit are not
   in the plan at all. Separately, the whole correction fades out above
   1.05–1.25× the highest stored speed (`fade_start`/`fade_end`).
 * If a motor gets no usable point at all, its previous calibration is

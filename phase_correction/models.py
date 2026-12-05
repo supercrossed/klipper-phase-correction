@@ -5,8 +5,11 @@
 # these points into the runtime tables {(h, dir): [(speed, mag, pha), ...]}.
 #
 #   table   one table point per accepted speed (linear in speed), with a
-#           ramp from zero below the first accepted speed and a taper above
-#           the last one
+#           taper above the last one.  Below the first accepted speed H1
+#           and H2 hold their lowest value (LOW_HOLD_HARMONICS: nearly speed
+#           independent, and the lowest H1 speeds are often skipped as
+#           "weak probe response" while their error is the largest); the
+#           other harmonics ramp in from zero
 #   static  harmonics in STATIC_HARMONICS (H1, H2: errors fixed to the motor
 #           geometry, measured to be nearly speed independent) are a single
 #           constant per direction: a robust weighted mean over all accepted
@@ -29,6 +32,12 @@ STATIC_HARMONICS = (1, 2)
 STATIC_OUTLIER = 0.5    # drop points further than 0.5*|mean| from the mean
 NSPD = 16               # = profiles.NSPD (this module is loaded on its own)
 TAPER = 1.15            # taper to zero at 1.15x the last accepted speed
+# Below the first accepted speed these harmonics hold their lowest value
+# instead of ramping in from zero.  Offline on 8 calibrations (3 printers):
+# leaving the lowest accepted H1 point out, holding the next one predicts it
+# to 9-17 % (ramp: 52-76 %), and at the skipped 20-30 mm/s H1 points the
+# held value agrees with each point's own weak -d/G.
+LOW_HOLD_HARMONICS = (1, 2)
 
 
 def point_weight(G, noise):
@@ -51,8 +60,10 @@ def _phase_unwrapped(points):
     return out
 
 
-def table_model(points, plan_speeds, vtop):
-    """points: [(speed, complex c)] accepted; plan_speeds: all measured."""
+def table_model(points, plan_speeds, vtop, h=None):
+    """points: [(speed, complex c)] accepted; plan_speeds: all measured;
+    h: the harmonic (LOW_HOLD_HARMONICS hold their lowest value below the
+    first accepted speed, the runtime holds end values)."""
     pts = sorted(points, key=lambda x: x[0])
     if not pts:
         return []
@@ -60,7 +71,8 @@ def table_model(points, plan_speeds, vtop):
            for v, m, ph in _phase_unwrapped(pts)]
     # compare unrounded speeds: a rounded point must not count as "below"
     below = [v for v in plan_speeds if v < pts[0][0] - 1e-6]
-    if below and round(max(below), 2) < out[0][0]:
+    if below and round(max(below), 2) < out[0][0] \
+            and h not in LOW_HOLD_HARMONICS:
         # the lowest speeds were measured but rejected: ramp in from zero at
         # the highest rejected speed instead of holding a value measured at
         # a different load angle down to speed_min
@@ -128,7 +140,7 @@ def build(model, measured, plan_speeds, vtop):
                         "%g" % v for v in dropped) if dropped else "")
                 continue
         tables[(h, d)] = table_model([(v, c) for v, c, _ in pts],
-                                     plan_speeds, vtop)
+                                     plan_speeds, vtop, h)
         notes[(h, d)] = "table, %d speeds" % len(pts)
     return tables, notes
 

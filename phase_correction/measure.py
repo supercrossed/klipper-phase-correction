@@ -40,6 +40,14 @@ SETTLE_PRE = 0.1       # s in the capture before the stroke (sensor start)
 SETTLE_POST = 0.05     # s in the capture after the stroke
 SPEC_EDGES = np.geomspace(15.0, 1500.0, 101)  # log bins of saved spectra
 VEL_HALF_WINDOW = 0.005  # s, speed estimate for the cruise detection
+# Harmonics below this frequency are read with a linear detrend and a Hann
+# window: with only 20-40 cycles in a cruise, slow motion of the toolhead
+# (start transient, frame sway) leaks into a rectangular lock-in.  Replayed
+# on raw strokes (black2): H1 at 20 / 30 mm/s (25 / 38 Hz) scatters 3.5x /
+# 1.8x less between the two halves of a cruise; above ~45 Hz the window
+# only costs noise bandwidth.  The noise estimate stays rectangular (the
+# gates stay conservative).
+WINDOW_BELOW_HZ = 45.0
 CS_POLL = 0.025       # s between DRV_STATUS reads while a cruise runs
 PREFLIGHT_S = 0.4     # s of accelerometer data read before a measurement
 PREFLIGHT_MIN_RATE = 400.0   # samples/s below which the data is unusable
@@ -202,6 +210,32 @@ def motor_vector(kin, name, center):
         raise ValueError("%s moves Z (CoreXZ-like); only motors moving in "
                          "the XY plane can be calibrated" % name)
     return u
+
+
+def harmonic_lockin(a, theta, hs, fe):
+    """{h: complex lock-in amplitude} of the samples a (n, or n x 3) at the
+    electrical angle theta; harmonics below WINDOW_BELOW_HZ detrended and
+    Hann weighted (unit mean, so the amplitude scale is unchanged)."""
+    a = np.asarray(a, dtype=float)
+    col = (lambda x: x[:, None]) if a.ndim == 2 else (lambda x: x)
+    win = None
+    out = {}
+    for h in hs:
+        e = np.exp(-1j * h * theta)
+        if h * fe < WINDOW_BELOW_HZ and len(a) > 2:
+            if win is None:
+                n = len(a)
+                x = np.arange(n, dtype=float)
+                k = np.polyfit(x, a, 1)
+                trend = np.outer(x, k[0]) + k[1] if a.ndim == 2 \
+                    else k[0] * x + k[1]
+                w = np.hanning(n + 2)[1:-1]
+                win = (a - trend, w / w.mean())
+            ad, w = win
+            out[h] = 2.0 * np.mean(ad * col(w * e), axis=0)
+        else:
+            out[h] = 2.0 * np.mean(a * col(e), axis=0)
+    return out
 
 
 def displacement_um(z, h, v, period):
@@ -530,8 +564,9 @@ class Runner:
             raise self.gcmd.error(str(e))
 
     # motion ------------------------------------------------------------------
-    def plan(self, m, v):
-        """Motor travel (mm) of one cruise at v, or (None, reason)."""
+    def plan(self, m, v, cruise_s=CRUISE_S):
+        """Motor travel (mm) of one cruise at v, or (None, reason).
+        cruise_s: seconds of cruise wanted (as far as the bed allows)."""
         vlim = min(self.max_speed, self.machine_velocity)
         if v * m.un > vlim:
             return None, "toolhead speed %.0f > %s %.0f" % (
@@ -545,7 +580,7 @@ class Runner:
                 room = min(self.center[i] - lo[i], hi[i] - self.center[i])
                 half = min(half, (room - margin) / abs(m.u[i]))
         ramp = v * v / m.accel
-        cruise = min(max(CRUISE_S * v, MIN_PERIODS * m.period), CRUISE_MAX,
+        cruise = min(max(cruise_s * v, MIN_PERIODS * m.period), CRUISE_MAX,
                      2.0 * half - ramp)
         if cruise < MIN_PERIODS_HARD * m.period or \
                 cruise / v < MIN_CRUISE_TIME:
@@ -741,8 +776,8 @@ class Runner:
         cap.cs_scale = self.current_scale(m, v, cap, idx)
         a = cap.acc[idx]
         th = cap.theta[idx]
-        out = {h: 2.0 * np.mean(a * np.exp(-1j * h * th)) for h in hs}
         fe = v / m.period
+        out = harmonic_lockin(a, th, hs, fe)
         noise = [abs(2.0 * np.mean(a * np.exp(-1j * q * th)))
                  for q in NOISE_ORDERS if q * fe <= m.fmax()] or [0.0]
         if axes:
@@ -760,9 +795,8 @@ class Runner:
         _, _, idx = self.lockin(m, cap, v, hs, axes=axes)
         xyz = np.asarray(cap.xyz, dtype=float)[idx]
         th = cap.theta[idx]
-        out = {h: 2.0 * np.mean(xyz * np.exp(-1j * h * th)[:, None], axis=0)
-               for h in hs}
         fe = v / m.period
+        out = harmonic_lockin(xyz, th, hs, fe)
         noise = [np.abs(2.0 * np.mean(
             xyz * np.exp(-1j * q * th)[:, None], axis=0)) ** 2
             for q in NOISE_ORDERS if q * fe <= m.fmax()] or [np.zeros(3)]

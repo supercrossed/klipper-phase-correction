@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+* **Low-speed H1**: H1 skipped as `weak probe response` at low speed (on
+  every printer so far at 20–30 mm/s, where its 3–5 µm error is the
+  largest) is measured once more with a 25 mrad probe on a ~3 s cruise,
+  also under `WARM=1`. Harmonics below 45 Hz are read with a detrended
+  Hann window (H1 at 20 mm/s scattered 3.5x less in a replay of raw
+  strokes); this applies to VERIFY and LIVE too, so H1 at 20–36 mm/s reads
+  somewhat lower than in older verify reports. Below the lowest accepted speed the tables of H1 and H2 hold
+  their lowest value instead of ramping in from zero (`REFIT` of an
+  existing report applies this too); H4/H8 still ramp. The H4 cap is
+  0.045 rad (was 0.03; a tester's H4 points of 31–42 mrad were rejected
+  next to accepted 26–30 mrad ones).
 * **Faster calibration and verification**: the standstill around a stroke
   is shorter (0.1 + 0.1 + 0.05 s instead of 3 x 0.2 s; the lock-in only
   uses the cruise and the ringing of a stop decays within ~0.15 s), and the

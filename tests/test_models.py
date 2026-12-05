@@ -31,6 +31,23 @@ class TableModel(unittest.TestCase):
         self.assertEqual([p[0] for p in t], [30, 40, 80, 92.0])
         self.assertEqual(t[-1][1], 0.0)                  # taper
 
+    def test_low_hold_h1_h2(self):
+        # H1/H2 skipped at the lowest speeds hold the lowest accepted value
+        # (the runtime holds end values); H4 still ramps in from zero
+        pts = [(40, c(.01, .5)), (80, c(.02, .6))]
+        for h in (1, 2):
+            t = models.table_model(pts, [20, 30, 40, 80, 140], 140, h)
+            self.assertEqual(t[0], (40, 0.01, 0.5))
+        t = models.table_model(pts, [20, 30, 40, 80, 140], 140, 4)
+        self.assertEqual(t[0], (30, 0.0, 0.5))
+
+    def test_build_low_hold(self):
+        m = {(1, 1): [(40, c(.01, .5), 1.0), (80, c(.01, .5), 1.0)],
+             (4, 1): [(40, c(.01, .5), 1.0), (80, c(.01, .5), 1.0)]}
+        tabs, _ = models.build("table", m, [20, 30, 40, 80], 80)
+        self.assertEqual(tabs[(1, 1)][0][0], 40)
+        self.assertEqual(tabs[(4, 1)][0], (30, 0.0, 0.5))
+
     def test_unwrap(self):
         t = models.table_model([(20, c(.01, 3.0)), (40, c(.01, -3.0))],
                                [20, 40], 40)
