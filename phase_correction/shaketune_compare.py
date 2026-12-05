@@ -120,13 +120,31 @@ def is_wobblescope(path):
             or os.path.basename(path) == "meta.json")
 
 
-def zstd_decompress(raw):
+# a sample file of one Wobblescope step is a few MB; more than this is not
+# a sample file (a corrupt or hostile download), not worth the memory
+MAX_UNPACKED = 256 << 20
+
+
+def zstd_decompress(raw, limit=MAX_UNPACKED):
     try:
         import zstandard
-        return zstandard.ZstdDecompressor().decompressobj().decompress(raw)
+        out = zstandard.ZstdDecompressor().stream_reader(
+            io.BytesIO(raw)).read(limit + 1)
     except ImportError:
-        return subprocess.run(["zstd", "-dc"], input=raw, check=True,
-                              stdout=subprocess.PIPE).stdout
+        proc = subprocess.Popen(["zstd", "-dc"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE)
+        try:
+            out, _ = proc.communicate(raw, timeout=120)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise ValueError("zstd: timeout")
+        if proc.returncode:
+            raise ValueError("zstd failed (exit %d)" % proc.returncode)
+    if len(out) > limit:
+        raise ValueError("sample file larger than %d MB unpacked"
+                         % (limit >> 20))
+    return out
 
 
 def ws_samples(raw):
@@ -151,6 +169,10 @@ def ws_open(path):
         names = {os.path.basename(n): n for n in zf.namelist()}
         if "meta.json" not in names:
             raise ValueError("%s: no meta.json in the zip" % path)
+        for info in zf.infolist():
+            if info.file_size > MAX_UNPACKED:
+                raise ValueError("%s: %s is larger than %d MB unpacked"
+                                 % (path, info.filename, MAX_UNPACKED >> 20))
         meta = json.loads(zf.read(names["meta.json"]))
         return meta, lambda name: zf.read(names[name])
     d = os.path.dirname(path) if os.path.basename(path) == "meta.json" \

@@ -126,6 +126,33 @@ def write_session(folder, scale, angular=False, version=3, as_zip=False,
 
 
 @unittest.skipIf(np is None or not have_zstd(), "numpy and zstd needed")
+class Limits(unittest.TestCase):
+    """Audit #17: a download or sample file far larger than any real one is
+    refused instead of being unpacked into memory."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("stc_limits", SCRIPT)
+        self.stc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.stc)
+
+    def test_unpacked_limit(self):
+        raw = zstd_compress(b"\0" * (3 << 20))
+        self.assertEqual(len(self.stc.zstd_decompress(raw)), 3 << 20)
+        with self.assertRaises(ValueError):
+            self.stc.zstd_decompress(raw, limit=1 << 20)
+
+    def test_zip_entry_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "s.zip")
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("meta.json", "{}")
+                zf.writestr("big.bin", b"\0" * (2 << 20))
+            self.stc.MAX_UNPACKED = 1 << 20
+            with self.assertRaises(ValueError):
+                self.stc.ws_open(path)
+
+
+@unittest.skipIf(np is None or not have_zstd(), "numpy and zstd needed")
 class Wobblescope(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

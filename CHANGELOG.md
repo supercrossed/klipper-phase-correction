@@ -34,6 +34,9 @@
   verification (not `ARMS=off,zero` or another comparison, not a sweep);
   other comparisons are labelled with their arms. A `VERIFY MOVES=1`
   covers the motors turning in its moves.
+* Wobblescope: `URL=` accepts only `http(s)://host...` (urllib would
+  also open `file:` / `ftp:` URLs); API replies, session downloads and
+  unpacked sample files have size limits (4 MB, 2 GB, 256 MB).
 
 ## 0.13.0-beta.2 (2026-12-05)
 

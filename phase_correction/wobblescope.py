@@ -29,11 +29,14 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from . import shaketune
 
 API = "http://127.0.0.1:7140/api"
+MAX_REPLY = 4 << 20        # JSON replies of the API
+MAX_DOWNLOAD = 2 << 30     # one session download (zip of sample files)
 COMPARE = shaketune.COMPARE
 # Wobblescope's vibrations request (its names) from the command's
 PARAMS = (("MIN_SPEED", "min_speed", 2.0), ("MAX_SPEED", "max_speed", 200.0),
@@ -95,6 +98,12 @@ class Api:
     accepts from scripts; the client header names us."""
 
     def __init__(self, base, timeout=10.0):
+        # only Wobblescope's own HTTP API: urllib would also open file:,
+        # ftp: and data: URLs
+        if urllib.parse.urlsplit(base).scheme not in ("http", "https") \
+                or not urllib.parse.urlsplit(base).netloc:
+            raise WobblescopeError("URL: http://host:port/api of "
+                                   "Wobblescope, not %r" % base)
         self.base = base.rstrip("/")
         self.timeout = timeout
 
@@ -109,10 +118,13 @@ class Api:
         try:
             with urllib.request.urlopen(
                     req, timeout=timeout or self.timeout) as r:
-                raw = r.read()
+                raw = r.read(MAX_REPLY + 1)
                 status = r.status
+            if len(raw) > MAX_REPLY:
+                raise WobblescopeError("reply of %s larger than %d MB"
+                                       % (path, MAX_REPLY >> 20))
         except urllib.error.HTTPError as e:
-            raw, status = e.read(), e.code
+            raw, status = e.read(MAX_REPLY), e.code
         except (urllib.error.URLError, OSError) as e:
             raise WobblescopeError("cannot reach Wobblescope at %s (%s)"
                                    % (self.base, getattr(e, "reason", e)))
@@ -132,9 +144,13 @@ class Api:
             with urllib.request.urlopen(req, timeout=60.0) as r, \
                     open(dest, "wb") as fh:
                 for block in iter(lambda: r.read(1 << 20), b""):
+                    n += len(block)
+                    if n > MAX_DOWNLOAD:
+                        raise WobblescopeError(
+                            "download of %s larger than %d MB - stopped"
+                            % (path, MAX_DOWNLOAD >> 20))
                     fh.write(block)
                     h.update(block)
-                    n += len(block)
         except (urllib.error.URLError, OSError) as e:
             raise WobblescopeError("download of %s failed (%s)"
                                    % (path, getattr(e, "reason", e)))
@@ -188,8 +204,11 @@ class WobblescopeComparison:
                              "or 15")
         self.estimate_only = gcmd.get_int("ESTIMATE", 0, minval=0, maxval=1)
         self.chip = gcmd.get("CHIP", None)
-        self.api = api or Api(gcmd.get("URL", None) or
-                              getattr(pc, "wobblescope_url", None) or API)
+        try:
+            self.api = api or Api(gcmd.get("URL", None) or
+                                  getattr(pc, "wobblescope_url", None) or API)
+        except WobblescopeError as e:
+            raise gcmd.error(str(e))
         self.session = time.strftime("%Y%m%d-%H%M%S")
         self.abort_reason = None
         self.thread = None

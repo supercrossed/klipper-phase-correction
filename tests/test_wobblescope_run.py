@@ -397,5 +397,17 @@ class Pure(unittest.TestCase):
              "ACCEL": 3000}, 0.0), 2.0)
 
 
+
+@unittest.skipIf(not HAVE, "numpy needed")
+class ApiUrl(unittest.TestCase):
+    def test_only_http(self):
+        # audit #17: urllib also opens file:, ftp: and data: URLs
+        for bad in ("file:///etc/passwd", "ftp://host/x", "data:,x",
+                    "127.0.0.1:7140/api", "http://"):
+            with self.assertRaises(ws.WobblescopeError):
+                ws.Api(bad)
+        ws.Api("http://127.0.0.1:7140/api")
+        ws.Api("https://scope.local/api")
+
 if __name__ == "__main__":
     unittest.main()
