@@ -2,14 +2,6 @@
 
 ## Unreleased
 
-* **Fix: no correction during homing and probing moves.** The MCU halts
-  the steppers at the endstop trigger with each one's correction shift in
-  its step count, and Klipper then sets them all to the same position. On
-  a motor group whose members' electrical angles differ (after
-  `motors_sync`) that left the difference of their shifts between the two
-  motors after every G28: on Phoenix 8-20 microstep counts per G28, so the
-  pair drifted out of sync. The correction now detaches for each homing
-  move and attaches again at the next move.
 * SHAKETUNE checks the free disk space before every run (300 MB + 60 MB
   per remaining run) and writes its manifest atomically: on black2 a full
   SD card shut Klipper down in the third run and left an empty manifest.
