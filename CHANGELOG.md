@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* README: FAQ on reporting a problem and sharing logs (GitHub issue or the
+  project's channel in the VOC section of the Voron Discord, which files
+  to attach and where they are), updating, where results are, missing PNG,
+  turning it off.
+
 ## 0.12.2 (2026-12-05)
 
 * **PNG graphs: why there is none, and Draw PNG.** Without matplotlib in

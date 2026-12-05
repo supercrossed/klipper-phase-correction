@@ -229,7 +229,12 @@ dashboard panel is available as an **experimental** extra. [Web panel](docs/web_
 2. If you can, run `PHASE_CORRECTION_VERIFY` again a day later without recalibrating.
 3. [Open a test report](https://github.com/tetsu97/klipper-phase-correction/issues/new?template=test-report.yml)
    with the newest `calibration-*.json` / `verify-*.json` (+ `.png`) from
-   `printer_data/config/phase_correction/`.
+   `printer_data/config/phase_correction/`. The web panel's verification tab has a link
+   that opens the form already filled in from the report.
+4. Questions, quick results or just chatting about it: the project's channel in the
+   **VOC** section of the [Voron Discord](https://discord.gg/voron).
+
+How to report a problem and what to attach: [FAQ](#how-do-i-report-a-problem-or-share-my-logs).
 
 **Most wanted:**
 - [ ] mainline Klipper on a real printer
@@ -260,6 +265,51 @@ firmware fork and without a fast driver bus. [Full comparison](docs/how_it_works
 </details>
 
 ## FAQ
+
+### How do I report a problem or share my logs?
+
+* **GitHub (preferred, results stay findable):**
+  [open an issue](https://github.com/tetsu97/klipper-phase-correction/issues/new/choose).
+  For a measurement use the *Test report* template; the link in the web panel's
+  verification tab fills it in from your report (nothing is sent until you submit it).
+* **Voron Discord:** the project's channel in the **VOC** section of the
+  [Voron Discord](https://discord.gg/voron), for questions and quick results.
+
+Attach (drag and drop into the issue or the Discord message):
+
+| File | Where |
+|---|---|
+| `verify-*.json` / `calibration-*.json` (+ `.png`) | `printer_data/config/phase_correction/`, or *Past tests* in the web panel |
+| `klippy.log` (zip it if it is big) | Mainsail: *Machine* → *Logs*; Fluidd: *Configuration* → *logs*; or `printer_data/logs/` |
+| `report.log`, if a PNG is missing | `printer_data/config/phase_correction/` |
+| The output of `PHASE_CORRECTION_STATUS` | the console |
+| Printer, board, drivers, firmware (Klipper/Kalico version) | if the report does not have them already |
+
+For an error, `klippy.log` from the same session matters most: it holds the traceback and
+the MCU statistics. A result without improvement is as useful as a good one.
+
+### How do I update?
+
+Like Klipper or Mainsail: Moonraker's update manager in Mainsail or Fluidd, while the
+printer is idle. Step by step: [Updating](#updating).
+
+### Where are my results?
+
+In `printer_data/config/phase_correction/` (reports, the profile `profile.json`, images,
+raw data): the web panel's *Past tests* lists them with downloads. They are never sent
+anywhere.
+
+### The report has no PNG graph / the PNG link shows a 404 page
+
+The PNG is drawn with matplotlib, which is optional. From 0.12.2 the panel says why and
+offers *Draw PNG*; to install it: `~/klippy-env/bin/pip install matplotlib`, then
+*Draw PNG* (no restart). Details: [troubleshooting](docs/troubleshooting.md#png-graphs).
+
+### How do I turn it off?
+
+`PHASE_CORRECTION_DISABLE` (until the next restart), `auto_enable: False` in
+`[phase_correction]` (stays off), or remove the section (stock printer). Uninstall:
+[installation](docs/installation.md#uninstall).
 
 <details>
 <summary>Does it replace input shaping?</summary>
