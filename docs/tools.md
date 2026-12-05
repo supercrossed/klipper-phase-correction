@@ -14,6 +14,9 @@ talks to the printer. Run them as
 | `vfa_test.py out.gcode --start "PRINT_START BED=100 HOTEND=250" --center 150,150` | G-code for a blind ON/OFF print test, see below. |
 | `vfa_scan.py wall.png --dpi 2400 --cols ... --rows ...` | Brightness profile along one wall of that print (scan or macro photo with side light), amplitude at the spatial periods of the motor harmonics and at the 2 mm GT2 period as a control. `--key out.gcode.key.json --band N` (band 0 = lowest speed) adds the ON/OFF labels afterwards. |
 | `raw_lockin.py raw-*.npz [--harmonics 1,2,4,8] [--csv out.csv]` | Analyse the raw accelerometer data of a measurement again (written with `RAW=1` / `keep_raw`): per stroke the lock-in of each harmonic as displacement along the motor's direction, across it and in Z, grouped by motor, speed and what was measured (arm, probe, live state). `--csv` writes one row per stroke. Needs numpy. |
+| `direction_test.py out.gcode --center 150,150 [--mode reversal\|circle]` | G-code for a direction-change test: back-and-forth strokes (the motor stops and reverses, at several accelerations) or circles of short segments (the motors reverse through segment junctions, like gyroid infill), correction OFF ON ON OFF, the accelerometer recording each block. See below. |
+| `direction_eval.py <folder or csv files>` | Evaluate those records: around each reversal (and in mid-stroke as a reference) or over each circle block, the 150–1500 Hz acceleration, ON against OFF. Needs numpy. |
+| `reversal_sim.py calibration-*.json [--stepper] [--compare 5,60]` | Model: what the correction's fade-out near zero speed and its switch between the direction tables add to the commanded position while a motor reverses at a given acceleration (the switching alone, as acceleration against the move's own). Needs numpy. |
 | `readme_figures.py results verify-*.json --label "..."` / `readme_figures.py how-it-works` | Regenerate the README figures in `docs/img/` (dark and light PNG): the off/on result graph from a verification report (schema 2 or 3) and the four-panel "how it works" infographic. Needs matplotlib. |
 
 ## Print test (`vfa_test.py`)
@@ -37,6 +40,39 @@ talks to the printer. Run them as
   0.4 / 0.2 mm (H1/H2/H4) on X/Y walls, where both motors run; 0.566 mm on
   45° walls, where one motor runs √2 × the toolhead speed. On a cartesian
   printer each X/Y wall has one motor.
+
+## Direction-change test (`direction_test.py`)
+
+For a knock or thump at direction changes with the correction on (issue
+#5): it measures whether the correction adds vibration where the motors
+reverse, compared with the correction off.
+
+```
+python3 tools/direction_test.py dir-rev.gcode --center 150,150
+python3 tools/direction_test.py dir-circ.gcode --center 150,150 --mode circle
+```
+
+* Upload the file and start it like a print, on a homed printer with an
+  empty bed (nothing heated). Reversal: 12 blocks of 10 strokes, about two
+  minutes; circle: 8 blocks.
+* Reversal: `--direction a` (default) strokes along x = y, where only
+  CoreXY motor A turns; `b` along x = −y (motor B), `x` / `y` along an axis
+  (cartesian). `--stroke` (30 mm in X and Y), `--speed` (150 mm/s) and
+  `--accels` (3000,8000,15000) set the moves; they must fit your printer.
+* Circle: `--radius 20 --segments 36 --turns 6` at `--speeds 100,250` with
+  `--circle-accel 15000`.
+* It switches the correction with `ALLOW_PRINT=1` at a standstill, sets
+  `ACCEL` per block and ends with the correction enabled and
+  `ACCEL=--end-accel` (5000).
+* Klipper writes `/tmp/<chip>-dir_<mode>_*.csv` on the printer. Copy them
+  (e.g. `scp 'pi@printer:/tmp/adxl345-dir_*' .`), then
+  `python3 tools/direction_eval.py <folder>`. Compare the two OFF blocks
+  with each other first: their difference is the noise of the test.
+
+On the test printer (Trident, TMC5160, input shaper on) the correction
+lowered the vibration around reversals by 74 / 55 / 20 % at 3000 / 8000 /
+15000 mm/s² and on 100 mm/s circles by 51 %; a wider fade band
+(`speed_min: 5`, `speed_full: 60`) changed nothing.
 
 ## Diagnostic run
 

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* README: an **Updating** section, step by step (Mainsail / Fluidd update
+  manager, by hand, pinned releases).
+* Tools for direction changes (issue #5): `tools/direction_test.py`
+  (G-code: reversals at several accelerations or circles of short
+  segments, correction OFF ON ON OFF, accelerometer per block),
+  `tools/direction_eval.py` (ON vs OFF around the reversals) and
+  `tools/reversal_sim.py` (model of the fade / direction switch).
+
 * Panel, report tabs: the PNG link only when the PNG exists; otherwise
   "no PNG" with the hint to install matplotlib (the link led to an
   error page).

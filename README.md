@@ -158,6 +158,42 @@ flowchart LR
 After that nothing else is needed: the profile loads and the correction switches on at
 every start. [Installation, updates, uninstall](docs/installation.md)
 
+## Updating
+
+The installer registered the plugin with Moonraker, so it updates like Klipper or
+Mainsail:
+
+1. Wait until the printer is **idle** (not printing, no measurement running).
+2. Open the update list: **Mainsail** → *Machine* → *Update Manager*;
+   **Fluidd** → *Settings* → *Software Updates*.
+3. Press the **refresh** button (circular arrow). Moonraker looks for new versions by
+   itself only every few weeks.
+4. At **phase_correction** press **Update**. Moonraker downloads it and restarts Klipper
+   by itself.
+5. Reload the web panel page (Ctrl+F5 / Cmd+Shift+R). The panel's header shows the new
+   version.
+6. Read the release notes ([Releases](https://github.com/tetsu97/klipper-phase-correction/releases)):
+   they say when a recalibration is needed. Usually it is not; your profile stays.
+
+**phase_correction is not in the list?** Run the installer once more; it adds the entry
+and changes nothing else:
+
+```bash
+~/klipper-phase-correction/install.sh
+```
+
+**Without the update manager** (over SSH):
+
+```bash
+cd ~/klipper-phase-correction && git pull
+sudo systemctl restart klipper
+```
+
+Restart the Klipper *service*; the `RESTART` command does not reload the plugin's code.
+If you installed a specific release with `install.sh --version`, Moonraker stays on it;
+`~/klipper-phase-correction/install.sh --version main` goes back to the newest. More in
+[installation and updates](docs/installation.md#updates).
+
 ## Commands
 
 | Command | What it does |
