@@ -87,10 +87,29 @@ def status():
             "error": _last["error"]}
 
 
+MAX_PROCS = 2
+
+
+def _nice():
+    # drawing must not take CPU from klippy on a small host
+    try:
+        os.nice(10)
+    except OSError:
+        pass
+
+
 def _spawn(paths):
     """Start report.py for these JSON files.  A Klipper restart kills it
     (same service cgroup); plot_missing() renders those after the next
-    start."""
+    start.  Reports being drawn now are skipped (a repeated PLOT or Draw
+    PNG starts no second process for them); at most MAX_PROCS run."""
+    _reap()
+    busy = {n for _, names, _ in _procs for n in names}
+    paths = [p for p in paths if os.path.basename(p) not in busy]
+    if not paths:
+        return True
+    if len(_procs) >= MAX_PROCS:
+        return False
     log_path = os.path.join(os.path.dirname(paths[0]), LOG)
     try:
         mode = "a" if os.path.getsize(log_path) < LOG_MAX else "w"
@@ -100,7 +119,7 @@ def _spawn(paths):
         with open(log_path, mode) as log:
             proc = subprocess.Popen([sys.executable, SCRIPT] + list(paths),
                                     stdout=subprocess.DEVNULL, stderr=log,
-                                    close_fds=True)
+                                    close_fds=True, preexec_fn=_nice)
     except OSError:
         logging.exception("phase_correction: report plot failed")
         return False
@@ -157,5 +176,7 @@ def plot_reports(results_dir, names):
             raise ValueError("%s: no such report in %s" % (n, results_dir))
         todo.append(p)
     if todo and not _spawn(todo):
-        raise ValueError("could not start report.py (see klippy.log)")
+        raise ValueError("could not start report.py (%s)" % (
+            "%d drawings are running, try again shortly" % MAX_PROCS
+            if len(_procs) >= MAX_PROCS else "see klippy.log"))
     return todo

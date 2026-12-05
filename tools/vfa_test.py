@@ -11,15 +11,19 @@
 # internal control: it must not differ between ON and OFF.
 #
 #   tools/vfa_test.py out.gcode --start "PRINT_START BED=100 HOTEND=250" \
-#       --center 150,150 [--speeds 20,40,80,140] [--seed N] [--end PRINT_END]
-#       [--radius 60]
+#       --center 150,150 --max-accel 10000 [--speeds 20,40,80,140]
+#       [--seed N] [--end PRINT_END] [--radius 60] [--cruise-ratio 0.5]
 # --start is your printer's start macro with the temperatures for the
 # filament; --center the middle of the bed (the octagon is 2*radius + 16 mm
 # wide with the marker tab).
 #
 # The correction is switched with PHASE_CORRECTION_ENABLE/DISABLE
 # ALLOW_PRINT=1 at a layer change (a short pause while the motion queue
-# drains, the same as M400).  The input shaper stays as configured.
+# drains, the same as M400).  The input shaper stays as configured.  The
+# print runs at ACCEL 5000 (or --max-accel when lower) without minimum
+# cruise ratio; before --end the limits go back to --max-accel (your
+# printer.cfg max_accel) and --cruise-ratio (your minimum_cruise_ratio,
+# Klipper's default 0.5).
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import argparse
@@ -56,6 +60,10 @@ def main():
     ap.add_argument("--center", required=True,
                     help="bed centre X,Y in mm")
     ap.add_argument("--radius", type=float, default=60.0)
+    ap.add_argument("--max-accel", type=float, required=True,
+                    help="your printer.cfg max_accel (restored at the end)")
+    ap.add_argument("--cruise-ratio", type=float, default=0.5,
+                    help="your minimum_cruise_ratio (restored at the end)")
     a = ap.parse_args()
     speeds = [float(x) for x in a.speeds.split(",")]
     cx, cy = (float(x) for x in a.center.split(","))
@@ -85,7 +93,8 @@ def main():
     w("EXCLUDE_OBJECT_DEFINE NAME=vfa_test CENTER=%.1f,%.1f POLYGON=[%s]"
       % (cx, cy, poly))
     w(a.start)
-    w("SET_VELOCITY_LIMIT ACCEL=%d MINIMUM_CRUISE_RATIO=0" % ACCEL)
+    w("SET_VELOCITY_LIMIT ACCEL=%d MINIMUM_CRUISE_RATIO=0"
+      % min(ACCEL, a.max_accel))
     w("PHASE_CORRECTION_DISABLE ALLOW_PRINT=1")
     w("G90\nM83")
     layer_no, z, state = 0, FIRST, False
@@ -125,6 +134,8 @@ def main():
         z = round(FIRST + layer_no * LAYER, 4)
     w("PHASE_CORRECTION_ENABLE ALLOW_PRINT=1")
     w("M107")
+    w("SET_VELOCITY_LIMIT ACCEL=%d MINIMUM_CRUISE_RATIO=%g"
+      % (a.max_accel, a.cruise_ratio))
     w(a.end)
     with open(a.out, "w") as f:
         f.write("\n".join(out) + "\n")

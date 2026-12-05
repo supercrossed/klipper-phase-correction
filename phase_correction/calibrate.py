@@ -687,11 +687,17 @@ class Calibration(Runner):
                 for h in pc.harmonics} for d in (0, 1)}, prov)
 
     def finish(self, plans, results, kept):
-        """Enable and save the profile, write the report, summarise."""
+        """Enable and save the profile, write the report, summarise.  The
+        correction is switched on when new tables were accepted; when every
+        motor kept its previous calibration it stays as it was (off after a
+        DISABLE)."""
         pc = self.pc
+        accepted = [n for n in results if n not in kept]
+        pc.idle()
         pc.forced = False
         pc.check_profile()
-        pc.enabled = pc.store.has()
+        if accepted:
+            pc.enabled = pc.store.has()
         pc.idle()
         path = pc.save_profile({"calibration": self.session})
         try:
@@ -728,7 +734,7 @@ class Calibration(Runner):
             rep = "NOT WRITTEN (%s)" % e
         lines = ["phase correction calibration %s; profile %s, report %s "
                  "(+ .png)" % ("saved, correction enabled" if pc.enabled
-                               else "saved", path, rep)]
+                               else "saved, correction off", path, rep)]
         for n, r in results.items():
             ok_pts = [x for x in r["report"] if x["ok"]]
             label = self.motors[n].label

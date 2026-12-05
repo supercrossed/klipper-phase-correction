@@ -47,6 +47,15 @@ WORSE_MIN_UM = 0.2
 ZERO_MAG = 1e-5        # rad, "zero" arm: wrapper attached, no correction
 
 
+
+def arm_name(text):
+    """An ARMS entry: lower case, except the file name of file:NAME (a
+    case-sensitive file system; REFIT suggests file:<its OUT= name>)."""
+    a = text.strip()
+    if a[:5].lower() == "file:":
+        return "file:" + a[5:].strip()
+    return a.lower()
+
 class Verification(Runner):
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
@@ -56,7 +65,7 @@ class Verification(Runner):
         self.repeats = gcmd.get_int("REPEATS", 1 if self.sweep else 3,
                                     minval=1 if self.sweep else 2,
                                     maxval=10)
-        self.arms = [a.strip().lower() for a in
+        self.arms = [arm_name(a) for a in
                      gcmd.get("ARMS", "off,on").split(",") if a.strip()]
         if len(self.arms) < 2 or len(set(self.arms)) != len(self.arms) \
                 or len(self.arms) > MAX_ARMS:

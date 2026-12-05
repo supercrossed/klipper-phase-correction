@@ -474,7 +474,7 @@ async function loadReport(name) {
 // hand-edited or foreign report must not bring markup into the panel
 const NUM_KEYS = new Set(["speed", "h", "dir", "rep", "v", "repeats", "period_mm", "disp_um", "resid_um", "off_um", "on_um", "change"]);
 function numbers(x, key) {
-  if (Array.isArray(x)) return x.map(v => numbers(v, key === "speeds" ? "speed" : null));
+  if (Array.isArray(x)) return x.map(v => numbers(v, key === "speeds" ? "speed" : key));
   if (x && typeof x === "object") { for (const k of Object.keys(x)) x[k] = numbers(x[k], k); return x; }
   return NUM_KEYS.has(key) && x != null ? Number(x) : x;
 }
@@ -1274,7 +1274,7 @@ function axesWarn(data, n) {
   const w = [];
   if (r.warn.includes("across")) w.push(`${fmt(r.across_ratio, 1)}× stronger across the motor's direction than along it`);
   if (r.warn.includes("z")) w.push(`${fmt(r.z_ratio, 1)}× stronger in Z than along it`);
-  return `<div class="warnbox"><b>Axes check:</b> the motor harmonics were ${esc(w.join(" and "))} (${r.points} strokes without correction). The accelerometer's <code>axes_map</code> may be wrong, so this measurement may have looked in the wrong direction. Check it (troubleshooting: axes check) and measure again.</div>`;
+  return `<div class="warnbox"><b>Axes check:</b> the motor harmonics were ${esc(w.join(" and "))} (${esc(fmt(Number(r.points), 0))} strokes without correction). The accelerometer's <code>axes_map</code> may be wrong, so this measurement may have looked in the wrong direction. Check it (troubleshooting: axes check) and measure again.</div>`;
 }
 function metaLine(data) {
   const m = data.meta;

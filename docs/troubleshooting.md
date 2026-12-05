@@ -18,6 +18,11 @@ uncorrected; the others work. Either:
   profile. `ADOPT=1` applies to **every** motor with tables; read all
   listed differences first.
 
+The check runs at startup and again while the printer stands still, so
+the message also appears after a `SET_TMC_CURRENT` or `SET_TMC_FIELD`
+(from the console or a macro) that changed a recorded setting. A change
+made during a print is noticed when the print has ended.
+
 After a manual `PHASE_CORRECTION_DISABLE`, a plain `ENABLE` is refused
 while any motor mismatches ("profile does not match the driver setup
 (...)"); restart Klipper to get the startup behaviour back.

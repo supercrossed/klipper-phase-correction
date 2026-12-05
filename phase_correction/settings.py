@@ -8,6 +8,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import json
+import math
 import os
 
 FILE = "settings.json"
@@ -24,7 +25,7 @@ def _speeds(v):
     if isinstance(v, str):
         v = [x for x in v.replace(" ", ",").split(",") if x.strip()]
     try:
-        vals = sorted(set(float(x) for x in v))
+        vals = sorted(set(_float(x) for x in v))
     except (TypeError, ValueError):
         raise SettingsError("speeds must be numbers (mm/s)")
     if not vals:
@@ -36,13 +37,25 @@ def _speeds(v):
     return [round(x, 2) for x in vals]
 
 
+def _float(v):
+    """float() for a setting: no bool, no NaN / infinity (they pass every
+    range comparison)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        raise TypeError("not a number")
+    x = float(v)
+    if not math.isfinite(x):
+        raise ValueError("not finite")
+    return x
+
+
 def _num(lo=None, above=None, hi=None, integer=False):
     def check(v):
         try:
-            x = int(v) if integer else float(v)
+            f = _float(v)
+            x = int(f) if integer else f
         except (TypeError, ValueError):
             raise SettingsError("must be a number")
-        if integer and float(v) != x:
+        if integer and f != x:
             raise SettingsError("must be a whole number")
         if lo is not None and x < lo:
             raise SettingsError("must be at least %g" % lo)
@@ -58,7 +71,7 @@ def _center(v):
     if isinstance(v, str):
         v = [x for x in v.split(",") if x.strip()]
     try:
-        x, y = (float(a) for a in v)
+        x, y = (_float(a) for a in v)
     except (TypeError, ValueError):
         raise SettingsError("centre needs X,Y")
     return [x, y]
@@ -103,14 +116,16 @@ def _bool(v):
 
 def _choice(options):
     def check(v):
-        if v not in options:
+        if not isinstance(v, str) or v not in options:
             raise SettingsError("must be one of %s" % ", ".join(options))
         return v
     return check
 
 
 def _chip(v):
-    s = " ".join(str(v).split())
+    if not isinstance(v, str):
+        raise SettingsError("accelerometer name expected")
+    s = " ".join(v.split())
     if not s or len(s) > 64:
         raise SettingsError("accelerometer name expected")
     return s
@@ -152,8 +167,8 @@ def pick_vibration_tool(tool, tools):
 
 def validate(key, value):
     """-> the normalised value; null means "automatic" where allowed."""
-    if key not in SCHEMA:
-        raise SettingsError("unknown setting %s" % key)
+    if not isinstance(key, str) or key not in SCHEMA:
+        raise SettingsError("unknown setting %.64r" % (key,))
     check, nullable = SCHEMA[key]
     if value is None or (isinstance(value, str) and
                          value.strip().lower() in ("auto", "none", "")):
@@ -164,6 +179,9 @@ def validate(key, value):
         return check(value)
     except SettingsError as e:
         raise SettingsError("%s: %s" % (key, e))
+    except Exception:
+        # whatever a request may contain: a bad value, never a crash
+        raise SettingsError("%s: invalid value" % key)
 
 
 def merge(base, overrides):
@@ -207,8 +225,10 @@ def save(path, overrides):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump({"version": 1, "settings": overrides}, f, indent=1,
-                  sort_keys=True)
+                  sort_keys=True, allow_nan=False)
         f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
 
 

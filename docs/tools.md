@@ -11,10 +11,10 @@ talks to the printer. Run them as
 | `diag_eval.py verify-*.json` | Tables from verification reports: mean displacement per arm and speed (total and per harmonic), every arm paired against the first arm and against `on`, the repeat-to-repeat scatter (noise floor), host→MCU bytes per arm, and the diagnostic checks below. Use it for verifications with more than two `ARMS=`. |
 | `mslut.py decode` / `mslut.py wave H4=0.008 H8=-0.004` | Decode the Trinamic microstep table (MSLUT) and generate `driver_MSLUT*` / `driver_W*` / `driver_X*` / `driver_START_SIN*` config lines for a static angle offset of H4/H8 (the only harmonics a quarter-wave table can carry, phase 0 or 180°). The offset is added to Klipper's default table; 1 LSB ≈ 4 mrad. It also prints the offset the rounded table really produces. A changed table invalidates the calibration (the fingerprint records it). Normally `PHASE_CORRECTION_CALIBRATE_LUT` prints these lines for you; try a table first with the verification arm `lut:h4=E` (see [calibration](calibration.md)). |
 | `static_fit.py calibration-*.json` | Per motor, harmonic and direction: the constant correction the `static` model makes from a calibration report, and on how many speeds it rests. `PHASE_CORRECTION_REFIT MODEL=static` applies the same on the printer. |
-| `vfa_test.py out.gcode --start "PRINT_START BED=100 HOTEND=250" --center 150,150` | G-code for a blind ON/OFF print test, see below. |
+| `vfa_test.py out.gcode --start "PRINT_START BED=100 HOTEND=250" --center 150,150 --max-accel 10000` | G-code for a blind ON/OFF print test, see below. |
 | `vfa_scan.py wall.png --dpi 2400 --cols ... --rows ...` | Brightness profile along one wall of that print (scan or macro photo with side light), amplitude at the spatial periods of the motor harmonics and at the 2 mm GT2 period as a control. `--key out.gcode.key.json --band N` (band 0 = lowest speed) adds the ON/OFF labels afterwards. |
 | `raw_lockin.py raw-*.npz [--harmonics 1,2,4,8] [--csv out.csv]` | Analyse the raw accelerometer data of a measurement again (written with `RAW=1` / `keep_raw`): per stroke the lock-in of each harmonic as displacement along the motor's direction, across it and in Z, grouped by motor, speed and what was measured (arm, probe, live state). `--csv` writes one row per stroke. Needs numpy. |
-| `direction_test.py out.gcode --center 150,150 [--mode reversal\|circle]` | G-code for a direction-change test: back-and-forth strokes (the motor stops and reverses, at several accelerations) or circles of short segments (the motors reverse through segment junctions, like gyroid infill), correction OFF ON ON OFF, the accelerometer recording each block. See below. |
+| `direction_test.py out.gcode --center 150,150 --max-accel 10000 [--mode reversal\|circle]` | G-code for a direction-change test: back-and-forth strokes (the motor stops and reverses, at several accelerations) or circles of short segments (the motors reverse through segment junctions, like gyroid infill), correction OFF ON ON OFF, the accelerometer recording each block. See below. |
 | `direction_eval.py <folder or csv files>` | Evaluate those records: around each reversal (and in mid-stroke as a reference) or over each circle block, the 150–1500 Hz acceleration, ON against OFF. Needs numpy. |
 | `reversal_sim.py calibration-*.json [--stepper] [--compare 5,60]` | Model: what the correction's fade-out near zero speed and its switch between the direction tables add to the commanded position while a motor reverses at a given acceleration (the switching alone, as acceleration against the move's own). Needs numpy. |
 | `readme_figures.py results verify-*.json --label "..."` / `readme_figures.py how-it-works` | Regenerate the README figures in `docs/img/` (dark and light PNG): the off/on result graph from a verification report (schema 2 or 3) and the four-panel "how it works" infographic. Needs matplotlib. |
@@ -30,10 +30,12 @@ talks to the printer. Run them as
   print.
 * `--start` is your printer's start macro with the temperatures for your
   filament, `--center` the middle of the bed, `--end` the end macro
-  (default `PRINT_END`).
+  (default `PRINT_END`), `--max-accel` your `max_accel` from printer.cfg.
 * Fixed print settings: 0.45 mm line, 0.2 mm layers, 1.75 mm filament,
-  25 % fan. It sets `ACCEL=5000` and `MINIMUM_CRUISE_RATIO=0` and does not
-  restore them (your end macro should). It needs `[exclude_object]`.
+  25 % fan. It prints with `ACCEL=5000` (or `--max-accel` when lower) and
+  `MINIMUM_CRUISE_RATIO=0`, and before the end macro sets them back to
+  `--max-accel` and `--cruise-ratio` (your `minimum_cruise_ratio`, default
+  0.5). It needs `[exclude_object]`.
 * It ends with the correction **enabled**. If `ENABLE` is refused (profile
   mismatch), the print stops there.
 * Spatial periods on the wall (CoreXY, 0.8 mm electrical period): 0.8 /
@@ -48,8 +50,8 @@ For a knock or thump at direction changes with the correction on (issue
 reverse, compared with the correction off.
 
 ```
-python3 tools/direction_test.py dir-rev.gcode --center 150,150
-python3 tools/direction_test.py dir-circ.gcode --center 150,150 --mode circle
+python3 tools/direction_test.py dir-rev.gcode --center 150,150 --max-accel 15000
+python3 tools/direction_test.py dir-circ.gcode --center 150,150 --max-accel 15000 --mode circle
 ```
 
 * Upload the file and start it like a print, on a homed printer with an
@@ -61,9 +63,13 @@ python3 tools/direction_test.py dir-circ.gcode --center 150,150 --mode circle
   `--accels` (3000,8000,15000) set the moves; they must fit your printer.
 * Circle: `--radius 20 --segments 36 --turns 6` at `--speeds 100,250` with
   `--circle-accel 15000`.
+* `--max-accel` is your `max_accel` from printer.cfg (a G-code file cannot
+  read it). An acceleration above it is refused: lower `--accels` /
+  `--circle-accel` to what your printer is set up for.
 * It switches the correction with `ALLOW_PRINT=1` at a standstill, sets
   `ACCEL` per block and ends with the correction enabled and
-  `ACCEL=--end-accel` (5000).
+  `ACCEL=--max-accel`. Stopped halfway, the last block's `ACCEL` stays
+  until `RESTART` (or `SET_VELOCITY_LIMIT ACCEL=<yours>`).
 * Klipper writes `/tmp/<chip>-dir_<mode>_*.csv` on the printer. Copy them
   (e.g. `scp 'pi@printer:/tmp/adxl345-dir_*' .`), then
   `python3 tools/direction_eval.py <folder>`. Compare the two OFF blocks

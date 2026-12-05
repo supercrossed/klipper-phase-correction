@@ -384,6 +384,7 @@ class JointCalibration(Calibration):
         pc = self.pc
         when = time.strftime("%Y-%m-%d %H:%M:%S")
         vtop = max(speeds)
+        self.accepted = []
         for n in self.names:
             measured = {(h, d): [] for h in self.hs for d in (0, 1)}
             for (v, (s, d), h), c in current.items():
@@ -396,6 +397,7 @@ class JointCalibration(Calibration):
                           % n)
                 continue
             tabs, _ = models.build(self.model, measured, speeds, vtop)
+            self.accepted.append(n)
             prov = {"fingerprint": pc.steppers[n].fingerprint(),
                     "calibrated": when, "model": self.model,
                     "source": self.session, "joint": True}
@@ -408,9 +410,12 @@ class JointCalibration(Calibration):
 
     def finish_joint(self, current, speeds, tests, report):
         pc = self.pc
+        pc.idle()
         pc.forced = False
         pc.check_profile()
-        pc.enabled = pc.store.has()
+        accepted = getattr(self, "accepted", [])
+        if accepted:
+            pc.enabled = pc.store.has()
         pc.idle()
         path = pc.save_profile({"calibration": self.session})
         rep = self.write_json("joint", {
@@ -428,4 +433,4 @@ class JointCalibration(Calibration):
                          for (v, (s, d), h), c in sorted(current.items())],
             "rows": report})
         self.info("joint calibration done: profile %s, report %s%s" % (
-            path, rep, "" if pc.enabled else " (nothing accepted)"))
+            path, rep, "" if accepted else " (nothing accepted)"))

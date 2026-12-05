@@ -12,18 +12,21 @@
 #             motors reverse through segment junctions without stopping,
 #             one block per --speeds value, at --circle-accel
 #
-#   tools/direction_test.py out.gcode --center 150,150 [--mode reversal]
-#       [--accels 3000,8000,15000] [--speed 150] [--stroke 30]
-#       [--direction a|b|x|y] [--chip adxl345] [--z 20]
-#   tools/direction_test.py out.gcode --center 150,150 --mode circle
-#       [--speeds 100,250] [--radius 20] [--segments 36] [--turns 6]
-#       [--circle-accel 15000]
+#   tools/direction_test.py out.gcode --center 150,150 --max-accel 10000
+#       [--mode reversal] [--accels 3000,8000,15000] [--speed 150]
+#       [--stroke 30] [--direction a|b|x|y] [--chip adxl345] [--z 20]
+#   tools/direction_test.py out.gcode --center 150,150 --max-accel 10000
+#       --mode circle [--speeds 100,250] [--radius 20] [--segments 36]
+#       [--turns 6] [--circle-accel 15000]
 #
 # Run the file like a print (upload, start) on a homed printer with an
 # empty bed; it needs nothing heated.  The correction is switched with
 # PHASE_CORRECTION_ENABLE/DISABLE ALLOW_PRINT=1 at a standstill.  It sets
-# ACCEL per block and ends with the correction enabled and ACCEL=--end-accel
-# (default 5000; set your own).  Strokes and circles must fit the bed:
+# ACCEL per block, never above --max-accel (your printer.cfg max_accel:
+# higher test accelerations are refused, a G-code file cannot read the
+# limit), and ends with the correction enabled and ACCEL=--max-accel.  A
+# run stopped halfway leaves the last block's ACCEL until RESTART or
+# SET_VELOCITY_LIMIT ACCEL=<yours>.  Strokes and circles must fit the bed:
 # --stroke is the travel in X and in Y for the diagonal directions.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
@@ -71,10 +74,18 @@ def main():
     ap.add_argument("--circle-accel", type=float, default=15000.0)
     ap.add_argument("--chip", default="adxl345")
     ap.add_argument("--z", type=float, default=20.0)
-    ap.add_argument("--end-accel", type=float, default=5000.0)
+    ap.add_argument("--max-accel", type=float, required=True,
+                    help="your printer.cfg max_accel: no block goes "
+                         "above it, the file ends with it")
     ap.add_argument("--tag", default="dir")
     a = ap.parse_args()
     cx, cy = floats(a.center)
+    wanted = floats(a.accels) if a.mode == "reversal" else [a.circle_accel]
+    high = [x for x in wanted if x > a.max_accel]
+    if high:
+        ap.error("acceleration %s above --max-accel %g (lower --accels / "
+                 "--circle-accel)" % (",".join("%g" % x for x in high),
+                                      a.max_accel))
     lines = ["; phase correction direction-change test (tools/"
              "direction_test.py), mode %s" % a.mode,
              "; records /tmp/%s-%s_%s_*.csv; evaluate with "
@@ -106,7 +117,7 @@ def main():
             for i, arm in enumerate(ARMS):
                 block(lines, "%s_circle_%d_%s_%d" % (a.tag, v, arm, i),
                       arm, a.chip, a.circle_accel, pts[0], moves)
-    lines += ["SET_VELOCITY_LIMIT ACCEL=%d" % a.end_accel,
+    lines += ["SET_VELOCITY_LIMIT ACCEL=%d" % a.max_accel,
               "PHASE_CORRECTION_ENABLE ALLOW_PRINT=1",
               "G1 X%.3f Y%.3f F6000" % (cx, cy), "M400"]
     with open(a.out, "w") as fh:

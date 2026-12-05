@@ -54,6 +54,43 @@ class Validate(unittest.TestCase):
                 settings.validate(key, bad)
 
 
+class Hostile(unittest.TestCase):
+    # values from a POST request: anything JSON can carry.  Each must give
+    # a SettingsError (a request error), never another exception - Klipper
+    # shuts down on an unexpected webhook exception (audit 0.12.2).
+    BAD = (float("nan"), float("inf"), -float("inf"), "nan", "inf",
+           "-Infinity", [], {}, [{}], {"a": []}, True, False, [1, [2]],
+           ["nan", 1], ["1", "inf"], 1e309, object())
+
+    def test_every_setting(self):
+        for key in settings.SCHEMA:
+            for v in self.BAD:
+                try:
+                    out = settings.validate(key, v)
+                except E:
+                    continue
+                # accepted: must be a plain, finite, JSON-safe value
+                json.dumps(out, allow_nan=False)
+                self.assertIn(key, ("keep_raw", "motor_accel_chips", "accel_chip"),
+                              (key, v, out))
+
+    def test_numbers_finite(self):
+        for key in ("calibration_travel_speed", "calibration_accel",
+                    "calibration_z_height", "live_speed"):
+            for v in ("nan", float("nan"), "inf", 1e400):
+                with self.assertRaises(E):
+                    settings.validate(key, v)
+        with self.assertRaises(E):
+            settings.validate("calibration_center", ["nan", 10])
+        with self.assertRaises(E):
+            settings.validate("calibration_speeds", [20, "nan"])
+
+    def test_bad_keys(self):
+        for key in ([], {}, None, 3, "x" * 500):
+            with self.assertRaises(E):
+                settings.validate(key, 1)
+
+
 class VibrationTool(unittest.TestCase):
     def test_pick(self):
         pick = settings.pick_vibration_tool

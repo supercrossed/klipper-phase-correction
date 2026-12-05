@@ -155,15 +155,27 @@ ps_calc_position(struct stepper_kinematics *sk, struct move *m
     // Motor velocity by a 20us finite difference inside the same move: short
     // against the correction's own period (>= 1 ms at the highest speeds),
     // long against the solver's time resolution.  Near the move start the
-    // second sample lies after the time; a move too short for that returns
-    // the uncorrected position (no speed known).
+    // second sample lies after the time.  A move shorter than 40us (a
+    // junction piece, an input shaper fragment) uses its mean velocity:
+    // returning the bare position there made a step burst out and back
+    // whenever the shift exceeded half a microstep.
     double dt = .00002;
-    double ts = move_time >= dt ? move_time - dt : move_time + dt;
-    if (ts > m->move_t)
-        ts = m->move_t;
-    if (fabs(move_time - ts) < 1.e-9)
-        return pos;
-    double v = (pos - in->calc_position_cb(in, m, ts)) / (move_time - ts);
+    double t0, t1;
+    if (m->move_t < 2. * dt) {
+        t0 = 0.;
+        t1 = m->move_t;
+    } else if (move_time >= dt) {
+        t0 = move_time - dt;
+        t1 = move_time;
+    } else {
+        t0 = move_time;
+        t1 = move_time + dt;
+    }
+    if (t1 - t0 < 1.e-12)
+        return pos;                  // a move of no duration: no speed
+    double p0 = t0 == move_time ? pos : in->calc_position_cb(in, m, t0);
+    double p1 = t1 == move_time ? pos : in->calc_position_cb(in, m, t1);
+    double v = (p1 - p0) / (t1 - t0);
     return pos + ps_shift(ps, pos, v);
 }
 

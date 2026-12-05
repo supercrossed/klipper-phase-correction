@@ -26,6 +26,7 @@ from . import (accel, core, groups, models, plots, profiles, settings,
                speeds, tables)
 from .actuators import capabilities
 from .plain import plain
+from .webhook import safe_webhook
 from .profiles import MAX_TOTAL_MAG, NSPD, ProfileError
 from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
 
@@ -35,6 +36,8 @@ VERSION = "0.12.2"
 # a profile that does not match the drivers at startup is checked again
 # for this long (startup macros that set driver fields)
 AUTO_SETTLE_S = 20.0
+WATCH_S = 5.0           # driver setup check while standing still
+
 
 class PhaseCorrection:
     def __init__(self, config):
@@ -183,6 +186,7 @@ class PhaseCorrection:
         self.user_choice = None       # last ENABLE/DISABLE (auto-enable
                                       # never overrides it)
         self.forced = False           # ENABLE FORCE=1: ignore fingerprints
+        self._watching = False
         self.broken = None            # set when the plugin must stay off
         self.calibrating = None       # leader of the group calibrated
         self.calibrating_members = set()   # its members (probes attached)
@@ -239,17 +243,18 @@ class PhaseCorrection:
         # request comes over the API (Moonraker: POST
         # /printer/phase_correction/stop; live_stop is the 0.10 name)
         webhooks = self.printer.lookup_object("webhooks")
-        webhooks.register_endpoint("phase_correction/stop",
-                                   self._handle_stop)
-        webhooks.register_endpoint("phase_correction/live_stop",
-                                   self._handle_stop)
+
+        def endpoint(path, handler):
+            webhooks.register_endpoint(path, safe_webhook(self.printer,
+                                                          handler))
+        endpoint("phase_correction/stop", self._handle_stop)
+        endpoint("phase_correction/live_stop", self._handle_stop)
         # the web panel's Settings tab (Moonraker: POST
         # /printer/phase_correction/settings {"set": {...}, "reset": [...]})
-        webhooks.register_endpoint("phase_correction/settings",
-                                   self._handle_settings)
+        endpoint("phase_correction/settings", self._handle_settings)
         # the panel's Vibration test dialog: which tools work, run times
-        webhooks.register_endpoint("phase_correction/vibration_test",
-                                   self._handle_vibration_test)
+        endpoint("phase_correction/vibration_test",
+                 self._handle_vibration_test)
         gcode.register_command("PHASE_CORRECTION_SETTINGS",
                                self.cmd_SETTINGS,
                                desc=self.cmd_SETTINGS_help)
@@ -292,9 +297,12 @@ class PhaseCorrection:
             new = {}
         else:
             for key in reset:
-                if key not in settings.SCHEMA:
-                    raise settings.SettingsError("unknown setting %s" % key)
+                if not isinstance(key, str) or key not in settings.SCHEMA:
+                    raise settings.SettingsError("unknown setting %.64r"
+                                                 % (key,))
                 new.pop(key, None)
+        if not isinstance(values or {}, dict):
+            raise settings.SettingsError("set: {setting: value} expected")
         for key, value in (values or {}).items():
             new[key] = settings.validate(key, value)
             if key == "motor_accel_chips":
@@ -592,11 +600,10 @@ class PhaseCorrection:
         """Enable from the saved profile once, at a standstill, unless the
         user already switched phase correction on or off."""
         if self.user_choice is not None:
+            self._start_watch()
             return self.reactor.NEVER
         try:
-            print_time, est_print_time, lookahead_empty = \
-                self.toolhead.check_busy(eventtime)
-            if not lookahead_empty or est_print_time < print_time:
+            if not self.at_standstill(eventtime):
                 return eventtime + 0.5     # something is moving, try later
             if self.profile_error:
                 msg = ("phase_correction: profile not loaded (%s) - correction "
@@ -606,6 +613,10 @@ class PhaseCorrection:
                 return self.reactor.NEVER
             if self.printer.get_start_args().get("debugoutput") is None:
                 self.measure_fine_all()
+                # the MSCNT reads let other code run (a print may have
+                # started): switch only at a standstill, no yield from here
+                if not self.at_standstill(self.reactor.monotonic()):
+                    return self.reactor.monotonic() + 0.5
             self.check_profile()
             if self.profile_problems and eventtime < self.auto_deadline:
                 # a startup [delayed_gcode] may still be setting the
@@ -624,7 +635,60 @@ class PhaseCorrection:
                 self._respond(msg)
         except Exception:
             logging.exception("phase_correction: auto enable failed")
+        self._start_watch()
         return self.reactor.NEVER
+
+    def at_standstill(self, eventtime):
+        """Nothing queued or moving and no print running or paused: the
+        moment the correction may be attached or detached without a jump
+        (a flush then starts every motor from rest)."""
+        if self.is_printing() or self.homing_moves or \
+                self.progress is not None or self.background is not None \
+                or self.calibrating is not None:
+            return False
+        print_time, est_print_time, lookahead_empty = \
+            self.toolhead.check_busy(eventtime)
+        return lookahead_empty and est_print_time >= print_time
+
+    def _start_watch(self):
+        if not self._watching:
+            self._watching = True
+            self.reactor.register_timer(self._watch,
+                                        self.reactor.monotonic() + WATCH_S)
+
+    def _watch(self, eventtime):
+        """A driver change after startup (SET_TMC_CURRENT, SET_TMC_FIELD,
+        a macro) makes the tables wrong for that motor.  Checked while the
+        printer stands still, never during a print: the correction is
+        switched off for the motor (or on again when the setup matches
+        again) and the status tells the truth."""
+        try:
+            if self.broken:
+                return self.reactor.NEVER
+            if not self.store.has() or not self.at_standstill(eventtime):
+                return eventtime + WATCH_S
+            before = dict(self.profile_problems)
+            self.check_profile()      # no yield: still at the standstill
+            if self.profile_problems != before and self.enabled:
+                gone = sorted(set(self.profile_problems) - set(before))
+                back = sorted(set(before) - set(self.profile_problems))
+                parts = []
+                if gone:
+                    parts.append("correction off for %s (%s)" % (
+                        ", ".join(gone), "; ".join(
+                            ", ".join(self.profile_problems[n])
+                            for n in gone)))
+                if back:
+                    parts.append("setup matches the profile again for %s"
+                                 % ", ".join(back))
+                if parts:
+                    msg = ("phase_correction: driver setup changed - %s"
+                           % "; ".join(parts))
+                    logging.warning(msg)
+                    self._respond(msg)
+        except Exception:
+            logging.exception("phase_correction: profile watch failed")
+        return eventtime + WATCH_S
 
     # reconcile -------------------------------------------------------------
     def admitted(self, name):
@@ -810,7 +874,6 @@ class PhaseCorrection:
         except ProfileError as e:
             raise self.printer.command_error(str(e))
         self.profile = data
-        self.check_profile()
         return self.profile_path
 
     def get_names(self, gcmd):
@@ -1268,7 +1331,12 @@ class PhaseCorrection:
 
     def cmd_SAVE(self, gcmd):
         adopted = []
-        if gcmd.get_int("ADOPT", 0):
+        adopt = gcmd.get_int("ADOPT", 0)
+        if adopt:
+            # adopting can admit a motor that was excluded: switch at a
+            # standstill, not in the middle of a print
+            self.check_not_printing(gcmd)
+            self.idle()
             # explicit user decision: the tables stay valid for the setup
             # that is configured now (e.g. after a harmless config change)
             now = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -1277,6 +1345,9 @@ class PhaseCorrection:
                     self.store.adopt(n, self.steppers[n].fingerprint(), now)
                     adopted.append(n)
         path = self.save_profile()
+        if adopt:
+            self.check_profile()
+            self.idle()
         msg = "saved %s" % path
         if adopted:
             msg += " (current driver setup adopted for %s)" % ", ".join(
@@ -1287,10 +1358,18 @@ class PhaseCorrection:
         gcmd.respond_info(msg)
 
     def resolve_file(self, name):
+        """A file to read (REPORT=, LOAD FILE=, ARMS=file:): a name in
+        results_dir, or an absolute path."""
         name = os.path.expanduser(name)
         if os.path.isabs(name):
             return name
         return os.path.join(self.results_dir, name)
+
+    def output_file(self, name):
+        """A file REFIT OUT= may write (profiles.output_path)."""
+        return profiles.output_path(self.results_dir, name, (
+            self.profile_path, profiles.previous_path(self.profile_path),
+            self.settings_path))
 
     cmd_REFIT_help = ("Rebuild tables from a calibration report with another "
                       "model (REPORT= MODEL=table|static, OUT= writes a "
@@ -1314,11 +1393,10 @@ class PhaseCorrection:
             lines += ["%s H%d%s: %s" % (n, h, "+" if d else "-", t)
                       for (h, d), t in sorted(nt.items())]
         if outfile:
-            outfile = self.resolve_file(outfile)
-            if os.path.abspath(outfile) == os.path.abspath(
-                    self.profile_path):
-                raise gcmd.error("OUT= must not be the active profile "
-                                 "(omit OUT= to apply, then SAVE)")
+            try:
+                outfile = self.output_file(outfile)
+            except ValueError as e:
+                raise gcmd.error(str(e))
             data = profiles.build(
                 list(res), self.harmonics,
                 {n: t for n, (t, _) in res.items()},

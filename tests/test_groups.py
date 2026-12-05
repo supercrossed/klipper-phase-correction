@@ -155,6 +155,40 @@ class Frames(unittest.TestCase):
         self.assertTrue(-math.pi <= p < math.pi)
         self.assertAlmostEqual(math.sin(p), math.sin(math.pi - 3.0), 12)
 
+    def interp(self, pts, v):
+        # what phase_sk.c does: linear in magnitude and phase
+        for (v0, m0, p0), (v1, m1, p1) in zip(pts, pts[1:]):
+            if v0 <= v <= v1:
+                u = (v - v0) / (v1 - v0)
+                return cmath.rect(m0 + u * (m1 - m0), p0 + u * (p1 - p0))
+        raise ValueError(v)
+
+    def test_interpolation_between_speeds(self):
+        # leader phases -0.1 .. +0.1 (continuous); an opposite-sense member
+        # (rel -1) maps them to pi+0.1 .. pi-0.1, i.e. across +-pi.  Between
+        # the knots the member must apply the leader's correction mapped,
+        # never the opposite (audit finding: per-point wrapping gave ~0
+        # phase at the midpoint instead of ~pi).
+        for rel, offset in ((-1, 0.0), (-1, 0.37), (1, 3.1), (1, -2.9)):
+            for h in (1, 2, 4, 8):
+                lead = [(10.0, 0.01, -0.1), (20.0, 0.012, 0.1),
+                        (40.0, 0.008, 0.45), (80.0, 0.004, -0.3)]
+                out = groups.member_tables({1: {h: lead}}, "leader", rel,
+                                           offset)[1][h]
+                for v in (10.0, 12.5, 15.0, 17.5, 20.0, 30.0, 60.0, 80.0):
+                    lc = self.interp(lead, v)
+                    # leader phases are continuous, so interpolating the
+                    # mapped phases equals mapping the interpolated one
+                    want = cmath.rect(abs(lc), groups.member_phase(
+                        self.lead_phase(lead, v), h, "leader", rel, offset))
+                    got = self.interp(out, v)
+                    self.assertLess(abs(got - want), 1e-12, (rel, offset, h, v))
+
+    def lead_phase(self, pts, v):
+        for (v0, _, p0), (v1, _, p1) in zip(pts, pts[1:]):
+            if v0 <= v <= v1:
+                return p0 + (v - v0) / (v1 - v0) * (p1 - p0)
+
     def test_offsets(self):
         self.assertAlmostEqual(groups.offset_of(1.0, 1.5, 1), 0.5)
         self.assertAlmostEqual(groups.offset_of(1.0, 1.5, -1), 2.5)

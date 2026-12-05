@@ -176,13 +176,33 @@ def member_const(c, h, frame, rel, offset):
 
 
 def member_tables(tables, frame, rel, offset):
-    """Leader tables {d: {h: [(speed, mag, phase)]}} for the member."""
+    """Leader tables {d: {h: [(speed, mag, phase)]}} for the member.
+
+    phase_sk.c interpolates the phase linearly between speeds, so the
+    member's phases must stay continuous like the leader's: only the first
+    point is wrapped to [-pi, pi), the others keep their distance to the
+    previous point (wrapping each point alone made the member's correction
+    turn the long way round - up to the opposite sign - between two
+    speeds whose phases straddle +-pi)."""
     if frame == "own":
         return {d: {h: list(pts) for h, pts in t.items()}
                 for d, t in tables.items()}
-    return {d: {h: [(v, m, _wrap(member_phase(p, h, frame, rel, offset)))
-                    for v, m, p in pts] for h, pts in t.items()}
+    return {d: {h: _continuous([(v, m, member_phase(p, h, frame, rel, offset))
+                                for v, m, p in pts])
+                for h, pts in t.items()}
             for d, t in tables.items()}
+
+
+def _continuous(pts):
+    out, prev = [], None
+    for v, m, p in pts:
+        if prev is None:
+            p = _wrap(p)
+        else:
+            p += 2.0 * math.pi * round((prev - p) / (2.0 * math.pi))
+        out.append((v, m, p))
+        prev = p
+    return out
 
 
 def _wrap(p):

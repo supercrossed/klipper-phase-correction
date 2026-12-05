@@ -92,6 +92,21 @@ class Plots(unittest.TestCase):
         plots._procs.append((FakeProc(0), ["verify-1.json"], log))
         self.assertIsNone(plots.status()["error"])
 
+    def test_no_second_drawing_of_a_report(self):
+        plots._mpl.update(ok=True, why=None)
+        self.write("verify-20261205-101010.json")
+        plots._procs.append((FakeProc(None), ["verify-20261205-101010.json"],
+                             os.path.join(self.tmp, plots.LOG)))
+        real = plots.subprocess.Popen
+        plots.subprocess.Popen = lambda *a, **k: self.fail("spawned")
+        self.addCleanup(setattr, plots.subprocess, "Popen", real)
+        self.assertTrue(plots._spawn(
+            [os.path.join(self.tmp, "verify-20261205-101010.json")]))
+        self.assertEqual(len(plots._procs), 1)
+        # at most MAX_PROCS at once
+        plots._procs.append((FakeProc(None), ["verify-2.json"], "x"))
+        self.assertFalse(plots._spawn([os.path.join(self.tmp, "other.json")]))
+
     def test_broken_matplotlib_from_report_py(self):
         plots._mpl.update(ok=True, why=None)
         log = os.path.join(self.tmp, plots.LOG)

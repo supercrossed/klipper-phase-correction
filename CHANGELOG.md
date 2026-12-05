@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+Fixes from a code audit of 0.12.2 (two independent reviews):
+
+* **AWD pairs with opposite motor direction** (a group member corrected in
+  the leader's frame): between two calibration speeds whose phases lie on
+  both sides of ±180° the member could get the wrong, up to the opposite,
+  correction. The phase was wrapped per table point and the step
+  generation interpolates it linearly; it now stays continuous. Exact at
+  the calibration speeds, so VERIFY at those speeds did not show it. No
+  recalibration needed: the tables are rebuilt when the profile loads.
+* **Very short moves** (under 40 µs, e.g. junction pieces): the end of a
+  move under 20 µs got no correction, a short step burst out and back when
+  the shift exceeded half a microstep. They now use the move's mean speed.
+* **A malformed request to `/printer/phase_correction/settings` could shut
+  Klipper down** (also during a print): every API handler now answers an
+  unexpected error as a request error. Settings reject NaN / infinity and
+  non-text keys.
+* **Web panel**: a report could put markup into the panel (axes check
+  count); now escaped.
+* **`REFIT OUT=`** writes only a plain file name in the results directory
+  and never the profile, its backup, `settings.json`, panel files or a
+  report (it accepted any path). Report and profile files over 64 MB are
+  not read.
+* **Switching at a standstill**: `SAVE ADOPT=1` is refused while printing
+  and switches at a standstill; the startup auto-enable checks again for a
+  standstill (and no print, also a paused one) after reading the drivers.
+* **Driver changes after startup** (`SET_TMC_CURRENT`, `SET_TMC_FIELD`)
+  are now noticed: checked every 5 s while the printer stands still, never
+  during a print. A changed motor's correction goes off with a message
+  (and on again when the setup matches again); the status shows the
+  mismatch instead of "profile OK".
+* A calibration in which no motor got usable tables no longer switches the
+  correction on (it stays off after a `DISABLE`).
+* `VERIFY ARMS=file:Name.json` keeps the case of the file name.
+* PNG drawing: a repeated `PLOT` / *Draw PNG* starts no second process for
+  a report already being drawn (they shared one temporary file), at most
+  two run at once, at a lower CPU priority.
+* `tools/direction_test.py` and `tools/vfa_test.py` need `--max-accel`
+  (your `max_accel`): no test acceleration above it, and the files end
+  with your limits (they left 5000 mm/s² set, possibly above the
+  printer's).
+* Settings and profile files are flushed to disk before they replace the
+  old ones.
+* Tests: `phase_sk.c` built stand-alone (short moves, continuity), group
+  table interpolation, hostile settings values, API error handling, output
+  paths.
+
 * Documentation brought up to date (audit against the code): homing and
   probing moves are not corrected (since 0.12.0; three pages still
   described a trigger offset); calibration ~12 min and verification ~7 min

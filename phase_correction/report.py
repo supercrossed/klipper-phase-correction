@@ -94,7 +94,8 @@ def main():
                 fig = plot_verify(plt, data, name)
             else:
                 fig = plot_calibration(plt, data, name)
-            tmp = out + ".tmp.png"
+            # per process: two drawings of one report never share it
+            tmp = "%s.%d.tmp.png" % (out[:-4], os.getpid())
             fig.savefig(tmp, dpi=110, facecolor=PLANE)
             plt.close(fig)
             os.replace(tmp, out)

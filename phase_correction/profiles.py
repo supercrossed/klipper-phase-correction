@@ -186,8 +186,14 @@ def _valid_group(g):
                                  and _finite(off))))
 
 
+MAX_READ = 64 << 20     # a report with every stroke is a few MB
+
+
 def read(path):
     try:
+        if os.path.getsize(path) > MAX_READ:
+            raise ProfileError("cannot read %s: larger than %d MB"
+                               % (path, MAX_READ >> 20))
         with open(path) as f:
             return json.load(f)
     except (OSError, ValueError) as e:
@@ -215,12 +221,43 @@ def build(names, harmonics, tables, provenance, extra=None):
     return data
 
 
+REPORT_PREFIXES = ("calibration", "verify", "live", "lut", "joint", "direct",
+                   "shaketune", "wobblescope")
+PANEL_FILES = ("labels.json", "meta.json")
+
+
+def output_path(results_dir, name, protected=()):
+    """The path a G-code parameter (REFIT OUT=) may write: a plain *.json
+    file name in results_dir that is not one of the protected files (the
+    profile, its backup, settings.json), a panel file or a report.  Any
+    other path - a directory, ~, .., a link to the profile - is refused,
+    so a command cannot overwrite an unrelated file.  ValueError."""
+    name = (name or "").strip()
+    base = os.path.basename(name)
+    if not base or base != name or base.startswith(".") \
+            or not base.lower().endswith(".json") or len(base) > 128:
+        raise ValueError("OUT= must be a file name like refit-x.json "
+                         "(written to %s)" % results_dir)
+    if base in PANEL_FILES or base.split("-", 1)[0] in REPORT_PREFIXES \
+            or base in {os.path.basename(p) for p in protected}:
+        raise ValueError("OUT=%s would overwrite the profile, the settings "
+                         "or a report" % base)
+    path = os.path.join(results_dir, base)
+    real = os.path.realpath(path)
+    if any(real == os.path.realpath(p) for p in protected):
+        raise ValueError("OUT= must not be the active profile (omit OUT= "
+                         "to apply, then SAVE)")
+    return path
+
+
 def write_atomic(path, data):
     tmp = path + ".tmp"
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(tmp, "w") as f:
             json.dump(data, f, indent=1, allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except (OSError, ValueError) as e:
         try:
