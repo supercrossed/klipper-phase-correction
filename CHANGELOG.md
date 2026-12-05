@@ -57,8 +57,9 @@
   order, a manifest of every run (state, raw recording + SHA-256,
   temperatures) and a comparison on one scale: Shake&Tune's energy, the
   motor harmonics, the other motor orders and a control band far from every
-  motor order. black2: Shake&Tune energy −82 % (−57 % as amplitude),
-  harmonics −89 %, control −6 %, same-state runs within 2 %. See
+  motor order. black2, measured twice: Shake&Tune energy −81 % (95 % CI
+  −83 … −79 %; −57 % as amplitude), harmonics −88 %, control −4 %,
+  same-state runs within 2 %. See
   docs/shaketune.md.
 * **IDEX: both carriages and the Y motors.** With `[dual_carriage]` each
   motor group is measured in a carriage mode in which it turns alone
@@ -121,8 +122,10 @@
   reports and the panel's time estimate count a group once. Profiles keep
   format 2 (a `group` entry per motor); a profile calibrated one motor at a
   time on grouped motors is flagged and not applied until you recalibrate.
-  Tested offline (simulated two-motor plant, frame transforms, refit), not
-  yet on an AWD printer.
+  Tested offline (simulated two-motor plant, frame transforms, refit) and
+  on hardware: Phoenix MINI (hybrid CoreXY IDEX, every belt driven by two
+  motors: a0+a1, b0+b1 and y0+y1 with opposite `dir_pin` senses), VERIFY
+  −85 to −95 % at 20–100 mm/s after the homing fix below.
 
 ## 0.11.3 (2026-12-05)
 

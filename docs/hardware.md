@@ -100,7 +100,7 @@ qualify.
 | cartesian, limited_cartesian | expected to work, untested. Bed-slinger Y moves the bed; see accelerometers below. |
 | hybrid_corexy (Markforged) | X motor: one single-motor smoke test on an IDEX printer (Klipper v0.14.0-8, report not in the repository); otherwise untested |
 | IDEX / dual carriage | **both carriages and the Y motors** in one run (since 0.12): the plugin switches the carriage modes itself, see [IDEX](#idex). Hybrid CoreXY IDEX (generic_cartesian `a = x-y`, `b = u+y`, `y`) tested on one machine. |
-| AWD (stepper_x1, stepper_y1…) | the motors of one belt are a **motor group** (`groups: auto`): calibrated and verified together, every probe on all of them at once, the same correction on each. List every motor in `steppers`. Checked offline only (simulation); untested on hardware. See [AWD](#awd) below. |
+| AWD (stepper_x1, stepper_y1…) | the motors of one belt are a **motor group** (`groups: auto`): calibrated and verified together, every probe on all of them at once, the same correction on each. List every motor in `steppers`. Tested on one machine: Phoenix MINI, three two-motor belts (a0+a1, b0+b1, y0+y1, partly with opposite `dir_pin` senses). With [motors_sync](https://github.com/MRX8024/motors-sync) put `SYNC_MOTORS RESTORE_SYNC=1` in the homing macro, see [troubleshooting](troubleshooting.md). See [AWD](#awd) below. |
 | CoreXZ, hybrid_corexz | **not possible**: the motors move Z, so the calibration cannot isolate them in XY |
 | delta, deltesian, rotary_delta, polar, winch | **not possible** (non-linear) |
 
