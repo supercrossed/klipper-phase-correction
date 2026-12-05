@@ -32,6 +32,10 @@ from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
 VERSION = "0.11.3"
 
 
+# a profile that does not match the drivers at startup is checked again
+# for this long (startup macros that set driver fields)
+AUTO_SETTLE_S = 20.0
+
 class PhaseCorrection:
     def __init__(self, config):
         self.printer = config.get_printer()
@@ -145,8 +149,14 @@ class PhaseCorrection:
                               {m: m for m in models.MODELS}, "table"))
         base("accel_chip", config.get("accel_chip", None))
         # per motor, e.g. accel_chip_stepper_y: adxl345 bed (bed slinger)
-        motor_chips = {n: config.get("accel_chip_" + n) for n in self.names
-                       if config.get("accel_chip_" + n, None)}
+        # ("stepper a0" of generic_cartesian: accel_chip_stepper_a0)
+        motor_chips = {}
+        for n in self.names:
+            for key in ("accel_chip_" + n.replace(" ", "_"),
+                        "accel_chip_" + n):
+                if config.get(key, None):
+                    motor_chips[n] = config.get(key)
+                    break
         self.cfg_base["motor_accel_chips"] = (motor_chips, bool(motor_chips))
         # keep every stroke's accelerometer data (raw-*.npz) by default
         base("keep_raw", config.getboolean("keep_raw", False))
@@ -517,6 +527,7 @@ class PhaseCorrection:
         self.caps = caps
         self.reactor.register_timer(self._plot_missing,
                                     self.reactor.monotonic() + 20.0)
+        self.auto_deadline = self.reactor.monotonic() + AUTO_SETTLE_S
         self.reactor.register_timer(self._auto_enable,
                                     self.reactor.monotonic() + 1.5)
 
@@ -558,6 +569,10 @@ class PhaseCorrection:
             if self.printer.get_start_args().get("debugoutput") is None:
                 self.measure_fine_all()
             self.check_profile()
+            if self.profile_problems and eventtime < self.auto_deadline:
+                # a startup [delayed_gcode] may still be setting the
+                # drivers (SET_TMC_FIELD): look again a bit later
+                return eventtime + 2.0
             if self.auto_enable and self.store.has():
                 self.enabled = True
                 logging.info("phase_correction: enabled from %s",
@@ -766,6 +781,9 @@ class PhaseCorrection:
         n = gcmd.get("STEPPER", None)
         if n is None:
             return list(self.names)
+        # generic_cartesian "stepper b0" also as stepper_b0 or b0
+        n = next((c for c in (n, n.replace("_", " "), "stepper " + n)
+                  if c in self.names), n)
         if n not in self.names:
             raise gcmd.error("Unknown phase correction stepper %s" % n)
         return list(self.group_of(n))

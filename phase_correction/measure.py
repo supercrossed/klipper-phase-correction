@@ -15,7 +15,7 @@ import time
 
 import numpy as np
 
-from . import accel, groups
+from . import accel, groups, idex
 from .actuators import has_field
 from .plots import plot
 from .raw import RawStore
@@ -169,13 +169,15 @@ class CaptureData:
         return (pos[i1] - pos[i0]) / dt
 
 
-def motor_vector(kin, name, center):
+def motor_vector(kin, name, center, members=None):
     """Toolhead displacement (x, y, z) per 1 mm of motor 'name' with all
     other motion steppers fixed.  Generic for linear kinematics: solved
-    from the steppers' own position functions.  ValueError if the motor
-    cannot be measured on its own."""
+    from the steppers' own position functions.  members: the motor group
+    that turns together (default: name and the motors of its rail).
+    ValueError if the motor cannot be measured on its own."""
     steppers = [s for s in kin.get_steppers() if s.get_trapq() is not None]
     c = np.asarray(center, dtype=float)
+    names = []
 
     def grad(s, at):
         p0 = s.calc_position_from_coord(list(at))
@@ -192,13 +194,18 @@ def motor_vector(kin, name, center):
         if np.max(np.abs(g)) < 1e-12:
             continue
         rows.append(g)
+        names.append(s.get_name())
         targets.append(1.0 if s.get_name() == name else 0.0)
     target_row = [r for r, t in zip(rows, targets) if t]
     if not target_row:
         raise ValueError("%s is not a motion stepper" % name)
-    # steppers mechanically identical to the target (AWD) move with it
+    # the other motors of its group or rail (AWD) move with it; a motor of
+    # another rail with the same row (hybrid IDEX: b = u+y and y while u
+    # waits) must stay still, else the measurement mixes both
     for i, r in enumerate(rows):
-        if np.allclose(r, target_row[0]):
+        same = names[i] in (members or ()) or \
+            groups.rail_of(names[i]) == groups.rail_of(name)
+        if same and np.allclose(r, target_row[0]):
             targets[i] = 1.0
     G = np.array(rows)
     e = np.array(targets)
@@ -313,6 +320,19 @@ class Motor:
         self.chip = chip
         self.period = ps_stepper.period()
         self.fs = None
+        # where it is measured: centre and (lo, hi) of the toolhead, and on
+        # an IDEX the carriage modes and positions (idex.py)
+        self.center = self.limits = None
+        self.setup = self.targets = None
+
+    def where(self):
+        """IDEX: carriage modes and positions for the report, else None."""
+        if self.setup is None:
+            return None
+        return {"carriages": idex.label(self.setup),
+                "positions": {k: round(v, 2) for k, v in
+                              sorted(self.targets.items())},
+                "center": [round(float(x), 2) for x in self.center]}
 
     def fmax(self):
         return FMAX_FRACTION * self.fs if self.fs else FMAX_DEFAULT
@@ -379,6 +399,7 @@ class Runner:
         keep = gcmd.get_int("RAW", 1 if pc.keep_raw else 0, minval=0,
                             maxval=1)
         self.raw = RawStore() if keep else None
+        self.idex = None      # Idex on a printer with [dual_carriage]
 
     def info(self, msg):
         self.gcmd.respond_info(msg)   # also lands in klippy.log
@@ -439,10 +460,16 @@ class Runner:
                        [float(x) for x in st["axis_maximum"][:3]])
         self.center, self.z = self._center_z()
         self.motors = {}
+        try:
+            self.idex = idex.Idex.find(self.printer, self.toolhead)
+        except idex.IdexError as e:
+            raise self.gcmd.error(str(e))
+        if self.idex is not None:
+            self.idex.save()
         gframes = self.pc.group_frames()
         for g in self.groups:
             n = g[0]
-            u = self._motor_vector(n)
+            u, setup = self._motor_vector(n, g)
             chip_name, _ = self._accel_chip(n, accel.motor_axis(u))
             chip = self.printer.lookup_object(chip_name, None)
             if chip is None or not hasattr(chip, "start_internal_client"):
@@ -458,17 +485,24 @@ class Runner:
                                           % mb)
                 frames[mb] = (frame, rel, off)
             m = Motor(n, self.pc.steppers[n], u, chip_name, chip, g, frames)
+            self._place(m, setup)
             # requested accel is in motor mm/s^2; cap the toolhead accel of
             # the cruise at the machine's max_accel
             m.accel = min(self.accel, self.machine_accel / m.un)
             self.motors[n] = m
             self.info("%s: moves toolhead (%.3f, %.3f) per motor mm, "
-                      "accelerometer [%s], electrical period %.3f mm%s%s"
+                      "accelerometer [%s], electrical period %.3f mm%s%s%s"
                       % (m.label, u[0], u[1], chip_name, m.period,
                          ", accel limited to %.0f mm/s^2 by max_accel"
                          % (m.accel * m.un) if m.accel < self.accel else "",
                          "".join("; %s: %s frame, angle offset %.3f rad" % (
-                             mb, f[0], f[2]) for mb, f in frames.items())))
+                             mb, f[0], f[2]) for mb, f in frames.items()),
+                         "" if setup is None else
+                         "; measured with carriages %s (%s), centre %.1f,"
+                         "%.1f" % (idex.label(setup), ", ".join(
+                             "%s at %.1f" % kv for kv in sorted(
+                                 m.targets.items())), m.center[0],
+                             m.center[1])))
         self.accel_preflight()
 
     def accel_preflight(self):
@@ -545,9 +579,9 @@ class Runner:
     def _accel_chip(self, name, axis):
         """-> (chip, source); see accel.py for the order."""
         g = self.gcmd.get
+        key = "ACCEL_CHIP_" + name.upper().replace(" ", "_")
         chip, source = self.pc.accel_for(name, axis, [
-            (g("ACCEL_CHIP_" + name.upper(), None), "ACCEL_CHIP_%s="
-             % name.upper()),
+            (g(key, None), key + "="),
             (g("ACCEL_CHIP", None), "ACCEL_CHIP=")])
         if not chip:
             raise self.gcmd.error(
@@ -556,12 +590,47 @@ class Runner:
                 "ACCEL_CHIP=" % name)
         return chip, source
 
-    def _motor_vector(self, name):
+    def _motor_vector(self, name, members=None):
+        """-> (toolhead direction per motor mm, IDEX setup or None).  On an
+        IDEX the carriage modes are tried (without moving) until the motor
+        turns alone; the saved modes are back afterwards."""
+        kin = self.toolhead.get_kinematics()
+        if self.idex is None:
+            try:
+                return motor_vector(kin, name, self.center, members), None
+            except ValueError as e:
+                raise self.gcmd.error(str(e))
+        why = []
         try:
-            return motor_vector(self.toolhead.get_kinematics(), name,
-                                self.center)
-        except ValueError as e:
-            raise self.gcmd.error(str(e))
+            for setup in idex.candidates(self.idex.pairs()):
+                self.idex.modes(setup)
+                try:
+                    return (motor_vector(kin, name, self.center, members),
+                            setup)
+                except ValueError as e:
+                    why.append("%s: %s" % (idex.label(setup), e))
+        finally:
+            self.idex.restore(move=False)
+        raise self.gcmd.error("%s cannot move on its own in any carriage "
+                              "mode (%s)" % (name, "; ".join(why)))
+
+    def _place(self, m, setup):
+        """Centre and range of motor m (and the carriage positions on an
+        IDEX)."""
+        if setup is None:
+            m.center, m.limits = self.center, self.limits
+            return
+        try:
+            pos, axes = self.idex.plan(setup, self.center,
+                                       self.cfg["margin"])
+        except idex.IdexError as e:
+            raise self.gcmd.error("%s: %s" % (m.label, e))
+        c = np.array(self.center, dtype=float)
+        lo, hi = list(self.limits[0]), list(self.limits[1])
+        for axis, (x, (a, b)) in axes.items():
+            c[axis], lo[axis], hi[axis] = x, a, b
+        m.center, m.limits = c, (lo, hi)
+        m.setup, m.targets = setup, pos
 
     # motion ------------------------------------------------------------------
     def plan(self, m, v, cruise_s=CRUISE_S):
@@ -572,12 +641,13 @@ class Runner:
             return None, "toolhead speed %.0f > %s %.0f" % (
                 v * m.un, "MAX_SPEED" if vlim == self.max_speed
                 else "max_velocity", vlim)
-        lo, hi = self.limits
+        lo, hi = m.limits or self.limits
+        center = self.center if m.center is None else m.center
         margin = self.cfg["margin"]
         half = float("inf")
         for i in (0, 1):
             if abs(m.u[i]) > 1e-9:
-                room = min(self.center[i] - lo[i], hi[i] - self.center[i])
+                room = min(center[i] - lo[i], hi[i] - center[i])
                 half = min(half, (room - margin) / abs(m.u[i]))
         ramp = v * v / m.accel
         cruise = min(max(cruise_s * v, MIN_PERIODS * m.period), CRUISE_MAX,
@@ -591,13 +661,30 @@ class Runner:
         self.travel_accel = min(5000.0, self.machine_accel)
         self.toolhead.set_max_velocities(None, self.travel_accel, None, 0.0)
         self.toolhead.manual_move([None, None, self.z], 10.0)
-        self.toolhead.manual_move([float(self.center[0]),
-                                   float(self.center[1]), None],
-                                  self.travel_speed)
+        if self.idex is None:
+            self.toolhead.manual_move([float(self.center[0]),
+                                       float(self.center[1]), None],
+                                      self.travel_speed)
+
+    def enter(self, m):
+        """IDEX: carriages to motor m's mode and positions, toolhead to its
+        centre (strokes then start there).  Nothing to do otherwise."""
+        if self.idex is None or m.setup is None:
+            return
+        self.center, self.limits = m.center, m.limits
+        if self.idex.now is None or \
+                idex.label(self.idex.now) != idex.label(m.setup):
+            self.idex.go(m.setup, m.targets, self.travel_speed)
+        self.toolhead.manual_move([float(m.center[0]), float(m.center[1]),
+                                   None], self.travel_speed)
 
     def end(self):
         try:
             self.toolhead.wait_moves()
+            if self.idex is not None:
+                # the carriages back where they were, in their old modes
+                self.idex.restore(move=True, speed=self.travel_speed)
+                self.toolhead.wait_moves()
         finally:
             self.toolhead.set_max_velocities(None, self.orig_limits[0], None,
                                              self.orig_limits[1])

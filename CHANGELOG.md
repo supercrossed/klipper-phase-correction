@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+* **IDEX: both carriages and the Y motors.** With `[dual_carriage]` each
+  motor group is measured in a carriage mode in which it turns alone
+  (hybrid CoreXY IDEX: `a` with x PRIMARY, `b` with u PRIMARY, the Y motors
+  in MIRROR), the other carriage parked at its outer end, and the saved
+  carriage state restored at the end. Calibrate, verify, live view, LUT
+  and the direct test; not `MODEL=joint`. See docs/hardware.md, IDEX.
+* `accel_chip_<stepper>`, `ACCEL_CHIP_<STEPPER>=` and `STEPPER=` accept
+  `_` for the space of generic_cartesian names (`accel_chip_stepper_b0`,
+  `STEPPER=stepper_b0`; `STEPPER=b0` works too).
+* **Fix: correction off after a restart on printers whose startup
+  `[delayed_gcode]` sets driver fields** (`SET_TMC_FIELD` a few seconds after
+  start): the profile check at startup now looks again for up to 20 s
+  before it reports a mismatch.
+* **Fix: a motor of another rail with the same kinematic row was measured
+  together with the target** (hybrid IDEX: the Y motors and the second
+  carriage's motors while it waits). Only motors of the group or rail now
+  count as turning together.
 * **Fix: printer shutdown "json encoding error: Encoding objects of type
   numpy.float64 is unsupported"** on Klipper with msgspec installed
   (mainline Klipper encodes webhooks with msgspec when available; Kalico

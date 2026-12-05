@@ -18,7 +18,7 @@ def _package():
     pkg = sys.modules.get("phase_correction")
     if pkg is None:
         pkg = types.ModuleType("phase_correction")
-        pkg.__path__ = []
+        pkg.__path__ = [ROOT]    # modules a loaded one imports load too
         sys.modules["phase_correction"] = pkg
     return pkg
 

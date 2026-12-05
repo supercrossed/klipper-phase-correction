@@ -314,6 +314,9 @@ class JointCalibration(Calibration):
     # run -------------------------------------------------------------------
     def run(self):
         self.check_ready()
+        if self.idex is not None:
+            raise self.gcmd.error("MODEL=joint is not supported with "
+                                  "[dual_carriage] yet")
         pc = self.pc
         if len(self.hs) < len(pc.harmonics):
             # harmonics not calibrated now keep their tables and get the

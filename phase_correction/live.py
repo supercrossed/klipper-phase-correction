@@ -92,6 +92,7 @@ class LiveView(Runner):
         ok = False
         try:
             self.begin()
+            self.enter(m)
             for i in range(self.strokes):
                 if pc.stop_request:
                     self.info("live view stopped after %d strokes" % i)

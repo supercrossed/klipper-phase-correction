@@ -175,6 +175,8 @@ class DirectTest(Runner):
         say = self.info
         try:
             self.begin()
+            if self.name in self.motors:
+                self.enter(self.motors[self.name])
             if pc.enabled:
                 pc.set_enabled(False)
             gcode.run_script_from_command(

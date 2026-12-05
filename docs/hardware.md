@@ -99,14 +99,58 @@ qualify.
 | limited_corexy | expected to work, untested |
 | cartesian, limited_cartesian | expected to work, untested. Bed-slinger Y moves the bed; see accelerometers below. |
 | hybrid_corexy (Markforged) | X motor: one single-motor smoke test on an IDEX printer (Klipper v0.14.0-8, report not in the repository); otherwise untested |
-| IDEX / dual carriage | only the active carriage is corrected. Calibrate each carriage while it is active with `PHASE_CORRECTION_CALIBRATE STEPPER=<name>`. **Set `calibration_center` and `calibration_margin`**: Klipper reports the X limits of both carriages together, so the default centre may not suit the active one, and the plugin does not know where the parked carriage is. |
-| hybrid CoreXY IDEX, Y | the Y motors and the second carriage's motors always turn together during Y moves, so they cannot be calibrated one by one (the plugin refuses or measures the sum). Not supported yet. |
+| IDEX / dual carriage | **both carriages and the Y motors** in one run (since 0.12): the plugin switches the carriage modes itself, see [IDEX](#idex). Hybrid CoreXY IDEX (generic_cartesian `a = x-y`, `b = u+y`, `y`) tested on one machine. |
 | AWD (stepper_x1, stepper_y1…) | the motors of one belt are a **motor group** (`groups: auto`): calibrated and verified together, every probe on all of them at once, the same correction on each. List every motor in `steppers`. Checked offline only (simulation); untested on hardware. See [AWD](#awd) below. |
 | CoreXZ, hybrid_corexz | **not possible**: the motors move Z, so the calibration cannot isolate them in XY |
 | delta, deltesian, rotary_delta, polar, winch | **not possible** (non-linear) |
 
 Z motors and extruders are not corrected. They rarely move fast enough for
 the error to matter.
+
+### IDEX
+
+With `[dual_carriage]` every motor group is measured in the first carriage
+mode in which it turns alone, found from the kinematics before anything
+moves:
+
+| motors (hybrid CoreXY IDEX) | carriage mode | the other carriage |
+|---|---|---|
+| `a0+a1` (x−y) | x PRIMARY | u waits at its outer end |
+| `b0+b1` (u+y) | u PRIMARY | x waits at its outer end |
+| `y0+y1` (y) | x PRIMARY + u MIRROR | both move, mirrored; diagonal strokes |
+
+On a plain IDEX (cartesian dual carriage) the X motors of each carriage get
+"PRIMARY" with the other parked, Y needs no change.
+
+* The parked carriage waits at the outer end of its range; the measured one
+  keeps `calibration_center` if that leaves room, else the middle of its
+  range. For MIRROR both carriages are placed so that the longest stroke
+  keeps `safe_distance` (+2 mm) between them; on a 425 mm machine with
+  `calibration_margin: 30` that is ±89 mm along X.
+* Carriages move one at a time, in an order that keeps them apart, each as
+  PRIMARY so Klipper's own `safe_distance` check guards the move too.
+* At the end (also after an error or a stop) `RESTORE_DUAL_CARRIAGE_STATE
+  MOVE=1` brings back the saved modes and carriage positions.
+* `calibration_margin` applies to every carriage, also to Y: keep it large
+  enough for anything at the ends of the axes (front motors, parking
+  brackets).
+* Each carriage needs its own accelerometer for its motors:
+  `accel_chip_<first motor of the group>` (spaces as `_`:
+  `accel_chip_stepper_b0` for `[stepper b0]`).
+* `MODEL=joint` is not supported with `[dual_carriage]`.
+
+First result (Phoenix MINI, hybrid CoreXY IDEX, mainline Klipper, verify
+3 repeats, motor harmonics as displacement OFF → ON): a0+a1 −89 %,
+b0+b1 −91 % (H1 36.6 → 2.6 µm at 20 mm/s), y0+y1 −86 % (MIRROR).
+
+```
+[phase_correction]
+steppers: stepper a0, stepper a1, stepper b0, stepper b1, stepper y0, stepper y1
+accel_chip: adxl345 th0                 # carriage x (a0+a1, and the Y motors)
+accel_chip_stepper_b0: adxl345 th1      # carriage u
+calibration_center: 230, 175
+calibration_margin: 30
+```
 
 ### AWD
 

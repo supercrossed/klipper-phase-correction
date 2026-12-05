@@ -109,6 +109,7 @@ class LutCalibration(Runner):
                 pc.set_enabled(False)
             for n in self.names:
                 m = self.motors[n]
+                self.enter(m)
                 e = eps0[n]
                 tables = [{}, {H: e + self.step}, {H: e - self.step}]
                 for v, delta in plans[n]:

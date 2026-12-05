@@ -322,6 +322,7 @@ class Verification(Runner):
             self.begin()
             for name in self.leaders:
                 m = self.motors[name]
+                self.enter(m)
                 hs = list(pc.harmonics)
                 for rep in range(self.repeats):
                     # speeds and arms in random order; within an arm the
@@ -469,6 +470,8 @@ class Verification(Runner):
                 "rows": rows, "spectra": spectra,
                 "groups": {n: self.motors[n].members for n in self.leaders
                            if len(self.motors[n].members) > 1},
+                "where": {n: self.motors[n].where() for n in self.leaders
+                          if self.motors[n].where()},
                 "repeats": self.repeats, "arms": arms, "reference": ref,
                 "by_arm": by_arm})
             lines.append("report %s (+ .png)" % path)

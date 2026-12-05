@@ -592,12 +592,14 @@ class Calibration(Runner):
             self.prior = self.load_prior()
         est = sum(len(p) * CAL_SEC_PER_SPEED for p in plans.values())
         self.info("phase correction calibration: %s, harmonics %s, model %s, "
-                  "centre %.1f,%.1f Z%.1f, about %.0f min" % (
+                  "centre %s Z%.1f, about %.0f min" % (
                       ", ".join("%s %s mm/s" % (self.motors[n].label,
                                                 ",".join("%g" % v for v, _
                                                          in plans[n]))
                                 for n in self.leaders), self.hs, self.model,
-                      self.center[0], self.center[1], self.z, est / 60.0))
+                      "per motor group (IDEX)" if self.idex is not None
+                      else "%.1f,%.1f" % (self.center[0], self.center[1]),
+                      self.z, est / 60.0))
         for n in self.leaders:
             if len(self.motors[n].members) > 1:
                 self.info("%s turn together: calibrated as one group (the "
@@ -631,6 +633,7 @@ class Calibration(Runner):
             self.begin()
             for name in self.leaders:
                 m = self.motors[name]
+                self.enter(m)
                 pc.idle()
                 pc.calibrating = name
                 pc.calibrating_members = set(m.members)
@@ -710,6 +713,7 @@ class Calibration(Runner):
                     "speeds": [v for v, _ in plans[n]],
                     "period_mm": self.motors[n].period,
                     "accel_chip": self.motors[n].chip_name,
+                    "where": self.motors[n].where(),
                     "accel": self.motors[n].accel,
                     "fingerprint": pc.steppers[n].fingerprint(),
                     "fingerprints": {mb: pc.steppers[mb].fingerprint()
