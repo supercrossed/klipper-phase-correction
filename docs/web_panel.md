@@ -95,7 +95,11 @@ below).
   results folder (written through Moonraker's file upload); the report
   files are not renamed, so `REFIT REPORT=`, links and older panels keep
   working, and a download gets the name in front of the file name. The
-  folder's other files (profiles, settings) are listed below them.
+  folder's other files (profiles, settings) are listed below them. Each
+  run shows a thumbnail of its report image (hover for a larger one);
+  a click opens the image full size, and ← → (or a swipe) browse all the
+  images of the listed runs, Esc closes. *Gallery* shows the runs as
+  cards with large images instead of the list (remembered per browser).
 * **Axes check**: a report whose axes check points to a wrong `axes_map`
   shows a warning above the numbers
   ([troubleshooting](troubleshooting.md)).

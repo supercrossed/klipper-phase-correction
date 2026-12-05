@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Phase Correction</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"%3E%3Ccircle cx="12" cy="12" r="10.9" stroke="#707070" stroke-width="1.4"/%3E%3Cpath d="M2.60 12.00 L2.68 12.00 L2.75 11.89 L2.83 11.62 L2.91 11.24 L2.98 10.86 L3.06 10.58 L3.13 10.46 L3.21 10.47 L3.29 10.50 L3.36 10.44 L3.44 10.22 L3.52 9.89 L3.59 9.53 L3.67 9.29 L3.75 9.20 L3.82 9.26 L3.90 9.35 L3.97 9.36 L4.05 9.23 L4.13 8.97 L4.20 8.69 L4.28 8.50 L4.36 8.47 L4.43 8.59 L4.51 8.77 L4.59 8.88 L4.66 8.85 L4.74 8.69 L4.81 8.49 L4.89 8.37 L4.97 8.41 L5.04 8.61 L5.12 8.88 L5.20 9.09 L5.27 9.17 L5.35 9.11 L5.43 8.99 L5.50 8.94 L5.58 9.04 L5.65 9.31 L5.73 9.65 L5.81 9.95 L5.88 10.12 L5.96 10.14 L6.04 10.09 L6.11 10.09 L6.19 10.23 L6.27 10.53 L6.34 10.92 L6.42 11.28 L6.49 11.50 L6.57 11.58 L6.65 11.56 L6.72 11.58 L6.80 11.72 L6.88 12.03 L6.95 12.42 L7.03 12.80 L7.11 13.05 L7.18 13.14 L7.26 13.12 L7.33 13.11 L7.41 13.22 L7.49 13.48 L7.56 13.85 L7.64 14.20 L7.72 14.43 L7.79 14.50 L7.87 14.44 L7.95 14.38 L8.02 14.41 L8.10 14.60 L8.17 14.90 L8.25 15.19 L8.33 15.37 L8.40 15.38 L8.48 15.26 L8.56 15.11 L8.63 15.05 L8.71 15.14 L8.79 15.35 L8.86 15.56 L8.94 15.67 L9.01 15.62 L9.09 15.42 L9.17 15.18 L9.24 15.01 L9.32 15.00 L9.40 15.10 L9.47 15.24 L9.55 15.28 L9.63 15.16 L9.70 14.89 L9.78 14.56 L9.85 14.30 L9.93 14.19 L10.01 14.21 L10.08 14.26 L10.16 14.22 L10.24 14.03 L10.31 13.74 L10.39 13.43 L10.47 13.19 L10.54 13.02 L10.62 12.91 L10.69 12.80 L10.77 12.64 L10.85 12.43 L10.92 12.20 L11.00 12.00" stroke="#ef6c2c" stroke-width="2"/%3E%3Cpath d="M11.00 12.00 L11.26 11.35 L11.52 10.72 L11.77 10.14 L12.03 9.63 L12.29 9.21 L12.54 8.89 L12.80 8.68 L13.06 8.60 L13.32 8.64 L13.57 8.81 L13.83 9.10 L14.09 9.49 L14.35 9.98 L14.61 10.54 L14.86 11.15 L15.12 11.80 L15.38 12.45 L15.63 13.09 L15.89 13.68 L16.15 14.22 L16.41 14.67 L16.66 15.02 L16.92 15.27 L17.18 15.39 L17.44 15.38 L17.70 15.25 L17.95 15.00 L18.21 14.64 L18.47 14.18 L18.73 13.64 L18.98 13.04 L19.24 12.41 L19.50 11.75 L19.76 11.11 L20.01 10.50 L20.27 9.94 L20.53 9.46 L20.79 9.07 L21.04 8.80 L21.30 8.64" stroke="#3b93ee" stroke-width="2"/%3E%3C/svg%3E">
 <!--
   Phase correction panel for Mainsail / Fluidd / any browser.
   Served by nginx next to Mainsail (see docs/web_panel.md), linked from the
@@ -72,6 +73,7 @@ button, select { font: inherit; color: inherit; }
 .title { font-size: 16px; font-weight: 650; margin-right: auto; display: flex;
   align-items: center; gap: 8px; }
 .title svg { width: 20px; height: 20px; }
+.title svg.logo { width: 26px; height: 26px; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px;
   border-radius: 999px; font-size: 12px; font-weight: 600;
   background: var(--surface-2); border: 1px solid var(--border); }
@@ -171,14 +173,52 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-
 table.data.hist th, table.data.hist td { text-align: left; vertical-align: top; }
 .hist .hfiles a { margin-right: 6px; }
 .hist .hname { min-width: 120px; }
+table.data.hist td.hthumb { width: 104px; padding: 4px 8px 4px 0; vertical-align: middle; }
+table.data.hist.runs td { vertical-align: middle; }
+.thumb { display: block; width: 96px; height: 54px; border-radius: 5px; border: 1px solid var(--border);
+  background: var(--plane); overflow: hidden; cursor: zoom-in; padding: 0; position: relative; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top left; display: block; }
+.thumb .n { position: absolute; right: 3px; bottom: 3px; font-size: 10px; padding: 0 4px; border-radius: 4px;
+  background: rgba(0,0,0,.65); color: #fff; }
+.thumb:hover { border-color: var(--accent); }
+.thumb.none { cursor: default; border-style: dashed; opacity: .4; }
+.hgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.hcard { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+.hcard .thumb { width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+.hcard .thumb.none { display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--ink-2); opacity: 1; }
+.hcard .meta { padding: 8px 10px; display: grid; gap: 3px; font-size: 12px; }
+.hcard .meta .hfiles a { margin-right: 6px; }
+#hprev { position: fixed; z-index: 20; pointer-events: none; display: none; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+#hprev img { display: block; width: 520px; max-width: 46vw; height: auto; border-radius: 5px; }
+dialog#gal { max-width: none; width: min(96vw, 1700px); height: 94vh; padding: 0; overflow: hidden; }
+#gal[open] { display: flex; flex-direction: column; }
+#gal .gbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
+#gal .gbar .cap { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#gal .gbar .hfiles a { margin-left: 6px; }
+#gal .gstage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: var(--plane); }
+#gal .gstage img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+#gal .gnav { position: absolute; top: 0; bottom: 0; width: 12%; min-width: 48px; background: none; border: 0; cursor: pointer;
+  color: var(--ink); font-size: 34px; opacity: .55; }
+#gal .gnav:hover { opacity: 1; background: linear-gradient(to right, rgba(0,0,0,.25), transparent); }
+#gal .gnav.next:hover { background: linear-gradient(to left, rgba(0,0,0,.25), transparent); }
+#gal .gnav.prev { left: 0; } #gal .gnav.next { right: 0; }
+#gal .gnav[disabled] { visibility: hidden; }
+#gal .x { background: none; border: 0; color: var(--ink-2); font-size: 22px; cursor: pointer; line-height: 1; padding: 0 4px; }
+#gal .x:hover { color: var(--ink); }
 @media (max-width: 600px) {
   table.data.hist { display: block; white-space: normal; }
   .hist tbody { display: block; }
-  .hist tr:first-child, .hist td:nth-child(2) { display: none; }
+  .hist tr:first-child, .hist td.htype { display: none; }
   .hist tr { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 10px; padding: 6px 0; border-bottom: 1px solid var(--grid); }
+  .hist.runs tr { grid-template-columns: auto auto 1fr auto; }
   table.data.hist td { border: 0; padding: 0; }
+  table.data.hist td.hthumb { grid-row: 1 / 3; width: auto; padding: 0; }
   .hist td.hfiles { grid-column: 1 / -1; grid-row: 2; }
+  .hist.runs td.hfiles { grid-column: 2 / -1; }
   .hist .hname { min-width: 0; }
+  .thumb { width: 72px; height: 44px; }
+  #gal .gbar { flex-wrap: wrap; }
 }
 /* settings tab */
 .set input[type=number], .set input[type=text] { width: 76px; background: var(--surface-2); color: var(--ink);
@@ -230,7 +270,7 @@ pre.cfg { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; backg
 <div class="top">
   <a class="back" href="/" title="Back to the printer (Mainsail / Fluidd)"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11h12z"/></svg>Printer</a>
   <div class="title">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12c2.5-6 5-6 7.5 0s5 6 7.5 0 3.5-4 5-3"/><circle cx="12" cy="12" r="10.5" stroke-width="1.2" opacity=".35"/></svg>
+    <svg class="logo" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10.9" stroke="#707070" stroke-width="0.9"/><path d="M2.60 12.00 L2.68 12.00 L2.75 11.89 L2.83 11.62 L2.91 11.24 L2.98 10.86 L3.06 10.58 L3.13 10.46 L3.21 10.47 L3.29 10.50 L3.36 10.44 L3.44 10.22 L3.52 9.89 L3.59 9.53 L3.67 9.29 L3.75 9.20 L3.82 9.26 L3.90 9.35 L3.97 9.36 L4.05 9.23 L4.13 8.97 L4.20 8.69 L4.28 8.50 L4.36 8.47 L4.43 8.59 L4.51 8.77 L4.59 8.88 L4.66 8.85 L4.74 8.69 L4.81 8.49 L4.89 8.37 L4.97 8.41 L5.04 8.61 L5.12 8.88 L5.20 9.09 L5.27 9.17 L5.35 9.11 L5.43 8.99 L5.50 8.94 L5.58 9.04 L5.65 9.31 L5.73 9.65 L5.81 9.95 L5.88 10.12 L5.96 10.14 L6.04 10.09 L6.11 10.09 L6.19 10.23 L6.27 10.53 L6.34 10.92 L6.42 11.28 L6.49 11.50 L6.57 11.58 L6.65 11.56 L6.72 11.58 L6.80 11.72 L6.88 12.03 L6.95 12.42 L7.03 12.80 L7.11 13.05 L7.18 13.14 L7.26 13.12 L7.33 13.11 L7.41 13.22 L7.49 13.48 L7.56 13.85 L7.64 14.20 L7.72 14.43 L7.79 14.50 L7.87 14.44 L7.95 14.38 L8.02 14.41 L8.10 14.60 L8.17 14.90 L8.25 15.19 L8.33 15.37 L8.40 15.38 L8.48 15.26 L8.56 15.11 L8.63 15.05 L8.71 15.14 L8.79 15.35 L8.86 15.56 L8.94 15.67 L9.01 15.62 L9.09 15.42 L9.17 15.18 L9.24 15.01 L9.32 15.00 L9.40 15.10 L9.47 15.24 L9.55 15.28 L9.63 15.16 L9.70 14.89 L9.78 14.56 L9.85 14.30 L9.93 14.19 L10.01 14.21 L10.08 14.26 L10.16 14.22 L10.24 14.03 L10.31 13.74 L10.39 13.43 L10.47 13.19 L10.54 13.02 L10.62 12.91 L10.69 12.80 L10.77 12.64 L10.85 12.43 L10.92 12.20 L11.00 12.00" stroke="#ef6c2c" stroke-width="1.35"/><path d="M11.00 12.00 L11.26 11.35 L11.52 10.72 L11.77 10.14 L12.03 9.63 L12.29 9.21 L12.54 8.89 L12.80 8.68 L13.06 8.60 L13.32 8.64 L13.57 8.81 L13.83 9.10 L14.09 9.49 L14.35 9.98 L14.61 10.54 L14.86 11.15 L15.12 11.80 L15.38 12.45 L15.63 13.09 L15.89 13.68 L16.15 14.22 L16.41 14.67 L16.66 15.02 L16.92 15.27 L17.18 15.39 L17.44 15.38 L17.70 15.25 L17.95 15.00 L18.21 14.64 L18.47 14.18 L18.73 13.64 L18.98 13.04 L19.24 12.41 L19.50 11.75 L19.76 11.11 L20.01 10.50 L20.27 9.94 L20.53 9.46 L20.79 9.07 L21.04 8.80 L21.30 8.64" stroke="#3b93ee" stroke-width="1.35"/></svg>
     Phase correction
   </div>
   <span id="status" class="pill" role="status" aria-live="polite"><span class="dot"></span><span>connecting…</span></span>
@@ -251,6 +291,11 @@ pre.cfg { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; backg
 <div id="view"></div>
 <div class="foot small muted">phase_correction <span id="ver"></span> · <a href="https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/web_panel.md" target="_blank" rel="noopener">Docs</a> · <a href="https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/troubleshooting.md" target="_blank" rel="noopener">Troubleshooting</a></div>
 <div id="tip"></div>
+<div id="hprev"><img alt=""></div>
+<dialog id="gal" aria-label="Report images">
+  <div class="gbar"><span class="cap" id="gal-cap"></span><span class="small muted" id="gal-n"></span><span class="hfiles small" id="gal-files"></span><button class="x" id="gal-x" title="Close (Esc)" aria-label="close">×</button></div>
+  <div class="gstage"><button class="gnav prev" id="gal-prev" title="Previous (←)" aria-label="previous">‹</button><img id="gal-img" alt=""><button class="gnav next" id="gal-next" title="Next (→)" aria-label="next">›</button></div>
+</dialog>
 <dialog id="dlg" aria-labelledby="dlg-title">
   <h3 id="dlg-title"></h3>
   <div id="dlg-body" class="small"></div>
@@ -306,8 +351,10 @@ const S = {
   status: {}, files: [], allFiles: [], labels: {}, cache: new Map(), log: [],
   tab: "overview", sel: { calibration: null, verify: null },
   stepper: {}, specSpeed: {}, lastReport: null, error: null,
+  histView: "list", galList: [],
 };
 try { S.tab = localStorage.getItem("ps-tab") || "overview"; } catch (e) {}
+try { if (localStorage.getItem("pc-hist-view") === "grid") S.histView = "grid"; } catch (e) {}
 { const q = new URLSearchParams(location.search), t = q.get("tab"); if (["overview", "calibration", "verify", "settings", "history"].includes(t)) S.tab = t;
   // ?calibration=<file>.json / ?verify=<file>.json open that report (links)
   S.pin = {};
@@ -1460,11 +1507,26 @@ function historyRuns() {
   return { runs: [...runs.values()].sort((a, b) => b.key.slice(-15).localeCompare(a.key.slice(-15))), other };
 }
 function fileSize(b) { return b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " kB"; }
+const fileHref = name => "/server/files/" + resultsDir().replace(/\/?$/, "/") + encodeURIComponent(name);
 function dlLink(f, label) {
   const ext = (/\.([\w]+)$/.exec(f.filename) || [, "file"])[1];
   const slug = label ? label.replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) : "";
   const kind = /-compare\./.test(f.filename) ? "compare " + ext : /^raw-/.test(f.filename) ? "raw " + ext : ext;
-  return `<a class="small" href="/server/files/${esc(resultsDir().replace(/\/?$/, "/"))}${esc(encodeURIComponent(f.filename))}" download="${esc(slug ? slug + "_" + f.filename : f.filename)}" title="${esc(f.filename)} · ${fileSize(f.size || 0)}">${esc(kind.toUpperCase())}</a>`;
+  return `<a class="small" href="${esc(fileHref(f.filename))}" download="${esc(slug ? slug + "_" + f.filename : f.filename)}" title="${esc(f.filename)} · ${fileSize(f.size || 0)}">${esc(kind.toUpperCase())}</a>`;
+}
+// the run's images (PNG reports), the gallery's order: newest run first
+const runImages = r => r.files.filter(x => /\.png$/i.test(x.filename));
+function runOpenLink(r, attr = "data-goto") {
+  const json = r.files.find(x => x.filename === r.key + ".json");
+  return (r.kind === "calibration" || r.kind === "verify") && json
+    ? `<a href="#" class="small" ${attr}="${r.kind}" data-file="${esc(json.filename)}">open</a>` : "";
+}
+function thumbHtml(r) {
+  const imgs = runImages(r);
+  if (!imgs.length) return `<span class="thumb none" aria-hidden="true">${S.histView === "grid" ? "no image" : ""}</span>`;
+  const gi = S.galList.length;
+  imgs.forEach(f => S.galList.push({ run: r, file: f }));
+  return `<button class="thumb" data-gi="${gi}" title="${esc(imgs[0].filename)}" aria-label="view ${esc(imgs[0].filename)}"><img loading="lazy" decoding="async" src="${esc(fileHref(imgs[0].filename))}" alt="">${imgs.length > 1 ? `<span class="n">${imgs.length}</span>` : ""}</button>`;
 }
 function viewHistory() {
   if (!resultsDir()) return `<div class="card empty">The results folder is outside Klipper's config directory; the panel cannot list it.</div>`;
@@ -1474,23 +1536,100 @@ function viewHistory() {
   const kinds = [...new Set(runs.map(r => r.kind))];
   const f = S.histKind && kinds.includes(S.histKind) ? S.histKind : "all";
   const shown = runs.filter(r => f === "all" || r.kind === f);
+  const grid = S.histView === "grid";
+  S.galList = [];
   let h = S.histError ? `<div class="errbox">${esc(S.histError)}</div>` : "";
   h += `<div class="row" style="margin-bottom:10px"><span class="chips">${["all", ...kinds].map(k => `<span class="chip ${k === f ? "active" : ""}" data-hkind="${esc(k)}">${esc(k === "all" ? "All" : KIND_NAME[k] || k)} <span class="muted">${k === "all" ? runs.length : runs.filter(r => r.kind === k).length}</span></span>`).join("")}</span>
-    <span class="small muted" style="margin-left:auto">${esc(resultsDir())}</span></div>`;
-  h += `<div class="card"><table class="data hist"><tr><th>date</th><th>type</th><th>name</th><th>files</th><th></th></tr>`;
-  for (const r of shown) {
-    const lab = S.labels[r.key] || "", json = r.files.find(x => x.filename === r.key + ".json");
-    const open = (r.kind === "calibration" || r.kind === "verify") && json ? `<a href="#" class="small" data-goto="${r.kind}" data-file="${esc(json.filename)}">open</a>` : "";
-    h += `<tr><td>${esc(reportDate(r.key))}</td><td>${esc(KIND_NAME[r.kind] || r.kind)}</td>
-      <td class="hname">${lab ? `<b>${esc(lab)}</b>` : `<span class="muted" title="${esc(r.key)}">–</span>`} <button class="rst" data-rename="${esc(r.key)}" title="rename (the files keep their names)" aria-label="rename ${esc(r.key)}">✎</button></td>
-      <td class="hfiles">${r.files.map(x => dlLink(x, lab)).join(" ")}</td><td>${open}</td></tr>`;
+    <span class="chips" style="margin-left:auto" role="group" aria-label="view"><span class="chip ${grid ? "" : "active"}" data-hview="list">List</span><span class="chip ${grid ? "active" : ""}" data-hview="grid">Gallery</span></span>
+    <span class="small muted">${esc(resultsDir())}</span></div>`;
+  const rename = (r, lab) => `${lab ? `<b>${esc(lab)}</b>` : `<span class="muted" title="${esc(r.key)}">–</span>`} <button class="rst" data-rename="${esc(r.key)}" title="rename (the files keep their names)" aria-label="rename ${esc(r.key)}">✎</button>`;
+  if (grid) {
+    h += `<div class="hgrid">`;
+    for (const r of shown) {
+      const lab = S.labels[r.key] || "";
+      h += `<div class="hcard">${thumbHtml(r)}<div class="meta"><div><b>${esc(KIND_NAME[r.kind] || r.kind)}</b> <span class="muted">${esc(reportDate(r.key))}</span> <span style="float:right">${runOpenLink(r)}</span></div>
+        <div class="hname">${rename(r, lab)}</div><div class="hfiles">${r.files.map(x => dlLink(x, lab)).join(" ")}</div></div></div>`;
+    }
+    h += `</div><div class="small muted" style="margin:8px 0">`;
+  } else {
+    h += `<div class="card"><table class="data hist runs"><tr><th></th><th>date</th><th>type</th><th>name</th><th>files</th><th></th></tr>`;
+    for (const r of shown) {
+      const lab = S.labels[r.key] || "";
+      h += `<tr><td class="hthumb">${thumbHtml(r)}</td><td>${esc(reportDate(r.key))}</td><td class="htype">${esc(KIND_NAME[r.kind] || r.kind)}</td>
+        <td class="hname">${rename(r, lab)}</td>
+        <td class="hfiles">${r.files.map(x => dlLink(x, lab)).join(" ")}</td><td>${runOpenLink(r)}</td></tr>`;
+    }
+    h += `</table><div class="small muted" style="margin-top:6px">`;
   }
-  h += `</table><div class="small muted" style="margin-top:6px">Names are kept in <code>${LABELS}</code> in this folder; the report files are not renamed. A download gets the name in front of the file name.</div></div>`;
-  if (other.length) h += `<details class="adv"><summary>Profiles and other files (${other.length})</summary><div class="card"><table class="data hist"><tr><th>file</th><th>size</th><th>changed</th><th></th></tr>${other.map(x => `<tr><td>${esc(x.filename)}</td><td>${fileSize(x.size || 0)}</td><td>${esc(new Date(x.modified * 1000).toLocaleString())}</td><td>${dlLink(x, "")}</td></tr>`).join("")}</table></div></details>`;
+  h += `Click an image to view it large (← → to browse). Names are kept in <code>${LABELS}</code> in this folder; the report files are not renamed. A download gets the name in front of the file name.</div>${grid ? "" : "</div>"}`;
+  if (other.length) h += `<details class="adv"><summary>Profiles and other files (${other.length})</summary><div class="card"><table class="data hist"><tr><th>file</th><th>size</th><th>changed</th><th></th></tr>${other.map(x => `<tr><td>${esc(x.filename)}</td><td class="htype">${fileSize(x.size || 0)}</td><td>${esc(new Date(x.modified * 1000).toLocaleString())}</td><td>${dlLink(x, "")}</td></tr>`).join("")}</table></div></details>`;
   return h;
 }
+// image viewer: the PNGs of the listed runs, ← → (or swipe) to browse
+const gal = { i: 0 };
+function galShow(i) {
+  const L = S.galList || [];
+  if (!L.length) return;
+  gal.i = Math.max(0, Math.min(L.length - 1, i));
+  const { run: r, file: f } = L[gal.i], lab = S.labels[r.key] || "";
+  document.getElementById("gal-img").src = fileHref(f.filename);
+  document.getElementById("gal-img").alt = f.filename;
+  document.getElementById("gal-cap").innerHTML = `<b>${esc(KIND_NAME[r.kind] || r.kind)}</b> · ${esc(reportDate(r.key))}${lab ? " · <b>" + esc(lab) + "</b>" : ""} <span class="small muted">${esc(f.filename)}</span>`;
+  document.getElementById("gal-n").textContent = `${gal.i + 1} / ${L.length}`;
+  document.getElementById("gal-files").innerHTML = r.files.map(x => dlLink(x, lab)).join(" ") + " " + runOpenLink(r, "data-galgoto");
+  document.getElementById("gal-prev").disabled = gal.i === 0;
+  document.getElementById("gal-next").disabled = gal.i === L.length - 1;
+  for (const j of [gal.i - 1, gal.i + 1]) if (L[j]) new Image().src = fileHref(L[j].file.filename);
+  document.querySelectorAll("#gal-files [data-galgoto]").forEach(a => a.onclick = e => {
+    e.preventDefault(); document.getElementById("gal").close();
+    S.sel[a.dataset.galgoto] = a.dataset.file; setTab(a.dataset.galgoto);
+  });
+}
+(function bindGallery() {
+  const d = document.getElementById("gal");
+  document.getElementById("gal-prev").onclick = () => galShow(gal.i - 1);
+  document.getElementById("gal-next").onclick = () => galShow(gal.i + 1);
+  document.getElementById("gal-x").onclick = () => d.close();
+  d.addEventListener("keydown", e => {
+    if (e.key === "ArrowLeft") { galShow(gal.i - 1); e.preventDefault(); }
+    else if (e.key === "ArrowRight") { galShow(gal.i + 1); e.preventDefault(); }
+    else if (e.key === "Home") galShow(0);
+    else if (e.key === "End") galShow((S.galList || []).length - 1);
+  });
+  d.addEventListener("click", e => { if (e.target === d) d.close(); });
+  let x0 = null;
+  d.addEventListener("touchstart", e => { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+  d.addEventListener("touchend", e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (Math.abs(dx) > 50) galShow(gal.i + (dx < 0 ? 1 : -1));
+  });
+})();
+const canHover = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 function bindHistory() {
+  const prev = document.getElementById("hprev");
+  prev.style.display = "none";
   document.querySelectorAll("[data-hkind]").forEach(c => c.onclick = () => { S.histKind = c.dataset.hkind; render(); });
+  document.querySelectorAll("[data-hview]").forEach(c => c.onclick = () => {
+    S.histView = c.dataset.hview;
+    try { localStorage.setItem("pc-hist-view", S.histView); } catch (e) { /* private mode */ }
+    render();
+  });
+  document.querySelectorAll(".thumb[data-gi]").forEach(t => {
+    t.onclick = () => { prev.style.display = "none"; document.getElementById("gal").showModal(); galShow(+t.dataset.gi); };
+    if (S.histView === "grid") return;
+    t.onmouseenter = () => {
+      if (!canHover()) return;
+      const img = prev.querySelector("img");
+      img.src = t.querySelector("img").src;
+      const b = t.getBoundingClientRect();
+      prev.style.display = "block";
+      const w = prev.offsetWidth, hh = prev.offsetHeight || w * 0.6;
+      prev.style.left = (b.right + 12 + w < innerWidth ? b.right + 12 : Math.max(8, b.left - 12 - w)) + "px";
+      prev.style.top = Math.max(8, Math.min(innerHeight - hh - 8, b.top + b.height / 2 - hh / 2)) + "px";
+    };
+    t.onmouseleave = () => { prev.style.display = "none"; };
+  });
   document.querySelectorAll("[data-rename]").forEach(b => b.onclick = async () => {
     const key = b.dataset.rename, cur = S.labels[key] || "";
     const ok = await confirmRun("Name this test", `<div class="small muted" style="margin-bottom:6px">${esc(reportDate(key))} · ${esc(key)}</div><input type="text" id="hist-name" maxlength="80" style="width:100%;box-sizing:border-box" value="${esc(cur)}" placeholder="e.g. 24 V, CoolStep off"><div class="small muted" style="margin-top:6px">Empty: no name. The files keep their names.</div>`,

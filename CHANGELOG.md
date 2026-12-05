@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Panel, Past tests**: a thumbnail of each run's report image, a larger
+  preview on hover, and a viewer that opens the image full size and
+  browses all listed images with ← → (or a swipe); a Gallery view of
+  cards beside the list. The panel header and the browser tab show the
+  project logo.
 * "no usable calibration speed" now says why (the reason for the lowest
   speed, e.g. the motor travel left around the centre) and what to change;
   troubleshooting entry added.
