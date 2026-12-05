@@ -126,8 +126,9 @@ go through the same comparison; never mix them with Shake&Tune recordings.
 
 ### Automatic: PHASE_CORRECTION_WOBBLESCOPE (experimental)
 
-**Experimental:** tested against a simulated Wobblescope, not yet on a
-printer. Watch the first run; please report how it went (the manifest
+**Experimental:** tested on one printer so far (the Voron Trident test
+printer, Wobblescope 0.4.4, one OFF/ON pair, 2–100 mm/s: motor harmonics
+−97 %). Watch the first run; please report how it went (the manifest
 `wobblescope-<date>.json` and the console output help).
 
 With the Wobblescope daemon running on the printer (its default address

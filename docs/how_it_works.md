@@ -77,9 +77,9 @@ Differences from Prusa:
 * **Zero at low speed.** The correction fades in from 2 to 10 mm/s
   (2.5–12.5 Hz electrical). At standstill the shift is exactly zero, so
   `SET_KINEMATIC_POSITION` and enable/disable never cause a position jump,
-  and slow probing is unaffected. A fast homing move is corrected like any
-  move: the endstop triggers up to the size of the stored correction
-  earlier or later (5–9 µm on the test printer), the same every time.
+  and slow probing is unaffected. Homing and probing moves are muted at
+  any speed (since 0.12.0): the wrapper stays attached with a shift of
+  zero, so endstop and probe triggers are not moved.
   Direction tables are blended within ±10 mm/s.
 
 ### Compared with phase stepping
@@ -114,12 +114,13 @@ The plugin:
 2. **Installs the wrapper only in the C syncemitter.** Python, homing,
    `FORCE_MOVE` and the input shaper keep seeing the stock objects.
 3. **Registers a `motion_queuing` flush callback.** It runs immediately
-   before every step generation and does three things:
+   before every step generation and does four things:
    * re-attaches the wrapper if anything replaced the stepper kinematics
      (input shaper changes, `FORCE_MOVE`);
    * mirrors the fields Python may have changed;
    * recomputes the angle origin from the current MCU position mapping,
-     which homing and `SET_KINEMATIC_POSITION` change.
+     which homing and `SET_KINEMATIC_POSITION` change;
+   * mutes the shift while a homing or probing move runs.
 4. **Sets the step compression tolerance** of corrected steppers to 2 µs.
    It is restored to 25 µs when disabled.
 5. **Takes the electrical angle** from the firmware's TMC phase tracking

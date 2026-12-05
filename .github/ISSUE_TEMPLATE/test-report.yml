@@ -22,7 +22,7 @@ body:
     id: firmware
     attributes:
       label: Firmware and plugin version
-      description: "Kalico/Klipper version (Mainsail: Machine > Update manager) and the plugin version from PHASE_CORRECTION_STATUS"
+      description: "Kalico/Klipper version (Mainsail: Machine > Update manager) and the plugin version (first line of PHASE_CORRECTION_STATUS, or the web panel's header)"
       placeholder: "Klipper v0.14.0-12, phase_correction 0.12.2"
     validations:
       required: true

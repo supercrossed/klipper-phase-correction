@@ -34,8 +34,10 @@ removed (comment out `[phase_correction]` to get the printer back):
 * "this Klipper/Kalico is too old" / "unsupported firmware": the plugin
   needs the step generator of Klipper v0.14+ or Kalico v2026.11+. The
   message shows the version that runs. Kalico's `bleeding-edge-v2` branch
-  has it since its sync of October 2026: update the branch (Mainsail /
-  Fluidd update manager, or `git pull` in `~/klipper`), then `RESTART`.
+  has it since its sync of October 2026: update the branch in the Mainsail /
+  Fluidd update manager (it restarts Klipper), or `git pull` in
+  `~/klipper` and then `sudo systemctl restart klipper` (`RESTART` does not
+  load new host code).
   Danger Klipper and other forks without it are not supported; see
   [hardware.md](hardware.md#firmware);
 * "needs a Trinamic driver with register access": see
@@ -117,10 +119,10 @@ If the printer has `motors_sync` (MRX8024): it measures and saves the
 offset between the two motors of a pair, but applies it only with
 `SYNC_MOTORS RESTORE_SYNC=1` (or a new `SYNC_MOTORS`). Without that call
 after every power-on and motor enable, the drivers start at the same
-microstep and the pair flips as above (Phoenix, 5. 12. 2026). Call it in
+microstep and the pair flips as above (Phoenix MINI, 5 Dec 2026). Call it in
 your homing macro after `G28` (before `PHASE_CORRECTION_*`), check that
 the state no longer changes, then recalibrate the pair. Versions of this
-plugin before the homing fix (see the changelog) also shifted a synced
+plugin before 0.12.0 (the homing fix) also shifted a synced
 pair a little at every `G28`; update first.
 
 Without motors_sync:
@@ -174,7 +176,7 @@ and delivered nothing. Check it with `ACCELEROMETER_QUERY` and its wiring
 "delivers only N samples/s" means the data is too sparse to measure the
 motor harmonics (a chip configured for a low rate, or a lossy connection).
 
-**Axes check warning**
+### Axes check warning
 "WARNING: stepper_x: the motor harmonics are 2.3x stronger across the
 motor's direction than along it ... axes_map ... may be wrong". The
 strokes without correction are split into three directions: along the

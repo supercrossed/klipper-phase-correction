@@ -88,7 +88,9 @@ steppers: stepper_x, stepper_y
 ```
 
 and restart Klipper once, while the printer is idle (`RESTART`, or the
-restart button Mainsail shows after a config change).
+restart button Mainsail shows after a config change; `RESTART` is enough
+the first time, after an update restart the Klipper service, see
+[Updates](#updates)).
 `PHASE_CORRECTION_STATUS` confirms that the section is loaded. See
 [configuration.md](configuration.md) for all options, then follow
 [calibration.md](calibration.md).
@@ -161,8 +163,7 @@ calibration stays valid unless the changelog says otherwise.
 
    ```bash
    ~/klipper-phase-correction/web/install-mainsail-panel.sh -u   # if installed: stock Mainsail back
-   ~/klipper-phase-correction/web/install-panel.sh -u            # if installed
-   ~/klipper-phase-correction/install.sh -u   # link + the update entry it added
+   ~/klipper-phase-correction/install.sh -u   # link, the update entry it added and the web panel
    ```
 
    `install.sh -u` removes the `[update_manager phase_correction]` entry

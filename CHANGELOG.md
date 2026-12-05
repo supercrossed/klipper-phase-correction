@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+* Documentation brought up to date (audit against the code): homing and
+  probing moves are not corrected (since 0.12.0; three pages still
+  described a trigger offset); calibration ~12 min and verification ~7 min
+  for two motors; mainline Klipper and hybrid CoreXY IDEX are tested on a
+  printer, TMC2209/2240 by testers; status fields `plots`, `groups`,
+  `group_notes`, `checks.accel`; Wobblescope tested once; broken anchors;
+  the update advice for an old firmware (restart the Klipper service, not
+  `RESTART`).
+* `PHASE_CORRECTION_STATUS` prints the plugin version in its first line.
+* The error with `[dual_carriage]` names the real parameter (`JOINT=1`, not
+  `MODEL=joint`); the debug command `PHASE_CORRECTION_REF` is refused while
+  printing like the other debug commands.
+* `install.sh --check` no longer reports the new default `channel: stable`
+  as a problem; it shows the channel and notes when the checkout is past
+  the newest release.
 * **Update channels.** `install.sh` now registers the plugin with
   `channel: stable`: Moonraker offers tagged releases only, not every
   commit on main. `install.sh --channel stable|beta|dev` switches (also an
@@ -137,7 +152,7 @@
   (hybrid CoreXY IDEX: `a` with x PRIMARY, `b` with u PRIMARY, the Y motors
   in MIRROR), the other carriage parked at its outer end, and the saved
   carriage state restored at the end. Calibrate, verify, live view, LUT
-  and the direct test; not `MODEL=joint`. See docs/hardware.md, IDEX.
+  and the direct test; not `JOINT=1`. See docs/hardware.md, IDEX.
 * `accel_chip_<stepper>`, `ACCEL_CHIP_<STEPPER>=` and `STEPPER=` accept
   `_` for the space of generic_cartesian names (`accel_chip_stepper_b0`,
   `STEPPER=stepper_b0`; `STEPPER=b0` works too).
@@ -491,7 +506,7 @@ Fixes and clean-up after a full code review. Profiles stay valid.
 
 * **Renamed** from klipper-phase-stepping: section `[phase_correction]`,
   commands `PHASE_CORRECTION_*`, results directory `phase_correction/`
-  (see [installation](docs/installation.md#upgrading-from-klipper-phase-stepping-v03x-and-older)).
+  (see [installation](docs/installation.md)).
 * Calibration v2: measured refine, models (`table`/`static`) and `REFIT`,
   verification with 2–5 arms, nightly check against Klipper and Kalico,
   provisional Mainsail build with a dashboard panel.

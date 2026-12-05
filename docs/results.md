@@ -87,12 +87,15 @@ driver settings ([when to recalibrate](calibration.md#when-to-recalibrate)).
 
 * **Kalico:** tested on two real printers (the Voron Trident on
   v2026.11.00 and the Voron 2.4 on v2026.12.00, above) and offline.
-* **Klipper:** tested offline in batch mode on v0.14.0-7 and nightly against
-  `master` ([tests](../tests/README.md)). A single-motor smoke test on a
-  second printer (Phoenix MINI, hybrid CoreXY IDEX, TMC5160, Klipper
-  v0.14.0-8, T0 X motor only) also reduced the motor harmonics; its report
-  is not in this repository, so treat it as a smoke test, not as a result.
-* Other drivers, kinematics and accelerometers are expected to work but are
+* **Klipper:** tested on a printer (Phoenix MINI, hybrid CoreXY IDEX with
+  AWD, Klipper v0.14.0-8: verification with 3 repeats, motor harmonics
+  a0+a1 −89 %, b0+b1 −91 %, y0+y1 −86 %; the report is not in this
+  repository) and offline in batch mode, nightly against `master`
+  ([tests](../tests/README.md)).
+* **Testers** report results from other printers and drivers (TMC2209,
+  TMC2240, AWD Trident) in the
+  [issues](https://github.com/tetsu97/klipper-phase-correction/issues).
+* Other kinematics and accelerometers are expected to work but are
   untested; see [supported hardware](hardware.md).
 
 The README figure is generated from the verification report with

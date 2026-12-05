@@ -65,8 +65,9 @@ All parameters are optional:
 | `MODEL` | `calibration_model` (`table`) | see step 4 below |
 | `RAW` | `keep_raw` (0) | `1` also writes every stroke's accelerometer data as `raw-calibration-<session>.npz` (see [raw data](#raw-data)) |
 
-It takes about 7–8 min per motor on a 300 mm bed (14–16 min for two on the
-test printer).
+It takes about 6 min per motor on a 300 mm bed (about 12 min for two on the
+test printer); the console and the panel show the estimate for your
+settings before it starts.
 
 ### Choosing the speeds
 
@@ -99,7 +100,7 @@ What the choice means:
   calibrated, those moves run uncorrected; banding on outer walls is mostly
   a 20–100 mm/s matter, so a lower top speed costs little there.
 * Between points the tables are interpolated; fewer points are faster
-  (about 35 s per point and motor) but follow speed-dependent harmonics
+  (about 30 s per point and motor) but follow speed-dependent harmonics
   (H4/H8) less closely. Quick (6 points) is a reasonable first run.
 * Below 20 mm/s the accelerometer signal is weak and many points are
   skipped (see [troubleshooting](troubleshooting.md#measurements)).
@@ -293,7 +294,7 @@ order; no value from the calibration report is reused.
 * Every speed and direction runs with the correction ON and OFF.
 * `REPEATS` 2–10, default 3. `SPEEDS` default: 8 points over 25–350 Hz
   (20, 30, 40, 64, 100, 140, 200, 280 mm/s at a 0.8 mm period). About
-  4–5 min per motor.
+  3–4 min per motor.
 * Every verified motor needs a loaded calibration that matches its driver
   setup (use `STEPPER=` to verify only one).
 
@@ -315,8 +316,8 @@ It reports, per speed:
 
 * **motor harmonics**: displacement at the corrected harmonics, combined
   as root-sum-square (RSS). This is what phase correction can remove. On
-  the test printer: −83 to −90 % over 20–280 mm/s, single speeds between
-  −58 and −96 %. Harmonics above the accelerometer's band are not measured
+  the test printer about −80 to −90 % over 20–280 mm/s
+  ([results](results.md)). Harmonics above the accelerometer's band are not measured
   (the report lists them per row as `out_of_band`, stored as 0).
 * **all vibration ≥20 Hz**: RMS displacement along the motor's direction
   of travel from 20 Hz to the accelerometer's band limit (1200 Hz with an
@@ -362,8 +363,10 @@ table and the static model against no correction in one run. In the report
 PNG show the second arm against the first; for more arms use the JSON or
 `tools/diag_eval.py`.
 
-Reports carry a format number (`schema`, 3 since 0.9.0); the panel, the
-PNG, `REFIT` and `tools/diag_eval.py` refuse other formats.
+Reports carry a format number (`schema`, 3 since 0.9.0). Verification
+reports must be format 3 (the panel, the PNG and `tools/diag_eval.py`
+refuse others); calibration reports of format 2 and 3 are read (panel,
+PNG, `REFIT`).
 
 The report also stores the displacement spectrum per speed (every arm) and
 the host→MCU bytes of each run (`tx_bytes`) and, on drivers that report

@@ -11,7 +11,7 @@
   <a href="https://github.com/tetsu97/klipper-phase-correction/releases"><img alt="release" src="https://img.shields.io/github/v/release/tetsu97/klipper-phase-correction"></a>
   <img alt="status: public test release" src="https://img.shields.io/badge/status-public%20test%20release-orange">
   <img alt="Kalico v2026.11+" src="https://img.shields.io/badge/Kalico-v2026.11%2B-blue">
-  <img alt="Klipper v0.14+ (offline tests)" src="https://img.shields.io/badge/Klipper-v0.14%2B%20(offline%20tests)-blue">
+  <img alt="Klipper v0.14+" src="https://img.shields.io/badge/Klipper-v0.14%2B-blue">
   <a href="LICENSE"><img alt="license GPLv3" src="https://img.shields.io/badge/license-GPLv3-green"></a>
 </p>
 
@@ -25,9 +25,10 @@
 </p>
 
 > [!NOTE]
-> **Public test release.** Developed and measured on a Voron Trident 300 and a Voron 2.4 350 (CoreXY, TMC5160, Kalico).
-> Mainline Klipper is tested offline only. All results are accelerometer measurements;
-> there is no print comparison yet. [Test reports](#help-test-it) are very welcome,
+> **Public test release.** Developed on a Voron Trident 300 (CoreXY, TMC5160, Kalico) and a
+> Phoenix MINI (hybrid CoreXY IDEX with AWD, mainline Klipper); testers report results from
+> Vorons with TMC2209 and TMC2240 ([issues](https://github.com/tetsu97/klipper-phase-correction/issues)).
+> All results are accelerometer measurements; there is no print comparison yet. [Test reports](#help-test-it) are very welcome,
 > including "it did not help".
 
 Stepper motors do not follow the commanded microstep angle perfectly: the rotor runs a
@@ -97,9 +98,9 @@ to stock. [More: how it works](docs/how_it_works.md)
 
 | | Needs | Status |
 |---|---|---|
-| Firmware | Kalico v2026.11+ or Klipper v0.14+ | Kalico **tested**; Klipper tested offline |
-| X/Y drivers | Trinamic with SPI or UART register access | TMC5160 **tested**; TMC2209/2240/2130/2160/5262/2660 expected to work |
-| Kinematics | cartesian, CoreXY, hybrid CoreXY | CoreXY **tested**; others expected to work |
+| Firmware | Kalico v2026.11+ or Klipper v0.14+ | Kalico and Klipper **tested** on printers |
+| X/Y drivers | Trinamic with SPI or UART register access | TMC5160 **tested**; TMC2209 and TMC2240 tested by users; TMC2130/2160/5262/2660 expected to work |
+| Kinematics | cartesian, CoreXY, hybrid CoreXY | CoreXY and hybrid CoreXY IDEX (with AWD) **tested**; cartesian expected to work |
 | Accelerometer | anything that works with `SHAPER_CALIBRATE` | ADXL345 **tested**; LIS2DW, MPU-xxxx, Beacon expected to work |
 | Host | `gcc`, `numpy` in the klippy environment | |
 | Not possible | standalone / STEP-DIR-only drivers (A4988, DRV8825, external drivers) | |
@@ -142,15 +143,15 @@ steppers: stepper_x, stepper_y
 
 ```gcode
 G28                             ; all axes
-PHASE_CORRECTION_CALIBRATE      ; ~15 min for two motors
-PHASE_CORRECTION_VERIFY         ; optional, ~9 min, ON/OFF check with graphs
+PHASE_CORRECTION_CALIBRATE      ; ~12 min for two motors
+PHASE_CORRECTION_VERIFY         ; optional, ~7 min, ON/OFF check with graphs
 ```
 
 ```mermaid
 flowchart LR
   A["install.sh<br/>+ 2 lines in printer.cfg"] --> B["G28"]
-  B --> C["PHASE_CORRECTION_CALIBRATE<br/>~15 min"]
-  C --> D["PHASE_CORRECTION_VERIFY<br/>optional, ~9 min"]
+  B --> C["PHASE_CORRECTION_CALIBRATE<br/>~12 min"]
+  C --> D["PHASE_CORRECTION_VERIFY<br/>optional, ~7 min"]
   D --> E["Correction loads<br/>at every start"]
   D -.-> F["Send a test report"]
 ```
@@ -175,8 +176,9 @@ Mainsail:
 6. Read the release notes ([Releases](https://github.com/tetsu97/klipper-phase-correction/releases)):
    they say when a recalibration is needed. Usually it is not; your profile stays.
 
-**phase_correction is not in the list?** Run the installer once more; it adds the entry
-and changes nothing else:
+**phase_correction is not in the list?** Run the installer once more; it adds the entry.
+Your profile, results and settings stay as they are (it may ask for `sudo` for the web
+panel and whether to install matplotlib):
 
 ```bash
 ~/klipper-phase-correction/install.sh
@@ -240,8 +242,8 @@ dashboard panel is available as an **experimental** extra. [Web panel](docs/web_
 How to report a problem and what to attach: [FAQ](#how-do-i-report-a-problem-or-share-my-logs).
 
 **Most wanted:**
-- [ ] mainline Klipper on a real printer
-- [ ] TMC2209 / TMC2240 (UART)
+- [ ] more TMC2209 / TMC2240 (UART) printers
+- [ ] mainline Klipper on CoreXY printers
 - [ ] cartesian and bed-slinger printers
 - [ ] other accelerometers (LIS2DW, MPU-xxxx, Beacon)
 - [ ] print comparisons (`tools/vfa_test.py`, [tools](docs/tools.md))
@@ -325,9 +327,9 @@ source of excitation in the motors themselves. Run `SHAPER_CALIBRATE` first, as 
 <details>
 <summary>Is it safe for homing and printing?</summary>
 
-At standstill and below ~2 mm/s motor speed the correction is exactly zero. Fast homing
-moves shift an endstop trigger by at most the stored correction (5–9 µm on the test
-printer, never more than 25 µm), the same every time. Switching it on or off and all
+At standstill and below ~2 mm/s motor speed the correction is exactly zero, and homing and
+probing moves are never corrected (since 0.12.0), so endstop and probe triggers are not
+shifted. Switching it on or off and all
 measurements are refused while a print is running or paused.
 </details>
 

@@ -5,7 +5,7 @@
 # correction off and on, in mirrored order (OFF ON, ON OFF, ...), keeps a
 # manifest of every run (state, raw recording and its SHA-256,
 # temperatures) and starts shaketune_compare.py on the recordings in its
-# own process: shaketune-<session>.txt / .json / .png next to the
+# own process: shaketune-<session>-compare.txt / .json / .png next to the
 # reports.  Shake&Tune records and computes the energy; the comparison on
 # one scale and the harmonic / control split are ours.
 #

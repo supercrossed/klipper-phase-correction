@@ -22,12 +22,15 @@
 #                                 channel of an entry install.sh added before
 #   ./install.sh --matplotlib     also install matplotlib into Klipper's
 #                                 Python (optional: the PNG graphs of the
-#                                 reports; asked when run in a terminal)
+#                                 reports; asked when run in a terminal;
+#                                 --no-matplotlib: do not ask)
 # Klipper is not restarted: add (or remove) the [phase_correction] section in
 # printer.cfg first, then restart Klipper once. Moonraker is restarted (over
 # its API) only when moonraker.conf was changed.
 #   KLIPPER_PATH=/path/to/klipper   non-default Klipper/Kalico checkout
 #   MOONRAKER_CONF=/path/moonraker.conf  if it is not in the config directory
+#   MOONRAKER=http://host:port      another Moonraker (default localhost:7125)
+#   NO_RESTART=1                    do not restart Moonraker after a change
 set -eu
 KLIPPER_PATH=${KLIPPER_PATH:-"${HOME}/klipper"}
 MOONRAKER=${MOONRAKER:-"http://localhost:7125"}

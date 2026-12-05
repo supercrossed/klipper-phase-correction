@@ -93,9 +93,8 @@ steppers: stepper_x, stepper_y
 #speed_full:
 #   The correction fades in between these motor speeds (mm/s). Below
 #   speed_min it is exactly zero (standstill, slow probing). speed_full
-#   must be above speed_min. Faster homing moves are corrected like any
-#   move: a repeatable trigger offset of at most the stored correction
-#   (5-9 um on the test printer, never more than 25 um at a 0.8 mm period).
+#   must be above speed_min. Homing and probing moves are never corrected
+#   (since 0.12.0), at any speed.
 #   Default: 2.5 Hz and 12.5 Hz electrical (2 and 10 mm/s at a 0.8 mm
 #   electrical period).
 #blend_band:
@@ -116,8 +115,8 @@ steppers: stepper_x, stepper_y
 #   a slow MCU reports "Timer too close".
 
 #debug: False
-#   Enables PHASE_CORRECTION_SET / _TABLE / _REF (manual tables, batch
-#   tests); see below.
+#   Enables PHASE_CORRECTION_SET / _TABLE / _REF / _DIRECT_TEST (manual
+#   tables, batch tests); see below.
 ```
 
 ### Settings from the web panel

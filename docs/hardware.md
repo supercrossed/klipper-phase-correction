@@ -98,7 +98,7 @@ qualify.
 | CoreXY | **tested** (Trident). Motors move along the 45° diagonals. |
 | limited_corexy | expected to work, untested |
 | cartesian, limited_cartesian | expected to work, untested. Bed-slinger Y moves the bed; see accelerometers below. |
-| hybrid_corexy (Markforged) | X motor: one single-motor smoke test on an IDEX printer (Klipper v0.14.0-8, report not in the repository); otherwise untested |
+| hybrid_corexy (Markforged) | **tested** as hybrid CoreXY IDEX with AWD (Phoenix MINI, mainline Klipper, see [IDEX](#idex)); plain hybrid_corexy expected to work |
 | IDEX / dual carriage | **both carriages and the Y motors** in one run (since 0.12): the plugin switches the carriage modes itself, see [IDEX](#idex). Hybrid CoreXY IDEX (generic_cartesian `a = x-y`, `b = u+y`, `y`) tested on one machine. |
 | AWD (stepper_x1, stepper_y1…) | the motors of one belt are a **motor group** (`groups: auto`): calibrated and verified together, every probe on all of them at once, the same correction on each. List every motor in `steppers`. Tested on one machine: Phoenix MINI, three two-motor belts (a0+a1, b0+b1, y0+y1, partly with opposite `dir_pin` senses). With [motors_sync](https://github.com/MRX8024/motors-sync) put `SYNC_MOTORS RESTORE_SYNC=1` in the homing macro, see [troubleshooting](troubleshooting.md). See [AWD](#awd) below. |
 | CoreXZ, hybrid_corexz | **not possible**: the motors move Z, so the calibration cannot isolate them in XY |
@@ -137,7 +137,7 @@ On a plain IDEX (cartesian dual carriage) the X motors of each carriage get
 * Each carriage needs its own accelerometer for its motors:
   `accel_chip_<first motor of the group>` (spaces as `_`:
   `accel_chip_stepper_b0` for `[stepper b0]`).
-* `MODEL=joint` is not supported with `[dual_carriage]`.
+* `JOINT=1` (the joint calibration) is not supported with `[dual_carriage]`.
 
 First result (Phoenix MINI, hybrid CoreXY IDEX, mainline Klipper, verify
 3 repeats, motor harmonics as displacement OFF → ON): a0+a1 −89 %,
@@ -276,8 +276,8 @@ are equal, so the default top point (280 mm/s) is skipped unless you raise
 | Firmware | Status |
 |---|---|
 | Kalico v2026.11.00 | **tested** on a printer and offline |
-| Klipper v0.14.0+ | **tested** offline (batch mode, v0.14.0-7, and nightly against `master`); single-motor smoke test on a printer (v0.14.0-8) |
-| older Kalico / Klipper (no `motion_queuing`) | Klipper stops at start with "phase_correction: unsupported firmware"; remove the section |
+| Klipper v0.14.0+ | **tested** on a printer (Phoenix MINI, v0.14.0-8: all motor pairs calibrated and verified) and offline (batch mode, nightly against `master`) |
+| older Kalico / Klipper (no `motion_queuing`) | Klipper stops at start with "phase_correction: this Klipper/Kalico is too old" or "unsupported firmware"; update, or remove the section |
 
 * The plugin uses the step generator internals shared by both (`syncemitter`,
   `motion_queuing` flush callbacks, `struct stepper_kinematics`). It is

@@ -238,13 +238,15 @@ If the file exists, append the object to its array.
   status object and sends G-code through `printer.gcode.script`. The live
   view's and the run card's *Stop* call `printer.phase_correction.stop` (a
   Klipper API endpoint that Moonraker forwards); *Save* in Settings calls
-  `printer.phase_correction.settings` the same way.
+  `printer.phase_correction.settings` the same way, and the *Vibration
+  test* dialog `printer.phase_correction.vibration_test` (which tools work,
+  run times).
 * Reports (`calibration-*.json`, `verify-*.json`) are read from
   `results_dir` through Moonraker's file API. That works only when
   `results_dir` is inside the config directory (the default).
 
 The page does nothing on its own. It only moves the printer when you press
-Live, Verify or Calibrate and confirm. It connects to Moonraker without
+Live, Verify, Vibration test or Calibrate and confirm. It connects to Moonraker without
 credentials: if Moonraker requires a login, add your network to
 `trusted_clients`, otherwise the page cannot connect.
 

@@ -384,7 +384,8 @@ class PhaseCorrection:
                     "phase_correction: this Klipper/Kalico is too old (%s; "
                     "no %s). Needs Klipper v0.14+ or Kalico v2026.11+ (main, "
                     "or bleeding-edge-v2 updated since October 2026): update "
-                    "it in the update manager, then RESTART. See "
+                    "it in the update manager (it restarts Klipper; after a "
+                    "git pull: sudo systemctl restart klipper). See "
                     "docs/troubleshooting.md." % (self._fw_version(), fn))
         if self.printer.lookup_object("motion_queuing", None) is None:
             raise self.printer.config_error(
@@ -834,8 +835,8 @@ class PhaseCorrection:
             self.check_not_printing(gcmd)
             self.idle()
         saved = (self.profile or {}).get("saved", "-")
-        lines = ["phase correction: %s%s, profile %s (saved %s)" % (
-            "ENABLED" if self.enabled else "disabled",
+        lines = ["phase correction %s: %s%s, profile %s (saved %s)" % (
+            VERSION, "ENABLED" if self.enabled else "disabled",
             " (FORCE)" if self.forced else "", self.profile_path, saved)]
         if self.profile_error:
             lines.append("profile NOT loaded: %s" % self.profile_error)
@@ -1410,6 +1411,7 @@ class PhaseCorrection:
         n = "stepper " + n if ("stepper " + n) in self.names else n
         if n not in self.names:
             raise gcmd.error("Unknown phase correction stepper %s" % n)
+        self.check_not_printing(gcmd)
         self.idle()
         st = self.steppers[n]
         st.debug_ref = (st.stepper.get_mcu_position(),
