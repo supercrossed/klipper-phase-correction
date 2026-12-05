@@ -1,4 +1,7 @@
 # Changelog
+
+## Unreleased
+
 * **Kalico bleeding-edge: the electrical angle of the accelerometer
   samples.** Its step history (`get_past_mcu_position`) reports the
   nearest step, not the last one emitted (mainline Klipper and Kalico
