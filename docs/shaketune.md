@@ -115,7 +115,11 @@ vibrations profile in its own way (only the constant-speed part counts,
 longer strokes above 100 mm/s, optionally more directions). Its sessions
 go through the same comparison; never mix them with Shake&Tune recordings.
 
-### Automatic: PHASE_CORRECTION_WOBBLESCOPE
+### Automatic: PHASE_CORRECTION_WOBBLESCOPE (experimental)
+
+**Experimental:** tested against a simulated Wobblescope, not yet on a
+printer. Watch the first run; please report how it went (the manifest
+`wobblescope-<date>.json` and the console output help).
 
 With the Wobblescope daemon running on the printer (its default address
 `http://127.0.0.1:7140`), one command does the whole comparison:

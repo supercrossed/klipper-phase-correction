@@ -165,7 +165,7 @@ every start. [Installation, updates, uninstall](docs/installation.md)
 | `PHASE_CORRECTION_CALIBRATE` | Measure, save the profile, enable the correction |
 | `PHASE_CORRECTION_VERIFY` | Randomised ON/OFF check with graphs |
 | `PHASE_CORRECTION_SHAKETUNE` | OFF/ON comparison with Shake&Tune's vibrations profile on one scale ([docs](docs/shaketune.md)) |
-| `PHASE_CORRECTION_WOBBLESCOPE` | The same with Wobblescope's vibrations test, run in the background ([docs](docs/shaketune.md#wobblescope-sessions)) |
+| `PHASE_CORRECTION_WOBBLESCOPE` | **Experimental**: the same with Wobblescope's vibrations test, run in the background ([docs](docs/shaketune.md#wobblescope-sessions)) |
 | `PHASE_CORRECTION_STATUS` | State, tables, speed range, driver capabilities |
 | `PHASE_CORRECTION_ENABLE` / `DISABLE` | Switch on / off until the next restart |
 | `PHASE_CORRECTION_CALIBRATE_LUT` | Static H4 offset in the driver's microstep table (TMC5160/2160/5262/2130/2240) |

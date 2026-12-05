@@ -10,7 +10,7 @@
 * "no usable calibration speed" now says why (the reason for the lowest
   speed, e.g. the motor travel left around the centre) and what to change;
   troubleshooting entry added.
-* **`PHASE_CORRECTION_WOBBLESCOPE`**: the OFF/ON comparison with
+* **Experimental** `PHASE_CORRECTION_WOBBLESCOPE`: the OFF/ON comparison with
   Wobblescope's vibrations test, driven through Wobblescope's API: a
   warm-up and mirrored OFF/ON pairs, the correction switched between the
   tests, the sessions downloaded, pinned in Wobblescope and compared
