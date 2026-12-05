@@ -1209,7 +1209,9 @@ function viewReportTab(type) {
   return `<div class="row" style="margin-bottom:10px">
     <select id="rep-sel">${files.map(f => `<option value="${esc(f.filename)}" ${f.filename === sel ? "selected" : ""}>${esc(reportDate(f.filename))}${labelOf(f.filename) ? " · " + esc(labelOf(f.filename)) : ""}</option>`).join("")}</select>
     <span id="rep-steppers" class="chips"></span>
-    <a class="small" style="margin-left:auto" href="/server/files/${esc(resultsDir().replace(/\/?$/, "/"))}${esc(sel.replace(/\.json$/, ".png"))}" target="_blank">PNG</a>
+    ${(S.allFiles || []).some(f => f.filename === sel.replace(/\.json$/, ".png"))
+      ? `<a class="small" style="margin-left:auto" href="/server/files/${esc(resultsDir().replace(/\/?$/, "/"))}${esc(sel.replace(/\.json$/, ".png"))}" target="_blank">PNG</a>`
+      : `<span class="small muted" style="margin-left:auto" title="the plugin draws the PNG only with matplotlib in Klipper's Python environment: ~/klippy-env/bin/pip install matplotlib">no PNG</span>`}
     <a class="small" href="/server/files/${esc(resultsDir().replace(/\/?$/, "/"))}${esc(sel)}" target="_blank">JSON</a>
   </div><div id="rep-body"><div class="empty">Loading…</div></div>`;
 }

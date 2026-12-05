@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* Panel, report tabs: the PNG link only when the PNG exists; otherwise
+  "no PNG" with the hint to install matplotlib (the link led to an
+  error page).
+
 ## 0.12.1 (2026-12-05)
 
 * **Vibration test button** in the web panel (next to Verify): the OFF/ON
