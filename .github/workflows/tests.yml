@@ -9,12 +9,16 @@ permissions:
   contents: read
 jobs:
   unit:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # Raspberry Pi OS bullseye 3.9, bookworm 3.11, trixie 3.13
-        python: ["3.9", "3.11", "3.13"]
+        # (newer runner images no longer carry 3.9)
+        include:
+          - {python: "3.9", os: ubuntu-22.04}
+          - {python: "3.11", os: ubuntu-latest}
+          - {python: "3.13", os: ubuntu-latest}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
