@@ -87,6 +87,8 @@ class Chip:
 
 
 class Printer:
+    command_error = RuntimeError
+
     def lookup_object(self, name, default=None):
         if name.startswith("adxl345"):
             return Chip()
@@ -264,6 +266,26 @@ class SlowSpeeds(unittest.TestCase):
         length, why = r.plan(m, 1.0)
         self.assertIsNone(length)
         self.assertIn("too slow", why)
+
+
+@unittest.skipIf(np is None, "numpy needed")
+class SaveFailure(unittest.TestCase):
+    def test_failed_save_is_reported(self):
+        # audit #11: a failed profile write after a calibration is said
+        # clearly instead of aborting before the report
+        r = runner(calibrate.Calibration, Kin(rows()))
+        r.session = "20261205-230000"
+        r.pc.run_warnings = []
+
+        def fail(extra):
+            raise RuntimeError("cannot write profile.json: disk full")
+        r.pc.save_profile = fail
+        saved, text = r.save_result()
+        self.assertFalse(saved)
+        self.assertIn("NOT SAVED", text)
+        self.assertIn("disk full", r.pc.run_warnings[0])
+        r.pc.save_profile = lambda extra: "/x/profile.json"
+        self.assertEqual(r.save_result(), (True, "/x/profile.json"))
 
 
 if __name__ == "__main__":

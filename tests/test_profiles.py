@@ -239,6 +239,50 @@ class Previous(unittest.TestCase):
             self.assertTrue(profiles.backup_previous(path, other))
             self.assertEqual(profiles.read(prev), good())
 
+    def test_swap(self):
+        cur, new = good(), good({"pos": {"1": [[20, 0.02, 0.5]]}, "neg": {}})
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "profile.json")
+            prev = profiles.previous_path(path)
+            profiles.write_atomic(path, cur)
+            profiles.write_atomic(prev, new)
+            profiles.swap_files(path, prev, cur, new)
+            self.assertEqual(profiles.read(path), new)
+            self.assertEqual(profiles.read(prev), cur)
+            self.assertEqual(sorted(os.listdir(d)),
+                             ["profile.json", "profile.prev.json"])
+            # no current file: the previous one moves in
+            os.remove(path)
+            profiles.swap_files(path, prev, None, cur)
+            self.assertEqual(profiles.read(path), cur)
+            self.assertFalse(os.path.exists(prev))
+
+    def test_swap_failure_changes_nothing(self):
+        # audit #11: a failure in the middle (here: moving the current
+        # profile to the previous one) undoes the first write
+        cur, new = good(), good({"pos": {"1": [[20, 0.02, 0.5]]}, "neg": {}})
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "profile.json")
+            prev = profiles.previous_path(path)
+            profiles.write_atomic(path, cur)
+            profiles.write_atomic(prev, new)
+            real = profiles.os.replace
+
+            def replace(a, b):
+                if a.endswith(".swap"):
+                    raise OSError("disk full")
+                return real(a, b)
+            profiles.os.replace = replace
+            try:
+                with self.assertRaises(profiles.ProfileError):
+                    profiles.swap_files(path, prev, cur, new)
+            finally:
+                profiles.os.replace = real
+            self.assertEqual(profiles.read(path), cur)
+            self.assertEqual(profiles.read(prev), new)
+            self.assertEqual(sorted(os.listdir(d)),
+                             ["profile.json", "profile.prev.json"])
+
 
 if __name__ == "__main__":
     unittest.main()

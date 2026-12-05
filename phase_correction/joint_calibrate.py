@@ -434,7 +434,7 @@ class JointCalibration(Calibration):
         if accepted:
             pc.enabled = pc.store.has()
         pc.idle()
-        path = pc.save_profile({"calibration": self.session})
+        _, path = self.save_result()
         rep = self.write_json("joint", {
             "session": self.session, "harmonics": self.hs,
             "runs": self.run_log,

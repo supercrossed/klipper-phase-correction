@@ -315,6 +315,42 @@ def _tables_of(data):
          if isinstance(e, dict)}))
 
 
+def swap_files(path, prev, cur, new):
+    """RESTORE: 'new' (the previous profile's data) into path, 'cur' (the
+    current one, None when there is no file) into prev.  Every write is
+    atomic; when a later one fails the earlier ones are undone, so either
+    both files change or neither (ProfileError).  The current data waits
+    in path.swap until the end, so it is never only in memory."""
+    swap = path + ".swap"
+    done = []
+    try:
+        if cur is not None:
+            write_atomic(swap, cur)
+        write_atomic(path, new)
+        done.append("path")
+        if cur is not None:
+            os.replace(swap, prev)
+        else:
+            os.remove(prev)
+    except (ProfileError, OSError) as e:
+        if done:
+            try:
+                if cur is not None:
+                    write_atomic(path, cur)
+                else:
+                    os.remove(path)
+            except (ProfileError, OSError) as e2:
+                raise ProfileError(
+                    "cannot swap %s and %s (%s), and the undo failed too "
+                    "(%s): the current profile is in %s" % (
+                        path, prev, e, e2, swap))
+        try:
+            os.remove(swap)
+        except OSError:
+            pass
+        raise ProfileError("cannot swap %s and %s: %s" % (path, prev, e))
+
+
 def backup_previous(path, new_data):
     """Before writing new_data to path: keep the file there as the
     previous profile, unless its tables are the same (a SAVE without a

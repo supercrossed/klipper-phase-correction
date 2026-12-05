@@ -1215,23 +1215,31 @@ class PhaseCorrection:
         if not os.path.exists(prev):
             raise gcmd.error("no previous profile (%s)" % prev)
         self.idle()
+        # files first (each step atomic, undone on failure), then memory:
+        # a failure leaves files and memory as they were
         try:
-            self._load_profile(path=prev)
+            new = profiles.read(prev)
+            profiles.parse(new, self.names, self.harmonics)
+            cur = profiles.read(self.profile_path) \
+                if os.path.exists(self.profile_path) else None
         except ProfileError as e:
             raise gcmd.error("previous profile not loaded (current tables "
                              "kept): %s" % e)
-        # swap the files: RESTORE again goes back
-        tmp = self.profile_path + ".swap"
         try:
-            if os.path.exists(self.profile_path):
-                os.replace(self.profile_path, tmp)
-                os.replace(prev, self.profile_path)
-                os.replace(tmp, prev)
-            else:
-                os.replace(prev, self.profile_path)
-        except OSError as e:
-            raise gcmd.error("tables restored in memory, but the files were "
-                             "not swapped (%s) - SAVE keeps them" % e)
+            profiles.swap_files(self.profile_path, prev, cur, new)
+        except ProfileError as e:
+            raise gcmd.error("profile not restored (files and tables "
+                             "unchanged): %s" % e)
+        try:
+            self._load_profile()
+        except ProfileError as e:
+            try:
+                profiles.swap_files(self.profile_path, prev, new, cur)
+                undo = "files swapped back"
+            except ProfileError as e2:
+                undo = "files NOT swapped back (%s)" % e2
+            raise gcmd.error("profile not restored, current tables kept "
+                             "(%s; %s)" % (e, undo))
         self.check_profile()
         self.idle()
         msg = "restored the profile saved %s" % (

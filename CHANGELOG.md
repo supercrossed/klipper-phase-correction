@@ -15,6 +15,13 @@
   stays inside Klipper's step history, from which the electrical angle is
   rebuilt; a speed too slow for 15 electrical periods in 10 s (about
   1.2 mm/s on a 1.8° motor) is skipped with a note.
+* `PHASE_CORRECTION_RESTORE` swaps the profile files atomically: a failed
+  write (disk full, permissions) undoes the first step and leaves files and
+  tables as they were (before, a failure in the middle could leave the
+  current profile only in memory).
+* A calibration whose profile cannot be written (disk full) no longer
+  stops before its report: the console and the panel say "NOT SAVED", the
+  new tables work until Klipper restarts, `PHASE_CORRECTION_SAVE` retries.
 
 ## 0.13.0-beta.2 (2026-12-05)
 

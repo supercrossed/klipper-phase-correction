@@ -1060,6 +1060,19 @@ class Runner:
                     n, " and ".join(what), r["points"], m.chip_name))
         return self._warn("\n".join(lines)) if lines else None
 
+    def save_result(self):
+        """Save the profile after a calibration -> (saved, text for the
+        console).  A failed write (disk full, permissions) must not hide
+        the report: the new tables work until Klipper restarts, the file
+        keeps the old ones, and the console says so."""
+        try:
+            return True, self.pc.save_profile({"calibration": self.session})
+        except self.printer.command_error as e:
+            self._warn("profile NOT SAVED (%s): the new tables work until "
+                       "Klipper restarts; PHASE_CORRECTION_SAVE retries" % e)
+            return False, "NOT SAVED (%s - the new tables work until "\
+                "Klipper restarts, PHASE_CORRECTION_SAVE retries)" % e
+
     def _warn(self, note):
         """A note of the run, also kept for the panels (last_run)."""
         if note not in self.pc.run_warnings:

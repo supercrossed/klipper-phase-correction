@@ -700,7 +700,7 @@ class Calibration(Runner):
         if accepted:
             pc.enabled = pc.store.has()
         pc.idle()
-        path = pc.save_profile({"calibration": self.session})
+        saved, path = self.save_result()
         try:
             rep = self.write_json("calibration", {
                 "session": self.session, "harmonics": self.hs,
@@ -734,8 +734,9 @@ class Calibration(Runner):
         except self.printer.command_error as e:
             rep = "NOT WRITTEN (%s)" % e
         lines = ["phase correction calibration %s; profile %s, report %s "
-                 "(+ .png)" % ("saved, correction enabled" if pc.enabled
-                               else "saved, correction off", path, rep)]
+                 "(+ .png)" % (("saved" if saved else "done") + (
+                     ", correction enabled" if pc.enabled
+                     else ", correction off"), path, rep)]
         for n, r in results.items():
             ok_pts = [x for x in r["report"] if x["ok"]]
             label = self.motors[n].label
