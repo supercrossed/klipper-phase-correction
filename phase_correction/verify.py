@@ -324,13 +324,17 @@ class Verification(Runner):
                 m = self.motors[name]
                 hs = list(pc.harmonics)
                 for rep in range(self.repeats):
-                    cells = [(v, dl, s) for v, dl in plans[name]
-                             for s in (1, -1)]
+                    # speeds and arms in random order; within an arm the
+                    # + and - stroke back to back (each stroke starts where
+                    # the previous one ended, no travel back), the first
+                    # direction random per speed
+                    cells = list(plans[name])
                     rng.shuffle(cells)
-                    for v, delta, sgn in cells:
+                    for v, delta in cells:
                         order = list(arms)
                         rng.shuffle(order)
-                        for arm in order:
+                        dirs = [1, -1] if rng.random() < 0.5 else [-1, 1]
+                        for arm, sgn in [(a, d) for a in order for d in dirs]:
                             self.set_arm(arm, arm_tabs)
                             on = arm != "off"
                             self.progress(name, v, sgn, on=on, arm=arm,

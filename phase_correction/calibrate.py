@@ -18,6 +18,8 @@
 # Each run is a constant-speed cruise of ONE motor (the toolhead moves along
 # that motor's direction; the other motors stand still), recorded with the
 # accelerometer; the response is a lock-in at h * electrical frequency.
+# The + and - points of a speed are measured in turn (ping-pong): each
+# stroke starts where the previous one ended, no travel back in between.
 # Motors that always turn together (a motor group, groups.py: AWD pairs)
 # are one unit: every probe goes to all members at once, the response is
 # the group's, and every member gets the group's tables in its own frame.
@@ -105,7 +107,40 @@ class Calibration(Runner):
         return z, nz
 
     def point(self, m, v, sgn, delta, base=None, d0=None, targets=None):
-        """Identify harmonics at one speed/direction.
+        """Identify harmonics at one speed/direction (runs one after the
+        other; calibrate_motor() measures + and - in turn)."""
+        gen = self.point_steps(m, v, sgn, delta, base, d0, targets)
+        res = self.drive(m, v, delta, {sgn: gen})[sgn]
+        self.pc.idle()
+        self.set_group(m, {})
+        return res
+
+    def drive(self, m, v, delta, gens):
+        """Run the measurement generators {sgn: gen} (point_steps /
+        point_retry), alternating the directions while both still want
+        runs, so every stroke starts where the previous one ended.
+        -> {sgn: result}"""
+        want, out = {}, {}
+
+        def step(sgn, value):
+            try:
+                want[sgn] = gens[sgn].send(value)
+            except StopIteration as e:
+                out[sgn] = e.value
+                want.pop(sgn, None)
+        for sgn in sorted(gens, reverse=True):
+            step(sgn, None)
+        while want:
+            for sgn in sorted(want, reverse=True):
+                cs, active, kind = want[sgn]
+                step(sgn, self.run_at(m, v, sgn, delta, cs, active, kind))
+        return out
+
+    def point_steps(self, m, v, sgn, delta, base=None, d0=None,
+                    targets=None):
+        """Identify harmonics at one speed/direction - a generator: yields
+        (corrections, harmonics, kind) for every run it wants, receives
+        (lock-in, noise), returns the result per harmonic.
         base: corrections {h: complex} held during the runs; harmonics in
         targets (default: all measurable) are probed around their base value
         (0 if none), all others stay at their base value.  d0: uncorrected
@@ -124,7 +159,7 @@ class Calibration(Runner):
         for k in range(4):
             cs = dict(held)
             cs.update({h: base.get(h, 0j) + probes[h][k] for h in fit})
-            z, nz = self.run_at(m, v, sgn, delta, cs, fit, "probe")
+            z, nz = yield cs, fit, "probe"
             noise.append(nz)
             for h in fit:
                 zs[h].append(z[h])
@@ -142,8 +177,7 @@ class Calibration(Runner):
                 dirs[h] = e
                 zs[h] = [project(z, e) for z in zs[h]]
 
-        def run(cs, kind):
-            z, _ = self.run_at(m, v, sgn, delta, cs, fit, kind)
+        def axes(z):
             return {h: project(z[h], dirs[h]) for h in fit} if dirs else z
         res, c1 = {}, dict(held)
         for h in fit:
@@ -169,7 +203,7 @@ class Calibration(Runner):
                                     for x in dirs[h]]
             c1[h] = c if why is None else 0j
         # r1: measure the fitted correction
-        z1 = run(c1, "check")
+        z1 = axes((yield c1, fit, "check")[0])
 
         def rss(z):
             return sum(displacement_um(z[h], h, v, m.period) ** 2
@@ -194,7 +228,7 @@ class Calibration(Runner):
                         refine.append(h)
             if not refine:
                 break
-            z = run(nxt, "refine")
+            z = axes((yield nxt, fit, "refine")[0])
             if rss(z) >= rss(best_z):
                 break
             best_c, best_z = nxt, z
@@ -208,8 +242,35 @@ class Calibration(Runner):
                 # the measured result with the correction is not better
                 # than no correction: do not keep this point
                 r["ok"], r["why"] = False, "no improvement"
-        self.pc.idle()
-        self.set_group(m, {})
+        return res
+
+    def point_retry(self, m, v, sgn, delta):
+        """point_steps() plus one more measurement of rejected harmonics
+        that matter, around the corrected state of the ones that passed (a
+        large harmonic corrected first makes the others behave more
+        linearly).  A generator like point_steps()."""
+        res = yield from self.point_steps(m, v, sgn, delta)
+        retry = [h for h, r in res.items()
+                 if not r["ok"] and r["why"] in RETRY_WHY
+                 and displacement_um(r["d"], h, v, m.period) >= RETRY_MIN_UM]
+        if not retry:
+            return res
+        base = {h: r["c"] for h, r in res.items() if r["ok"]}
+        self.info("%s %.0f mm/s %s: re-measuring %s%s" % (
+            m.name, v, "+" if sgn > 0 else "-",
+            ", ".join("H%d" % h for h in retry),
+            " around %s" % ", ".join("H%d" % h for h in sorted(base))
+            if base else ""))
+        res2 = yield from self.point_steps(
+            m, v, sgn, delta, base=base,
+            d0={h: r["d"] for h, r in res.items()}, targets=retry)
+        for h in retry:
+            r2 = res2.get(h)
+            if r2 is not None and r2["ok"]:
+                r2["retried"] = True
+                res[h] = r2
+            else:
+                res[h]["why"] += " twice"
         return res
 
     def calibrate_motor(self, m, plan):
@@ -221,36 +282,15 @@ class Calibration(Runner):
         total = 2 * len(plan)
         i = 0
         for v, delta in plan:
+            self.progress(m.name, v, 1, speeds=[p[0] for p in plan])
+            both = self.drive(m, v, delta, {
+                sgn: self.point_retry(m, v, sgn, delta) for sgn in (1, -1)})
+            self.pc.idle()
+            self.set_group(m, {})
             for sgn in (1, -1):
+                res = both[sgn]
                 i += 1
                 d = 1 if sgn > 0 else 0
-                self.progress(m.name, v, sgn, speeds=[p[0] for p in plan])
-                res = self.point(m, v, sgn, delta)
-                retry = [h for h, r in res.items()
-                         if not r["ok"] and r["why"] in RETRY_WHY
-                         and displacement_um(r["d"], h, v, m.period)
-                         >= RETRY_MIN_UM]
-                if retry:
-                    # measure once more, around the corrected state of the
-                    # harmonics that passed (a large harmonic corrected
-                    # first makes the others behave more linearly)
-                    base = {h: r["c"] for h, r in res.items() if r["ok"]}
-                    self.info("%s %.0f mm/s %s: re-measuring %s%s" % (
-                        m.name, v, "+" if sgn > 0 else "-",
-                        ", ".join("H%d" % h for h in retry),
-                        " around %s" % ", ".join(
-                            "H%d" % h for h in sorted(base)) if base
-                        else ""))
-                    res2 = self.point(m, v, sgn, delta, base=base,
-                                      d0={h: r["d"] for h, r in res.items()},
-                                      targets=retry)
-                    for h in retry:
-                        r2 = res2.get(h)
-                        if r2 is not None and r2["ok"]:
-                            r2["retried"] = True
-                            res[h] = r2
-                        else:
-                            res[h]["why"] += " twice"
                 parts = []
                 live = {}
                 for h in self.hs:

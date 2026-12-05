@@ -31,7 +31,13 @@ MIN_PERIODS = 30       # electrical periods of cruise wanted
 MIN_PERIODS_HARD = 15  # below this the speed is skipped
 MIN_CRUISE_TIME = 0.08  # s
 CRUISE_MAX = 300.0     # motor mm
-SETTLE = 0.2           # s standstill around a stroke (ringing decays)
+# standstill around a stroke.  The lock-in only uses the cruise (after the
+# ramp and with 10 % of it trimmed at both ends), so the ringing of the move
+# before only has to decay by then: measured on black2 it drops below 2x the
+# floor within 36 ms (p50) / 154 ms (p99) of a stop.  Was 3 x 0.2 s.
+SETTLE_TRAVEL = 0.1    # s after the travel to the start, before the capture
+SETTLE_PRE = 0.1       # s in the capture before the stroke (sensor start)
+SETTLE_POST = 0.05     # s in the capture after the stroke
 SPEC_EDGES = np.geomspace(15.0, 1500.0, 101)  # log bins of saved spectra
 VEL_HALF_WINDOW = 0.005  # s, speed estimate for the cruise detection
 CS_POLL = 0.025       # s between DRV_STATUS reads while a cruise runs
@@ -586,18 +592,20 @@ class Runner:
         s0 = c - u * sgn * delta / 2.0
         s1 = c + u * sgn * delta / 2.0
         th = self.toolhead
+        # no travel when the toolhead is already there (the previous stroke
+        # ended at this start: + and - points measured in turn)
         th.manual_move([float(s0[0]), float(s0[1]), None], self.travel_speed)
-        th.dwell(SETTLE)
+        th.dwell(SETTLE_TRAVEL)
         th.wait_moves()
         tx0 = self.tx_bytes(m)
         client = m.chip.start_internal_client()
         cs, stop_cs = self.poll_current(m)
         try:
             try:
-                th.dwell(SETTLE)
+                th.dwell(SETTLE_PRE)
                 th.set_max_velocities(None, m.accel * un, None, None)
                 th.manual_move([float(s1[0]), float(s1[1]), None], v * un)
-                th.dwell(SETTLE)
+                th.dwell(SETTLE_POST)
             finally:
                 client.finish_measurements()
                 th.set_max_velocities(None, self.travel_accel, None, None)
