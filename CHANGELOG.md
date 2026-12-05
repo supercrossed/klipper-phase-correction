@@ -49,6 +49,11 @@
   run in a thread; Klipper keeps serving the printer while Wobblescope
   answers (before, up to 3 s per request blocked Klipper). SHAKETUNE /
   WOBBLESCOPE refuse more than 300 speeds (`MAX_SPEED` / `SPEED_INCREMENT`).
+* Wobblescope comparison in the background: the correction is switched
+  between runs under the G-code lock (no other command in between) and
+  not at all once a print runs (the comparison stops). A switch Klipper
+  did not get to in time is cancelled, so it can no longer happen after
+  the comparison restored the correction state.
 
 ## 0.13.0-beta.2 (2026-12-05)
 

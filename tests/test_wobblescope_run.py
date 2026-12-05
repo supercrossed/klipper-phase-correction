@@ -216,6 +216,11 @@ class Pc:
     def check_not_printing(self, g):
         pass
 
+    printing = False
+
+    def is_printing(self):
+        return self.printing
+
     def check_profile(self):
         pass
 
@@ -411,6 +416,41 @@ class ApiUrl(unittest.TestCase):
                 ws.Api(bad)
         ws.Api("http://127.0.0.1:7140/api")
         ws.Api("https://scope.local/api")
+
+
+@unittest.skipIf(not HAVE, "numpy needed")
+class Background(unittest.TestCase):
+    """Audit #6: the background comparison switches the correction only at
+    a standstill without a print, and a reactor call it gave up on does
+    nothing when Klipper gets to it later."""
+
+    def comparison(self):
+        c = ws.WobblescopeComparison.__new__(ws.WobblescopeComparison)
+        c.abort_reason = None
+        c.reactor = None
+        return c
+
+    def test_cancelled_call_does_nothing(self):
+        c = self.comparison()
+        queued = []
+
+        class Slow:
+            def register_async_callback(self, cb):
+                queued.append(cb)       # Klipper busy: runs it later
+        c.reactor = Slow()
+        ran = []
+        with self.assertRaises(ws.WobblescopeError):
+            c.in_reactor(lambda: ran.append(1), timeout=0.6)
+        queued[0](0.0)
+        self.assertEqual(ran, [])
+
+    def test_no_switch_while_printing(self):
+        c = self.comparison()
+        c.pc = Pc(tempfile.mkdtemp())
+        c.pc.printing = True
+        c.gcode = Gcode()
+        with self.assertRaises(ws.WobblescopeError):
+            c.prepare(0, "on")
 
 
 @unittest.skipIf(not HAVE, "numpy needed")

@@ -169,6 +169,14 @@ class Api:
         return n, h.hexdigest()
 
 
+class _NoLock:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
 def off_reactor(reactor, fn, *args):
     """fn(*args) in a thread; the calling greenlet pauses in the reactor
     until it ends (G-code commands and webhooks may pause)."""
@@ -362,10 +370,18 @@ class WobblescopeComparison:
 
     # worker thread ---------------------------------------------------------
     def in_reactor(self, fn, timeout=300.0):
-        """Run fn in Klipper's reactor and wait for its result."""
+        """Run fn in Klipper's reactor and wait for its result.  A call
+        given up (timeout, abort) is cancelled: when Klipper gets to it
+        later it does nothing, so it cannot switch the correction after
+        the comparison restored it."""
         done, box = threading.Event(), {}
+        lock = threading.Lock()
 
         def cb(eventtime):
+            with lock:
+                if box.get("cancel"):
+                    return
+                box["running"] = True
             try:
                 box["r"] = fn()
             except Exception as e:
@@ -375,6 +391,12 @@ class WobblescopeComparison:
         end = time.time() + timeout
         while not done.wait(0.5):
             if self.abort_reason or time.time() > end:
+                with lock:
+                    started = box.get("running")
+                    box["cancel"] = True
+                if started:
+                    done.wait()     # already running: let it finish
+                    break
                 raise WobblescopeError(self.abort_reason or
                                        "Klipper did not answer")
         if "e" in box:
@@ -388,10 +410,17 @@ class WobblescopeComparison:
             logging.info("phase_correction: %s", msg)
 
     def prepare(self, i, arm):
-        """Reactor: switch the correction (standstill) -> recorded state."""
-        self.progress(i, arm)
-        self.pc.set_enabled(arm != "off")
-        return shaketune.ShakeTuneComparison.state(self)
+        """Reactor: switch the correction (standstill) -> recorded state.
+        Holds the G-code mutex like a command (no other command runs in
+        between) and refuses while a print runs."""
+        mutex = getattr(self.gcode, "get_mutex", None)
+        with (mutex() if mutex else _NoLock()):
+            if self.pc.is_printing():
+                raise WobblescopeError("a print is running - comparison "
+                                       "stopped, correction not switched")
+            self.progress(i, arm)
+            self.pc.set_enabled(arm != "off")
+            return shaketune.ShakeTuneComparison.state(self)
 
     def start_test(self):
         body = request_body(self.params, [self.chip], self.angular)
@@ -477,7 +506,9 @@ class WobblescopeComparison:
 
     def restore(self):
         self.pc.set_progress()
-        self.pc.set_enabled(self.was_enabled)
+        mutex = getattr(self.gcode, "get_mutex", None)
+        with (mutex() if mutex else _NoLock()):
+            self.pc.set_enabled(self.was_enabled)
 
     def done(self, error, stopped, report):
         pc = self.pc
