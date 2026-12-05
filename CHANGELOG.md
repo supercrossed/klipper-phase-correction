@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0-beta.4 (2026-12-05)
 
 * **Calibration: a note where the correction changes too fast between
   two speeds** (e.g. "64-80 mm/s (H1+: 78 deg) ... add 72 to SPEEDS="):
