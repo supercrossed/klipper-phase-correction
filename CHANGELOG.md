@@ -40,6 +40,11 @@
 * Panel, History: naming a test reads `labels.json` fresh and changes only
   that name, so two open tabs (or a failed load) no longer wipe each
   other's names.
+* `install.sh`: when Moonraker does not answer (or the print state cannot be
+  read) it stops instead of assuming an idle printer; `--force` installs
+  anyway. The `moonraker.conf` entry is written to a copy and moved over.
+  `web/install-panel.sh -u` removes the nginx block only when both markers
+  are there.
 
 ## 0.13.0-beta.2 (2026-12-05)
 

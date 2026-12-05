@@ -161,8 +161,10 @@ check_idle() {
     local q state busy
     q=$(api GET "/printer/objects/query?print_stats=state&phase_correction=progress")
     if [ -z "${q}" ]; then
-        echo "[WARN] Moonraker not reachable at ${MOONRAKER}: cannot check" \
-             "that the printer is idle"; return 0
+        # Klipper may still be printing from its SD card without Moonraker
+        echo "[ERROR] Moonraker not reachable at ${MOONRAKER}: cannot check" \
+             "that the printer is idle. Start Moonraker (or set MOONRAKER=)," \
+             "or run with --force if you know it is idle"; exit 1
     fi
     state=$(echo "${q}" | python3 -c '
 import sys, json
@@ -171,7 +173,8 @@ busy = (s.get("phase_correction") or {}).get("progress")
 print(s.get("print_stats", {}).get("state", "?"), "measuring" if busy else "-")' \
         2>/dev/null || echo "? -")
     busy=${state#* }; state=${state%% *}
-    if [ "${state}" = printing ] || [ "${state}" = paused ] || [ "${busy}" = measuring ]; then
+    if [ "${state}" = printing ] || [ "${state}" = paused ] || [ "${state}" = "?" ] \
+            || [ "${busy}" = measuring ]; then
         if [ "${FORCE}" = 1 ]; then
             echo "[WARN] printer is ${state}${busy:+ / ${busy}}; --force given"
         else
@@ -268,6 +271,8 @@ register_moonraker() {
     fi
     path=${SRC_PATH/#${HOME}/\~}
     backup "${conf}"
+    # appended to a copy, then moved over: never a half-written config
+    cp -p "${conf}" "${conf}.tmp"
     {
         echo ""
         echo "${BEGIN}"
@@ -283,7 +288,7 @@ register_moonraker() {
         echo "  desc=Phase correction (Klipper plugin)"
         [ -z "${PIN:-}" ] || echo "pinned_commit: ${PIN}"
         echo "${END}"
-    } >> "${conf}"
+    } >> "${conf}.tmp" && mv "${conf}.tmp" "${conf}"
     echo "[MOONRAKER] added ${SECTION} to ${conf} (backup next to it)"
     restart_moonraker
 }

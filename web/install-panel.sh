@@ -90,6 +90,13 @@ remove_cam() {
 if [ "${1:-}" = "-u" ]; then
     for SITE in "${SITES[@]}"; do
         grep -q "${MARK}" "${SITE}" || continue
+        # delete only a complete block: a lone begin marker would make the
+        # sed range run to the end of the file
+        if ! awk -v b="${MARK} begin" -v e="${MARK} end" \
+                'index($0, b) {o = 1} index($0, e) && o {ok = 1} END {exit !ok}' "${SITE}"; then
+            echo "[ERROR] ${SITE}: '${MARK} begin' without a following" \
+                 "'${MARK} end' - edit it by hand"; continue
+        fi
         BAK="${SITE}.bak-phase-correction-$(date +%Y%m%d-%H%M%S)"
         sudo cp "${SITE}" "${BAK}"
         sudo sed -i "/${MARK} begin/,/${MARK} end/d" "${SITE}"
