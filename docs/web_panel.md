@@ -15,7 +15,10 @@ below).
 * **Status and buttons**: correction on/off with how many motors it is
   attached to (*on · 2/2 motors*; *on · motors off* until the motors are
   enabled), profile state (mismatch, forced, not calibrated), and the
-  **Enable/Disable**, **Live**, **Verify** and **Calibrate** buttons. The
+  **Enable/Disable**, **Live**, **Verify**, **Vibration test** and
+  **Calibrate** buttons. *Vibration test* is the OFF/ON comparison with
+  Shake&Tune or Wobblescope ([docs](shaketune.md)); its dialog says which
+  of them work on the printer. The
   measurement buttons are only active when all axes are homed and nothing
   is printing; they ask for confirmation first, and the state is checked
   again at *Start*. Enable/Disable acts at once (not while printing).

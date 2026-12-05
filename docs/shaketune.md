@@ -10,6 +10,15 @@ Shake&Tune records the moves and computes the energy. The comparison on a
 common scale, the repeats and the split into "motor harmonics" and
 "everything else" are ours.
 
+**Web panel:** the *Vibration test* button (next to *Verify*) runs the
+comparison with Shake&Tune or [Wobblescope](#wobblescope-sessions): it
+shows which of them work on this printer (and why not), the run time and
+the options, then starts `PHASE_CORRECTION_VIBRATION_TEST`. That command
+runs `PHASE_CORRECTION_SHAKETUNE` or `PHASE_CORRECTION_WOBBLESCOPE` with
+the same options; `TOOL=shaketune|wobblescope|auto` picks the tool,
+default the setting `vibration_test` (`auto`: Wobblescope when its daemon
+answers on the printer, else Shake&Tune; panel *Settings*, Advanced).
+
 ## What you need
 
 * Shake&Tune v6 (`CREATE_VIBRATIONS_PROFILE`), with the raw recordings kept:

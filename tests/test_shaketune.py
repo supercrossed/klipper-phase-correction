@@ -40,6 +40,22 @@ class Pure(unittest.TestCase):
         self.assertEqual(a[a.index("--period") + 1], "0.8")
 
 
+class Unavailable(unittest.TestCase):
+    def printer(self, handlers, cfg):
+        g = Gcode(".", None)
+        g.ready_gcode_handlers = handlers
+        return Printer({"gcode": g, "configfile": cfg})
+
+    def test_reasons(self):
+        ok = self.printer({"CREATE_VIBRATIONS_PROFILE": None},
+                          ConfigFile("/x"))
+        self.assertIsNone(shaketune.unavailable(ok))
+        self.assertIn("keep_raw_data", shaketune.unavailable(self.printer(
+            {"CREATE_VIBRATIONS_PROFILE": None}, ConfigFile("/x", False))))
+        self.assertIn("not installed", shaketune.unavailable(self.printer(
+            {}, ConfigFile("/x"))))
+
+
 class Err(Exception):
     pass
 

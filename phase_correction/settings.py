@@ -13,6 +13,7 @@ import os
 FILE = "settings.json"
 MAX_POINTS = 15         # = speeds.MAX_SPEEDS (no import: keep this light)
 MODELS = ("table", "static")
+VIBRATION_TOOLS = ("auto", "shaketune", "wobblescope")
 
 
 class SettingsError(ValueError):
@@ -131,7 +132,22 @@ SCHEMA = {
     "keep_raw": (_bool, False),
     "live_speed": (_num(above=0.0, hi=1000.0), False),
     "live_strokes": (_num(lo=2, hi=400, integer=True), False),
+    "vibration_test": (_choice(VIBRATION_TOOLS), False),
 }
+
+
+def pick_vibration_tool(tool, tools):
+    """The tool a vibration test uses.  tools: {"shaketune"|"wobblescope":
+    {"ok": bool, ...}}.  auto: Wobblescope when its daemon answers (it is
+    installed on purpose, usually after Shake&Tune), else Shake&Tune;
+    None when neither works.  A named tool is used as it is (its command
+    then says why it cannot run)."""
+    if tool != "auto":
+        return tool
+    for t in ("wobblescope", "shaketune"):
+        if (tools.get(t) or {}).get("ok"):
+            return t
+    return None
 
 
 def validate(key, value):

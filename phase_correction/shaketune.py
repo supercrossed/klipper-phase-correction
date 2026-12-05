@@ -96,6 +96,24 @@ def sha256(path):
     return h.hexdigest()
 
 
+def unavailable(printer):
+    """Why Shake&Tune's vibrations profile cannot be used here (None: it
+    can).  No numpy, no motion (the panel asks before its dialog)."""
+    gcode = printer.lookup_object("gcode")
+    handlers = getattr(gcode, "ready_gcode_handlers", None) or \
+        getattr(gcode, "gcode_handlers", {})
+    cf = printer.lookup_object("configfile")
+    st = cf.get_status(printer.get_reactor().monotonic())
+    sts = st.get("settings", {}).get("shaketune")
+    if sts is None or CMD not in handlers:
+        return "Shake&Tune (%s) is not installed - see docs/shaketune.md" \
+            % CMD
+    if str(sts.get("keep_raw_data", False)).lower() not in ("true", "1"):
+        return ("set keep_raw_data: True in [shaketune] (the comparison "
+                "needs the raw recordings), then restart Klipper")
+    return None
+
+
 class ShakeTuneComparison:
     def __init__(self, pc, gcmd):
         self.pc = pc
@@ -124,16 +142,10 @@ class ShakeTuneComparison:
 
     def check(self):
         pc, g = self.pc, self.gcmd
-        handlers = getattr(self.gcode, "ready_gcode_handlers", None) or \
-            getattr(self.gcode, "gcode_handlers", {})
+        why = unavailable(self.printer)
+        if why:
+            raise g.error(why)
         sts = self.shaketune_settings()
-        if sts is None or CMD not in handlers:
-            raise g.error("Shake&Tune (%s) is not installed - see "
-                          "docs/shaketune.md" % CMD)
-        if str(sts.get("keep_raw_data", False)).lower() not in ("true", "1"):
-            raise g.error("set keep_raw_data: True in [shaketune] (the "
-                          "comparison needs the raw recordings), then "
-                          "restart Klipper")
         pc.check_profile()
         if pc.forced:
             raise g.error("correction is forced (ENABLE FORCE=1): compare "

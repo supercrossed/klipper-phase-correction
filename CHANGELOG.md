@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+* **Vibration test button** in the web panel (next to Verify): the OFF/ON
+  comparison with Shake&Tune or Wobblescope. The dialog shows which tool
+  works on this printer and why not, the run time, pairs, warm-up and
+  (Wobblescope) the directions. New `PHASE_CORRECTION_VIBRATION_TEST
+  [TOOL=]` and setting `vibration_test: auto | shaketune | wobblescope`
+  (auto: Wobblescope when its daemon answers, else Shake&Tune). Suggested
+  by a tester.
+* `PHASE_CORRECTION_WOBBLESCOPE` tested on black2 with Wobblescope 0.4.4
+  (one OFF/ON pair, 2-100 mm/s): runs, switching, download, pins and
+  comparison work; motor harmonics -97 %, whole-step energy -91 %,
+  control -11 %.
+* `ESTIMATE=1` of WOBBLESCOPE no longer needs the printer homed.
+* Comparison PNG: the summary line fits the figure (it was cut off with
+  confidence intervals or a single pair).
+
 ## 0.12.0 (2026-12-05)
 
 * **Panel, Past tests**: a thumbnail of each run's report image, a larger

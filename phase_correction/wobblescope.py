@@ -141,6 +141,25 @@ class Api:
         return n, h.hexdigest()
 
 
+def probe(url=API, timeout=0.5):
+    """Is Wobblescope usable here?  -> {"ok", "why", "version"}.  Quick
+    (localhost; the panel asks before its dialog, in Klipper's reactor)."""
+    try:
+        status, st = Api(url).call("GET", "/status", timeout=timeout)
+    except WobblescopeError as e:
+        return {"ok": False, "why": str(e), "version": None}
+    version = st.get("version")
+    if status != 200:
+        return {"ok": False, "version": version,
+                "why": "Wobblescope at %s answered %d: %s"
+                % (url, status, failure_text(st))}
+    if not have_zstd():
+        return {"ok": False, "version": version,
+                "why": "install zstd (sudo apt install zstd): the "
+                       "comparison reads Wobblescope's zstd sample files"}
+    return {"ok": True, "why": None, "version": version}
+
+
 def failure_text(out):
     msg = out.get("message") or out.get("error") or "refused"
     fails = [f.get("message") for f in out.get("failures") or []

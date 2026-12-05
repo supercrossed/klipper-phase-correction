@@ -163,6 +163,11 @@ class PhaseCorrection:
         base("live_speed", config.getfloat("live_speed", 40.0, above=0.0))
         base("live_strokes",
              config.getint("live_strokes", 24, minval=2, maxval=400))
+        # PHASE_CORRECTION_VIBRATION_TEST / the panel's Vibration test
+        base("vibration_test",
+             config.getchoice("vibration_test",
+                              {t: t for t in settings.VIBRATION_TOOLS},
+                              "auto"))
         self.settings_path = os.path.join(self.results_dir, settings.FILE)
         self.overrides, self.settings_problem = settings.load(
             self.settings_path)
@@ -222,7 +227,7 @@ class PhaseCorrection:
         gcode = self.printer.lookup_object("gcode")
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
                 "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE",
-                "SHAKETUNE", "WOBBLESCOPE", "STOP"]
+                "SHAKETUNE", "WOBBLESCOPE", "VIBRATION_TEST", "STOP"]
         if self.debug:
             # tests and research: change the live state without calibration
             cmds += ["SET", "TABLE", "REF", "DIRECT_TEST"]
@@ -242,6 +247,9 @@ class PhaseCorrection:
         # /printer/phase_correction/settings {"set": {...}, "reset": [...]})
         webhooks.register_endpoint("phase_correction/settings",
                                    self._handle_settings)
+        # the panel's Vibration test dialog: which tools work, run times
+        webhooks.register_endpoint("phase_correction/vibration_test",
+                                   self._handle_vibration_test)
         gcode.register_command("PHASE_CORRECTION_SETTINGS",
                                self.cmd_SETTINGS,
                                desc=self.cmd_SETTINGS_help)
@@ -268,6 +276,7 @@ class PhaseCorrection:
         self.keep_raw = v["keep_raw"]
         self.live_speed = v["live_speed"]
         self.live_strokes = v["live_strokes"]
+        self.vibration_test = v["vibration_test"]
         self._speed_status = None
 
     def change_settings(self, values=None, reset=()):
@@ -1023,6 +1032,59 @@ class PhaseCorrection:
         from . import wobblescope
         self.run_warnings = []
         wobblescope.WobblescopeComparison(self, gcmd).run()
+
+    cmd_VIBRATION_TEST_help = ("OFF/ON vibration comparison with the "
+                               "configured tool (vibration_test: auto, "
+                               "shaketune, wobblescope): [TOOL=] and the "
+                               "options of SHAKETUNE / WOBBLESCOPE")
+
+    def vibration_tools(self):
+        """{"shaketune"|"wobblescope": {"ok", "why", ...}}; quick, moves
+        nothing (Wobblescope: one local HTTP request)."""
+        from . import shaketune, wobblescope
+        why = shaketune.unavailable(self.printer)
+        return {"shaketune": {"ok": why is None, "why": why},
+                "wobblescope": wobblescope.probe()}
+
+    def cmd_VIBRATION_TEST(self, gcmd):
+        tool = gcmd.get("TOOL", self.vibration_test).strip().lower()
+        if tool not in settings.VIBRATION_TOOLS:
+            raise gcmd.error("TOOL: one of %s"
+                             % ", ".join(settings.VIBRATION_TOOLS))
+        if tool == "auto":
+            tools = self.vibration_tools()
+            tool = settings.pick_vibration_tool("auto", tools)
+            if tool is None:
+                raise gcmd.error(
+                    "no vibration test tool: Shake&Tune: %s; Wobblescope: %s"
+                    % (tools["shaketune"]["why"],
+                       tools["wobblescope"]["why"]))
+            gcmd.respond_info("vibration test: %s (automatic choice)"
+                              % ("Wobblescope" if tool == "wobblescope"
+                                 else "Shake&Tune"))
+        if tool == "shaketune" and gcmd.get_float("ANGULAR_STEP", 0.0):
+            raise gcmd.error("ANGULAR_STEP is a Wobblescope option")
+        if tool == "wobblescope":
+            self.cmd_WOBBLESCOPE(gcmd)
+        else:
+            self.cmd_SHAKETUNE(gcmd)
+
+    def _handle_vibration_test(self, web_request):
+        """The panel's dialog: the setting, which tools work (and why
+        not), the automatic choice and one run's duration at the
+        defaults."""
+        from . import shaketune, wobblescope
+        tools = self.vibration_tools()
+        ws = {k: d for k, _, d in wobblescope.PARAMS}
+        web_request.send(plain({
+            "setting": self.vibration_test,
+            "tools": tools,
+            "auto": settings.pick_vibration_tool("auto", tools),
+            "run_s": {
+                "shaketune": round(shaketune.run_seconds(
+                    dict(shaketune.PARAMS))),
+                "wobblescope": {"%g" % a: round(wobblescope.run_seconds(
+                    ws, a)) for a in wobblescope.ANGULAR_STEPS}}}))
 
     cmd_STOP_help = ("Stop the running measurement before its next point "
                      "(a Wobblescope comparison after the running test)")

@@ -83,6 +83,10 @@ steppers: stepper_x, stepper_y
 #live_speed: 40
 #live_strokes: 24
 #   Defaults of PHASE_CORRECTION_LIVE (motor mm/s, strokes 2..400).
+#vibration_test: auto
+#   Tool of PHASE_CORRECTION_VIBRATION_TEST and the panel's Vibration test
+#   button: shaketune, wobblescope, or auto (Wobblescope when its daemon
+#   answers on the printer, else Shake&Tune). docs/shaketune.md.
 
 # --- runtime behaviour (advanced; defaults scale with the motor) -----------
 #speed_min:
@@ -123,7 +127,7 @@ The measurement settings (`calibration_speeds`, `verify_speeds`,
 `calibration_margin`, `calibration_center`, `calibration_z_height`,
 `calibration_model`, `accel_chip`, the per motor accelerometers
 (`motor_accel_chips`, in `printer.cfg` the `accel_chip_<stepper>` lines),
-`keep_raw`, `live_speed`, `live_strokes`) can also be changed in the web panel's **Settings** tab or
+`keep_raw`, `live_speed`, `live_strokes`, `vibration_test`) can also be changed in the web panel's **Settings** tab or
 with `PHASE_CORRECTION_SETTINGS`. They are saved in
 `<results_dir>/settings.json` and apply from the next measurement, without
 a restart. Order: a command parameter (e.g. `SPEEDS=`) > the panel's

@@ -964,10 +964,14 @@ def plot(plt, args, speeds, idx, npairs, curve, main_angles, glob, ratio,
         head += " - " + args.title
     fig.text(0.07, 0.978, head, fontsize=15, fontweight="bold", color=ink,
              va="top")
+    # one line that fits the figure (the .txt has the long form)
+    short = "n/a" if c is None else pct(c["change"]) + (
+        " (95 %% CI %s...%s)" % (pct(c["ci"][0]), pct(c["ci"][1]))
+        if c["ci"] else " (one pair)")
     sub = (("Shake&Tune energy" if source == "Shake&Tune" else
-            "Whole-step energy") + ", both motors: %s = %s as amplitude.   At the "
-           "motor harmonics: %s, control (unrelated vibration): %s" % (
-               fmt_change(c), amp(c), pct(summary["cruise_harm"]["change"]),
+            "Whole-step energy") + ", both motors: %s, %s as amplitude.   "
+           "Motor harmonics: %s, control (unrelated vibration): %s" % (
+               short, amp(c), pct(summary["cruise_harm"]["change"]),
                pct(summary["cruise_other"]["change"])))
     fig.text(0.07, 0.951, sub, fontsize=10.5, color=ink, va="top")
     sub2 = ("Runs in order: %s.  Same-state runs differ by OFF %s / ON %s.  "

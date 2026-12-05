@@ -278,6 +278,7 @@ pre.cfg { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; backg
     <button class="btn" id="b-toggle" disabled>Enable</button>
     <button class="btn" id="b-live" disabled>Live</button>
     <button class="btn" id="b-verify" disabled>Verify</button>
+    <button class="btn" id="b-vib" disabled>Vibration test</button>
     <button class="btn primary" id="b-cal" disabled>Calibrate</button>
   </div>
 </div>
@@ -868,6 +869,9 @@ function buttons() {
   bc.classList.toggle("primary", !p.saved || !!Object.keys(p.profile_problems || {}).length);
   bv.classList.toggle("primary", !!p.saved && !verified && !Object.keys(p.profile_problems || {}).length);
   bl.title = why || "Live view: one motor at one speed, correction off/on in turns";
+  const bw = document.getElementById("b-vib");
+  bw.disabled = !ok || busy || printing || !homed || !p.saved;
+  bw.title = why || (!p.saved ? "Calibrate first" : "OFF/ON comparison with Shake&Tune or Wobblescope (about an hour)");
 }
 function render() {
   statusPill(); buttons();
@@ -1663,6 +1667,8 @@ const SET_FIELDS = {
     hint: "table: one point per speed (recommended). static: H1/H2 constant per direction." },
   accel_chip: { label: "All motors", auto: "per motor axis from [resonance_tester], else the first accelerometer", hint: "Used by all measurements unless a motor has its own below." },
   motor_accel_chips: { label: "Per motor", hint: "A motor that moves the bed (bed slinger Y) needs the accelerometer on the bed." },
+  vibration_test: { label: "Vibration test tool", options: ["auto", "shaketune", "wobblescope"],
+    hint: "Default of the Vibration test button and PHASE_CORRECTION_VIBRATION_TEST. auto: Wobblescope when its daemon answers on the printer, else Shake&Tune." },
   keep_raw: { label: "Keep raw data", hint: "Every measurement also writes raw-*.npz (5–15 MB each) for tools/raw_lockin.py." },
   live_speed: { label: "Live view speed", unit: "mm/s", step: 5, min: 1, hint: "Motor speed of the Live button's dialog." },
   live_strokes: { label: "Live view strokes", step: 2, min: 2, max: 400, hint: "Strokes of the Live button's dialog." },
@@ -1769,16 +1775,16 @@ function viewSettings() {
   let h = `<div class="set">`;
   if (st.problem) h += `<div class="warnbox">${esc(st.problem)}</div>`;
   if (busy) h += `<div class="warnbox">A measurement is running; settings can be saved after it.</div>`;
-  h += `<div class="sub">Defaults for <b>Calibrate</b>, <b>Verify</b> and <b>Live</b>. Saved on the printer (<span class="muted" title="${esc(st.file)}">${esc(st.file.split("/").slice(-2).join("/"))}</span>) and used from the next measurement on, no restart. They override printer.cfg; a command parameter (e.g. <code>SPEEDS=</code>) overrides them.</div>`;
+  h += `<div class="sub">Defaults for <b>Calibrate</b>, <b>Verify</b>, <b>Vibration test</b> and <b>Live</b>. Saved on the printer (<span class="muted" title="${esc(st.file)}">${esc(st.file.split("/").slice(-2).join("/"))}</span>) and used from the next measurement on, no restart. They override printer.cfg; a command parameter (e.g. <code>SPEEDS=</code>) overrides them.</div>`;
   h += `<div class="grid2">${speedEditor("calibration_speeds")}${speedEditor("verify_speeds")}</div>`;
   h += `<div class="card">${fld("calibration_max_speed", numIn("calibration_max_speed", d.calibration_max_speed), info.vmax ? ` Now max_velocity = ${fmt(info.vmax, 0)} mm/s.` : "")}</div>`;
   const c = d.calibration_center;
   // the rest is rarely changed: folded, open when something in it differs from the default
   h += accelCard(st, d);
-  const ADV = ["calibration_accel", "calibration_travel_speed", "calibration_margin", "calibration_center", "calibration_z_height", "calibration_model", "keep_raw", "live_speed", "live_strokes"];
+  const ADV = ["calibration_accel", "calibration_travel_speed", "calibration_margin", "calibration_center", "calibration_z_height", "calibration_model", "keep_raw", "live_speed", "live_strokes", "vibration_test"];
   const advSet = ADV.filter(k => st.sources[k] !== "default" || !same(st.values[k], d[k]));
   const advOpen = S.setAdvOpen != null ? S.setAdvOpen : advSet.length > 0;
-  h += `<details class="adv" id="set-adv" ${advOpen ? "open" : ""}><summary>Advanced: motion, data, live view${advSet.length ? ` <span class="muted">(${advSet.length} changed)</span>` : ""}</summary>`;
+  h += `<details class="adv" id="set-adv" ${advOpen ? "open" : ""}><summary>Advanced: motion, data, live view, vibration test${advSet.length ? ` <span class="muted">(${advSet.length} changed)</span>` : ""}</summary>`;
   h += `<div class="grid2"><div class="card"><h3>Motion</h3>
     ${fld("calibration_accel", numIn("calibration_accel", d.calibration_accel))}
     ${fld("calibration_travel_speed", numIn("calibration_travel_speed", d.calibration_travel_speed))}
@@ -1792,6 +1798,8 @@ function viewSettings() {
     <h3 style="margin-top:12px">Live view</h3>
     ${fld("live_speed", numIn("live_speed", d.live_speed))}
     ${fld("live_strokes", numIn("live_strokes", d.live_strokes))}
+    <h3 style="margin-top:12px">Vibration test</h3>
+    ${fld("vibration_test", `<select data-k="vibration_test">${SET_FIELDS.vibration_test.options.map(o => `<option ${o === d.vibration_test ? "selected" : ""}>${o}</option>`).join("")}</select>`)}
   </div></div></details>`;
   const panel = Object.keys(st.values).filter(k => st.sources[k] === "panel");
   if (panel.length) h += `<details class="card" style="padding:8px 14px"><summary>Copy to printer.cfg (optional, ${panel.length} setting${panel.length > 1 ? "s" : ""} from the panel)</summary>
@@ -2079,6 +2087,64 @@ document.getElementById("b-verify").onclick = async () => {
   if (await confirmRun("Start verification?", text + f.html + af.html, el => { f.bind(el); af.bind(el); }, "Start verification") && f.valid() && stillOk()) {
     S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_VERIFY" + f.args() + af.args());
   }
+};
+// OFF/ON comparison with Shake&Tune's vibrations profile or Wobblescope's
+// vibrations test (PHASE_CORRECTION_VIBRATION_TEST); the plugin says which
+// tools work here and how long one run takes
+const TOOL_NAME = { shaketune: "Shake&Tune", wobblescope: "Wobblescope" };
+const WS_DIRS = [["0", "2 (the motor directions)"], ["45", "4 (45°, adds pure X and Y)"], ["22.5", "8 (22.5°)"], ["15", "12 (15°)"]];
+document.getElementById("b-vib").onclick = async () => {
+  let info;
+  try { info = await rpc("printer.phase_correction.vibration_test", {}); }
+  catch (e) {
+    S.cmdError = { cmd: "Vibration test", msg: /not found|unknown|404/i.test(e.message) ? "this plugin version has no vibration test in the panel; update it" : e.message };
+    setTab("overview"); return;
+  }
+  const tools = info.tools || {}, runS = info.run_s || {};
+  const use = t => t === "auto" ? info.auto : t;
+  const toolOpt = t => { const ok = t === "auto" ? !!info.auto : (tools[t] || {}).ok;
+    const label = t === "auto" ? `Automatic: ${info.auto ? TOOL_NAME[info.auto] : "none available"}` : TOOL_NAME[t] + (ok ? "" : " (not available)");
+    return `<option value="${t}">${esc(label)}</option>`; };
+  const text = "Runs the vibrations test with the correction off and on in turn (a warm-up, then OFF ON, ON OFF, …) " +
+    "and compares the runs on one scale: the motor harmonics, the whole-step energy and a control band the correction does not touch. " +
+    "The result appears in <i>Past tests</i>.";
+  const body = text +
+    `<div class="sp-row"><span class="muted">Tool</span><select id="vb-tool">${["auto", "shaketune", "wobblescope"].map(toolOpt).join("")}</select></div>` +
+    `<div class="sp-row"><span class="muted">OFF/ON pairs</span><select id="vb-pairs">${[1, 2, 3, 4].map(n => `<option ${n === 2 ? "selected" : ""}>${n}</option>`).join("")}</select>` +
+    `<label class="toggle" style="margin-left:12px"><input type="checkbox" id="vb-warm" checked> warm-up run first</label></div>` +
+    `<div class="sp-row" id="vb-dirrow"><span class="muted">Directions</span><select id="vb-dir">${WS_DIRS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>` +
+    `<div id="vb-why"></div><ul id="vb-notes" class="small"></ul><div class="muted small" id="vb-est"></div>`;
+  let el = null;
+  const read = () => ({ tool: el.querySelector("#vb-tool").value, pairs: +el.querySelector("#vb-pairs").value,
+    warm: el.querySelector("#vb-warm").checked, dir: el.querySelector("#vb-dir").value });
+  const update = () => {
+    const r = read(), t = use(r.tool), ok = !!t && (tools[t] || {}).ok;
+    el.querySelector("#vb-dirrow").style.display = t === "wobblescope" ? "" : "none";
+    el.querySelector("#vb-why").innerHTML = ok ? "" : `<div class="warnbox">${esc(!t
+      ? `No tool available. Shake&Tune: ${(tools.shaketune || {}).why}. Wobblescope: ${(tools.wobblescope || {}).why}.`
+      : `${TOOL_NAME[t]}: ${(tools[t] || {}).why}`)}</div>`;
+    const notes = ["<b>Whole bed clear</b>, all axes homed; the correction state is restored afterwards"];
+    if (t === "wobblescope") notes.push("Runs in the <b>background</b>: Wobblescope moves the printer through the console, so do not start other moves meanwhile",
+      "<b>Stop</b>: <i>Stop after this test</i> in the run card (or PHASE_CORRECTION_STOP); the running Wobblescope test only stops in Wobblescope",
+      "The sessions are pinned in Wobblescope" + ((tools.wobblescope || {}).version ? ` (version ${esc(tools.wobblescope.version)})` : ""),
+      "<b>Experimental</b>: please report how it went");
+    else if (t === "shaketune") notes.push("The console is busy while it runs",
+      "<b>Stop</b>: <i>Stop after this test</i> in the run card", "Shake&Tune's recordings stay in its results folder (about 60 MB per run)");
+    el.querySelector("#vb-notes").innerHTML = notes.map(n => `<li>${n}</li>`).join("");
+    const one = t === "wobblescope" ? (runS.wobblescope || {})[r.dir] : t === "shaketune" ? runS.shaketune : null;
+    const runs = 2 * r.pairs + (r.warm ? 1 : 0);
+    el.querySelector("#vb-est").textContent = one ? `About ${Math.round(runs * one / 60)} min: ${runs} runs of about ${Math.max(1, Math.round(one / 60))} min, with the tool's default speeds.` : "";
+    document.getElementById("dlg-yes").disabled = !ok;
+  };
+  const go = await confirmRun("Start vibration test?", body, b => {
+    el = b; b.querySelector("#vb-tool").value = info.setting || "auto";
+    b.querySelectorAll("select,input").forEach(i => i.onchange = update); update();
+  }, "Start vibration test");
+  if (!go || !el || !stillOk()) return;
+  const r = read(), t = use(r.tool);
+  if (!t) return;
+  S.log = []; S.stopping = false; setTab("overview");
+  gcode(`PHASE_CORRECTION_VIBRATION_TEST TOOL=${t}${r.pairs !== 2 ? ` PAIRS=${r.pairs}` : ""}${r.warm ? "" : " WARMUP=0"}${t === "wobblescope" && r.dir !== "0" ? ` ANGULAR_STEP=${r.dir}` : ""}`);
 };
 render();
 connect();

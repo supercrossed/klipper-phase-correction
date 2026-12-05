@@ -331,6 +331,14 @@ class Run(unittest.TestCase):
         self.assertIn("ended failed", self.pc.last_run["error"])
         self.assertTrue(self.pc.enabled)
 
+    def test_probe(self):
+        d = self.daemon()
+        p = ws.probe(d.url)
+        self.assertEqual((p["ok"], p["why"]), (True, None))
+        p = ws.probe("http://127.0.0.1:9/api", timeout=0.5)
+        self.assertFalse(p["ok"])
+        self.assertIn("cannot reach Wobblescope", p["why"])
+
     def test_estimate_only(self):
         d = self.daemon()
         self.pc.printer.objs["toolhead"].homed = ""     # moves nothing

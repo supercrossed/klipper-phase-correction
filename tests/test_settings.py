@@ -45,10 +45,27 @@ class Validate(unittest.TestCase):
         self.assertIs(settings.validate("keep_raw", False), False)
         self.assertEqual(settings.validate("accel_chip", " adxl345   toolhead"),
                          "adxl345 toolhead")
-        for key, bad in (("calibration_model", "cubic"), ("keep_raw", "maybe"),
+        self.assertEqual(settings.validate("vibration_test", "wobblescope"),
+                         "wobblescope")
+        for key, bad in (("vibration_test", "both"), ("vibration_test", None),
+                         ("calibration_model", "cubic"), ("keep_raw", "maybe"),
                          ("calibration_center", "1"), ("nope", 1)):
             with self.assertRaises(E):
                 settings.validate(key, bad)
+
+
+class VibrationTool(unittest.TestCase):
+    def test_pick(self):
+        pick = settings.pick_vibration_tool
+        both = {"shaketune": {"ok": True}, "wobblescope": {"ok": True}}
+        self.assertEqual(pick("auto", both), "wobblescope")
+        self.assertEqual(pick("auto", {"shaketune": {"ok": True},
+                                       "wobblescope": {"ok": False}}),
+                         "shaketune")
+        self.assertIsNone(pick("auto", {"shaketune": {"ok": False},
+                                        "wobblescope": {"ok": False}}))
+        # a named tool is not second-guessed (its command explains)
+        self.assertEqual(pick("shaketune", {}), "shaketune")
 
 
 class MergeAndFile(unittest.TestCase):
