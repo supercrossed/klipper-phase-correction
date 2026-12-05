@@ -1082,7 +1082,21 @@ document.addEventListener("click", async e => {
 // a verification measured other tables than the ones in use: by tables_id
 // when both know it, else by time (older than the motor's calibration or
 // than the saved profile)
+// a verification that counts as "verified": correction off against on,
+// repeated (paired statistics), not a sweep or another arm comparison
+function verifies(d) {
+  return d && Array.isArray(d.arms) && d.arms[0] === "off" && d.arms[1] === "on" && !d.sweep && Number(d.repeats) >= 2;
+}
+// motors whose correction a verification covers: the key itself, or the
+// motors turning in a move (VERIFY MOVES=1)
+function covered(d, key) { return (d && d.moves && Array.isArray(d.moves[key])) ? d.moves[key].map(x => String(x[0])) : [key]; }
 function isStale(ver, cal, n) {
+  const mv = covered(ver.data, n);
+  if (mv.length > 1 || mv[0] !== n) {
+    const fs = mv.map(s => fits(ver.data, s));
+    if (fs.some(f => f === false)) return true;
+    if (fs.every(f => f === true)) return false;
+  }
   const f = fits(ver.data, n);
   if (f !== null) return !f;
   const vt = tstamp(ver.file), ct = cal && tstamp(cal.file), pt = tstamp(pc().saved);
@@ -1132,14 +1146,19 @@ async function fillOverview() {
       const ci = kh && kh.ci && kh.ci[0] != null ? kh.ci : null;
       const clear = ci ? ci[1] < 0 : kh && kh.change < 0;
       const ciTxt = ci ? ` · 95 % ${pctRange(ci[0], ci[1])}` : "";
-      if (kh && !stale) h += tile(`${n} · verified ${kh.lo}–${kh.hi} mm/s · ${reportDate(vers[n].file)}`, clear ? pct(kh.change) : ci && ci[0] > 0 ? `higher ${pct(kh.change)}` : `no clear change`,
+      if (kh && !stale) h += tile(`${n} · ${verifies(vers[n].data) ? "verified" : armNames(vers[n].data).join(" vs ")} ${kh.lo}–${kh.hi} mm/s · ${reportDate(vers[n].file)}`, clear ? pct(kh.change) : ci && ci[0] > 0 ? `higher ${pct(kh.change)}` : `no clear change`,
         `motor vibration${ciTxt} · per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? ` · all vibration ${pct(kb.change)}` : ""}`, clear);
       else if (k) h += tile(`${n} · calibration estimate ${k.lo}–${k.hi} mm/s · ${reportDate(cals[n].file)}`, pct(k.change),
         `weakest ${k.worst.speed} mm/s ${pct(k.worst.change)}${fits(cals[n].data, n) === false ? " · not the tables in use" : ""} · ${stale ? `last verification (${reportDate(vers[n].file)}) measured other tables: verify again` : "not verified yet: press Verify"}`, false);
       else if (kh) h += tile(`${n} · older verification · ${reportDate(vers[n].file)}`, pct(kh.change), `measured other tables than the ones in use: verify again${ciTxt}`, false);
     }
     h += `</div>`;
-    const okAll = want.length > 0 && want.every(n => vers[n] && !isStale(vers[n], cals[n], n));
+    // verified: every motor (group leader) in a fresh off/on verification,
+    // on its own or as one of the motors of a verified move
+    const done = new Set();
+    for (const [key, v] of Object.entries(vers))
+      if (verifies(v.data) && !isStale(v, cals[key], key)) covered(v.data, key).forEach(s => done.add(s));
+    const okAll = want.length > 0 && want.every(n => done.has(n));
     if (okAll !== !!S.verified) {
       S.verified = okAll; buttons();
       const nx = document.getElementById("ov-next");

@@ -30,6 +30,10 @@
   tables fails at the end of a measurement, the plugin switches itself off
   and the carriages are no longer driven back; only their modes are
   restored, and the console says so.
+* Panel: the profile counts as **verified** only after a repeated OFF/ON
+  verification (not `ARMS=off,zero` or another comparison, not a sweep);
+  other comparisons are labelled with their arms. A `VERIFY MOVES=1`
+  covers the motors turning in its moves.
 
 ## 0.13.0-beta.2 (2026-12-05)
 
