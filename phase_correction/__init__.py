@@ -560,19 +560,11 @@ class PhaseCorrection:
         self.homing_moves += 1
 
     def _homing_move_end(self, hmove):
-        # Klipper has just set the halt position: a standstill.  Attach
-        # here (flush -> reconcile), not at whatever flush comes next,
-        # which can be inside the following move (the retract) - a shift
-        # appearing mid-move is a step jump stepcompress rejects
-        # ("Invalid sequence", Phoenix 5. 12. 2026)
+        # Klipper has set the halt position: attach again (next flush)
         self.homing_moves = max(0, self.homing_moves - 1)
-        if self.homing_moves == 0:
-            self.toolhead.flush_step_generation()
 
     def _home_rails_end(self, homing_state, rails):
-        if self.homing_moves:
-            self.homing_moves = 0
-            self.toolhead.flush_step_generation()
+        self.homing_moves = 0
 
     def _sync_mcu_position(self, stepper):
         st = self.steppers.get(stepper.get_name())
