@@ -304,7 +304,6 @@ def verify_total(m):
 
 
 def plot_verify(plt, data, title):
-    import numpy as np
     arms = data["arms"]
     ref_l, arm_l = arms[0], arms[1]
     summary = data["by_arm"][arm_l]
@@ -332,14 +331,17 @@ def plot_verify(plt, data, title):
         ax = fig.add_subplot(gs[row, 0])
         cells = s["disp_harm"]["cells"]
         v = [c["speed"] for c in cells]
-        ax.plot(v, [_nan(c["off_um"]) for c in cells], "-o", color=OFF_C,
+        sw = (data.get("sweep") or {}).get(n)
+        many = sw is not None or len(v) > 15
+        style = "-" if many else "-o"
+        ax.plot(v, [_nan(c["off_um"]) for c in cells], style, color=OFF_C,
                 label=ref_l, markeredgecolor=SURFACE, markeredgewidth=1)
-        ax.plot(v, [_nan(c["on_um"]) for c in cells], "-o", color=ON_C,
+        ax.plot(v, [_nan(c["on_um"]) for c in cells], style, color=ON_C,
                 label=arm_l, markeredgecolor=SURFACE, markeredgewidth=1)
         ax.fill_between(v, [_nan(c["on_um"]) for c in cells],
                         [_nan(c["off_um"]) for c in cells], color=ON_C, alpha=0.08,
                         lw=0)
-        if len(v) > 1:
+        if len(v) > 1 and not many:
             ax.set_xscale("log")
             ax.set_xticks(v, ["%g" % q for q in v])
             ax.minorticks_off()
@@ -350,101 +352,143 @@ def plot_verify(plt, data, title):
             ref_l, arm_l, " (area %s)" % pct(th["change"]) if th else ""))
         ax.legend(loc="upper right")
         stepper_label(ax, n)
-        # change with CI
         ax = fig.add_subplot(gs[row, 1])
-        w = 0.38
-        x = np.arange(len(v))
-        for k, (metric, label, c) in enumerate((
-                ("disp_harm", "motor harmonics", ON_C),
-                ("disp_band", "all vibration >=20 Hz", SERIES[2]))):
-            cl = s[metric]["cells"]
-            # no valid pairs: no bar (NaN), never a 0 % bar
-            ch = np.array([100 * _nan(q["change"]) for q in cl])
-            lo = np.array([100 * _nan(q["change"] if q["ci"][0] is None
-                                      else q["ci"][0]) for q in cl])
-            hi = np.array([100 * _nan(q["change"] if q["ci"][1] is None
-                                      else q["ci"][1]) for q in cl])
-            xx = x + (k - 0.5) * w
-            ax.bar(xx, ch, w * 0.9, color=c, label=label, zorder=2)
-            ax.errorbar(xx, ch, yerr=[ch - lo, hi - ch], fmt="none",
-                        ecolor=INK2, elinewidth=1, capsize=2, zorder=3)
-        ax.axhline(0, color=AXIS, lw=1)
-        lo_, hi_ = ax.get_ylim()
-        ax.set_ylim(lo_, max(hi_, 0) + 0.28 * (max(hi_, 0) - lo_))
-        ax.set_xticks(x, ["%g" % q for q in v])
-        ax.set_xlabel("motor speed [mm/s]")
-        ax.set_ylabel("change [%]")
-        ax.set_title("Change, 95 % CI (lower = better)")
-        ax.legend(loc="upper right", ncol=2)
-        ax.grid(axis="x", visible=False)
+        if sw is not None:
+            plot_sweep(ax, sw, ref_l, arm_l)
+        else:
+            plot_change(ax, s, v)
         sp = spectra.get(n)
         if not sp:
             continue
-        edges = np.array(sp["edges"])
-        fc = np.sqrt(edges[:-1] * edges[1:])
-        speeds = sp["speeds"]
-        off = np.array([[np.nan if q is None else q for q in r]
-                        for r in sp["arms"][ref_l]], dtype=float)
-        on = np.array([[np.nan if q is None else q for q in r]
-                       for r in sp["arms"][arm_l]], dtype=float)
-        # spectrum at the speed with the largest vibration (not the best
-        # result)
-        offs = [_nan(c["off_um"]) for c in cells]
-        k = int(np.nanargmax(offs)) if cells and not all(
-            math.isnan(x) for x in offs) else 0
-        ax = fig.add_subplot(gs[row, 2])
-        ax.plot(fc, off[k], color=OFF_C, lw=1.4, label=ref_l)
-        ax.plot(fc, on[k], color=ON_C, lw=1.4, label=arm_l)
-        per = sp["period_mm"]
-        for i, h in enumerate(sp["harmonics"]):
-            f = h * speeds[k] / per
-            if fc[0] <= f <= fc[-1]:
-                ax.axvline(f, color=AXIS, lw=0.8, ls="--", zorder=0)
-                ax.text(f, 1.0, "H%d" % h, transform=ax.get_xaxis_transform(),
-                        ha="center", va="bottom", fontsize=7, color=INK2)
-        ax.set_xscale("log")
-        ax.set_yscale("log")
-        ax.set_xlabel("frequency [Hz]")
-        ax.set_ylabel("displacement [um]")
-        ax.set_title("Spectrum at %g mm/s (largest vibration)" % speeds[k],
-                     pad=12)
-        ax.legend(loc="lower left")
-        # waterfall: change in dB
-        ax = fig.add_subplot(gs[row, 3])
-        ax.grid(False)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            db = 20 * np.log10(on / off)
-            big = np.fmax(off, on)
-            rowmax = np.nanmax(big, axis=1, keepdims=True)
-            db[~(big >= 0.03 * rowmax)] = np.nan    # too small to matter
-        lim = 10.0
-        im = ax.pcolormesh(edges, np.arange(len(speeds) + 1) - 0.5,
-                           np.ma.masked_invalid(np.clip(db, -lim, lim)),
-                           cmap=cmap(DIV, "div"), vmin=-lim, vmax=lim,
-                           shading="flat")
-        for i, h in enumerate(sp.get("harmonics", [])):
-            ax.plot([h * q / per for q in speeds], range(len(speeds)),
-                    color=INK, lw=0.6, alpha=0.45)
-        ax.set_xscale("log")
-        ax.set_xlim(edges[0], edges[-1])
-        ax.set_yticks(range(len(speeds)), ["%g" % q for q in speeds])
-        ax.set_xlabel("frequency [Hz]")
-        ax.set_ylabel("motor speed [mm/s]")
-        ax.set_title("On vs off (blue = quieter, blank = tiny)")
-        cb = fig.colorbar(im, ax=ax, fraction=0.05, pad=0.03,
-                          ticks=[-10, -5, 0, 5, 10])
-        cb.outline.set_visible(False)
-        cb.ax.tick_params(labelsize=7, colors=INK2)
-        cb.set_label("dB", color=INK2, fontsize=8)
-        for spn in ax.spines.values():
-            spn.set_visible(False)
+        plot_spectra(fig, gs, row, sp, cells, ref_l, arm_l)
     bits = ["Verification %s" % data.get("session", title),
             "%s randomized on/off pairs per point" % data["repeats"]]
+    if data.get("sweep"):
+        bits[1] = "fine sweep, %s repeat%s" % (
+            data["repeats"], "s" if data["repeats"] > 1 else "")
     if meta_line(data):
         bits.append(meta_line(data))
     sub = "  |  ".join(bits)
     header(fig, "Phase correction verification", sub, kpis[:4])
     return fig
+
+
+def plot_sweep(ax, sw, ref_l, arm_l):
+    """Fine sweep: each harmonic's residual over speed, the reference
+    dashed, the calibration speeds as thin lines."""
+    v = sw["speeds"]
+    for k in sw.get("knots") or []:
+        if v[0] <= k <= v[-1]:
+            ax.axvline(k, color=AXIS, lw=0.8, zorder=0)
+    for i, h in enumerate(sw["harmonics"]):
+        c = SERIES[i % len(SERIES)]
+        on = [_nan(x) for x in sw["arms"][arm_l][str(h)]]
+        off = [_nan(x) for x in sw["arms"][ref_l][str(h)]]
+        ax.plot(v, off, "--", color=c, lw=1, alpha=0.7)
+        ax.plot(v, on, "-", color=c, lw=1.8, label="H%d" % h)
+    # log: the small residuals of the corrected arm matter here
+    ax.set_yscale("log")
+    lo, hi = ax.get_ylim()
+    ax.set_ylim(max(lo, hi * 1e-3), hi)
+    ax.set_xlabel("motor speed [mm/s]  (grey lines: calibration speeds)")
+    ax.set_ylabel("vibration [um]")
+    ax.set_title("Per harmonic: %s solid, %s dashed" % (arm_l, ref_l))
+    ax.legend(loc="upper right", ncol=4, fontsize=7)
+
+
+def plot_change(ax, s, v):
+    """Change per speed with its 95 % interval (bars)."""
+    import numpy as np
+    w = 0.38
+    x = np.arange(len(v))
+    for k, (metric, label, c) in enumerate((
+            ("disp_harm", "motor harmonics", ON_C),
+            ("disp_band", "all vibration >=20 Hz", SERIES[2]))):
+        cl = s[metric]["cells"]
+        # no valid pairs: no bar (NaN), never a 0 % bar
+        ch = np.array([100 * _nan(q["change"]) for q in cl])
+        lo = np.array([100 * _nan(q["change"] if q["ci"][0] is None
+                                  else q["ci"][0]) for q in cl])
+        hi = np.array([100 * _nan(q["change"] if q["ci"][1] is None
+                                  else q["ci"][1]) for q in cl])
+        xx = x + (k - 0.5) * w
+        ax.bar(xx, ch, w * 0.9, color=c, label=label, zorder=2)
+        ax.errorbar(xx, ch, yerr=[ch - lo, hi - ch], fmt="none",
+                    ecolor=INK2, elinewidth=1, capsize=2, zorder=3)
+    ax.axhline(0, color=AXIS, lw=1)
+    lo_, hi_ = ax.get_ylim()
+    ax.set_ylim(lo_, max(hi_, 0) + 0.28 * (max(hi_, 0) - lo_))
+    ax.set_xticks(x, ["%g" % q for q in v])
+    ax.set_xlabel("motor speed [mm/s]")
+    ax.set_ylabel("change [%]")
+    ax.set_title("Change, 95 % CI (lower = better)")
+    ax.legend(loc="upper right", ncol=2)
+    ax.grid(axis="x", visible=False)
+
+
+def plot_spectra(fig, gs, row, sp, cells, ref_l, arm_l):
+    """Spectrum at the loudest speed and the on/off waterfall."""
+    import numpy as np
+    edges = np.array(sp["edges"])
+    fc = np.sqrt(edges[:-1] * edges[1:])
+    speeds = sp["speeds"]
+    off = np.array([[np.nan if q is None else q for q in r]
+                    for r in sp["arms"][ref_l]], dtype=float)
+    on = np.array([[np.nan if q is None else q for q in r]
+                   for r in sp["arms"][arm_l]], dtype=float)
+    # spectrum at the speed with the largest vibration (not the best
+    # result)
+    offs = [_nan(c["off_um"]) for c in cells]
+    k = int(np.nanargmax(offs)) if cells and not all(
+        math.isnan(x) for x in offs) else 0
+    ax = fig.add_subplot(gs[row, 2])
+    ax.plot(fc, off[k], color=OFF_C, lw=1.4, label=ref_l)
+    ax.plot(fc, on[k], color=ON_C, lw=1.4, label=arm_l)
+    per = sp["period_mm"]
+    for i, h in enumerate(sp["harmonics"]):
+        f = h * speeds[k] / per
+        if fc[0] <= f <= fc[-1]:
+            ax.axvline(f, color=AXIS, lw=0.8, ls="--", zorder=0)
+            ax.text(f, 1.0, "H%d" % h, transform=ax.get_xaxis_transform(),
+                    ha="center", va="bottom", fontsize=7, color=INK2)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("frequency [Hz]")
+    ax.set_ylabel("displacement [um]")
+    ax.set_title("Spectrum at %g mm/s (largest vibration)" % speeds[k],
+                 pad=12)
+    ax.legend(loc="lower left")
+    # waterfall: change in dB
+    ax = fig.add_subplot(gs[row, 3])
+    ax.grid(False)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        db = 20 * np.log10(on / off)
+        big = np.fmax(off, on)
+        rowmax = np.nanmax(big, axis=1, keepdims=True)
+        db[~(big >= 0.03 * rowmax)] = np.nan    # too small to matter
+    lim = 10.0
+    im = ax.pcolormesh(edges, np.arange(len(speeds) + 1) - 0.5,
+                       np.ma.masked_invalid(np.clip(db, -lim, lim)),
+                       cmap=cmap(DIV, "div"), vmin=-lim, vmax=lim,
+                       shading="flat")
+    for i, h in enumerate(sp.get("harmonics", [])):
+        ax.plot([h * q / per for q in speeds], range(len(speeds)),
+                color=INK, lw=0.6, alpha=0.45)
+    ax.set_xscale("log")
+    ax.set_xlim(edges[0], edges[-1])
+    every = max(1, int(math.ceil(len(speeds) / 16.0)))
+    ax.set_yticks(range(0, len(speeds), every),
+                  ["%g" % q for q in speeds[::every]])
+    ax.set_xlabel("frequency [Hz]")
+    ax.set_ylabel("motor speed [mm/s]")
+    ax.set_title("On vs off (blue = quieter, blank = tiny)")
+    cb = fig.colorbar(im, ax=ax, fraction=0.05, pad=0.03,
+                      ticks=[-10, -5, 0, 5, 10])
+    cb.outline.set_visible(False)
+    cb.ax.tick_params(labelsize=7, colors=INK2)
+    cb.set_label("dB", color=INK2, fontsize=8)
+    for spn in ax.spines.values():
+        spn.set_visible(False)
 
 
 if __name__ == "__main__":

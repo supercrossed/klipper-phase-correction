@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **VERIFY fine sweep** (`SWEEP=1` or `SWEEP=FROM:TO:STEP`): up to 200
+  speeds, one repeat, each harmonic plotted over speed with the
+  calibration speeds marked, and the largest residuals listed with the
+  calibration speeds around them: finds a residual between the grid
+  speeds (black2: H2 on a 580 Hz motor resonance at 229 mm/s, between
+  220 and 280).
 * **`PHASE_CORRECTION_SHAKETUNE`**: an independent OFF/ON comparison with
   Shake&Tune's vibrations profile. A warm-up, then OFF/ON pairs in mirrored
   order, a manifest of every run (state, raw recording + SHA-256,

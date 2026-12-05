@@ -283,8 +283,8 @@ calibration report (no PNG, no `REFIT`). Verify the result with
 
 ```
 PHASE_CORRECTION_VERIFY [STEPPER=] [SPEEDS=] [REPEATS=3] [ARMS=off,on]
-    [FORCE=1] [CENTER_X= CENTER_Y=] [Z_HEIGHT=] [MAX_SPEED=] [ACCEL=]
-    [ACCEL_CHIP=] [TRAVEL_SPEED=] [RAW=0|1]
+    [SWEEP=1|FROM:TO:STEP] [FORCE=1] [CENTER_X= CENTER_Y=] [Z_HEIGHT=]
+    [MAX_SPEED=] [ACCEL=] [ACCEL_CHIP=] [TRAVEL_SPEED=] [RAW=0|1]
 ```
 
 An independent measurement: new runs in randomised, interleaved ON/OFF
@@ -296,6 +296,20 @@ order; no value from the calibration report is reused.
   4–5 min per motor.
 * Every verified motor needs a loaded calibration that matches its driver
   setup (use `STEPPER=` to verify only one).
+
+**Fine sweep** (`SWEEP=1`): many speeds instead of 8, one repeat
+(`REPEATS=` still works), to find a residual *between* the calibration
+speeds, where a harmonic crosses a resonance of the motor or the frame.
+`SWEEP=1` is every 2.5 Hz of electrical frequency from 20 to 150 Hz (16 to
+120 mm/s in 2 mm/s steps at a 0.8 mm period, 53 speeds, about 8 min per
+motor); `SWEEP=150:260:2` sets the range in motor mm/s (at most 200
+speeds). The report plots each harmonic over speed (correction on solid,
+off dashed, the calibration speeds as grey lines) and the summary lists
+the largest residuals with the calibration speeds around them, e.g.
+`162 mm/s H2 0.61 um (off 0.93), between calibration speeds 150 and
+188`. A residual peak there is the place for an extra calibration speed
+(`PHASE_CORRECTION_CALIBRATE SPEEDS=` with the whole grid plus the new
+speed).
 
 It reports, per speed:
 

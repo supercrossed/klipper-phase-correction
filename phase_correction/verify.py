@@ -34,15 +34,24 @@ from .speeds import VER_FE, VER_SEC_PER_RUN
 HANN_ENBW = 1.5        # noise bandwidth of the Hann window in FFT bins
 BAND_HZ = (20.0, 1400.0)   # "all vibration": accelerometer band
 MAX_ARMS = 5
+# SWEEP=1: every 2.5 Hz of electrical frequency from 20 to 150 Hz (16..120
+# mm/s in 2 mm/s steps for a 0.8 mm period), one repeat: the residual
+# between the calibration speeds (docs/calibration.md, fine sweep)
+SWEEP_FE = (20.0, 150.0, 2.5)
+SWEEP_MAX = 200           # speeds
+SWEEP_TOP = 3             # largest residuals listed per motor
 ZERO_MAG = 1e-5        # rad, "zero" arm: wrapper attached, no correction
 
 
 class Verification(Runner):
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
-        self.given_speeds = parse_speeds(gcmd, "SPEEDS",
-                                         self.cfg["verify_speeds"])
-        self.repeats = gcmd.get_int("REPEATS", 3, minval=2, maxval=10)
+        self.sweep = self.parse_sweep(gcmd)
+        self.given_speeds = None if self.sweep else parse_speeds(
+            gcmd, "SPEEDS", self.cfg["verify_speeds"])
+        self.repeats = gcmd.get_int("REPEATS", 1 if self.sweep else 3,
+                                    minval=1 if self.sweep else 2,
+                                    maxval=10)
         self.arms = [a.strip().lower() for a in
                      gcmd.get("ARMS", "off,on").split(",") if a.strip()]
         if len(self.arms) < 2 or len(set(self.arms)) != len(self.arms) \
@@ -53,6 +62,34 @@ class Verification(Runner):
             if arm.startswith("lut:"):
                 self.luts[arm] = self.parse_lut(arm, gcmd)
         self.lut_act = None
+
+    @staticmethod
+    def parse_sweep(gcmd):
+        """SWEEP=1 (default range, per motor from its electrical period) or
+        SWEEP=FROM:TO:STEP in motor mm/s.  -> None, ("fe", lo, hi, step)
+        or ("mm", lo, hi, step)"""
+        raw = gcmd.get("SWEEP", "0").strip()
+        if raw in ("", "0"):
+            return None
+        if raw == "1":
+            return ("fe",) + SWEEP_FE
+        try:
+            lo, hi, step = [float(x) for x in raw.split(":")]
+        except ValueError:
+            raise gcmd.error("SWEEP: 1 or FROM:TO:STEP in mm/s, e.g. "
+                             "SWEEP=16:120:2")
+        if not (0 < lo < hi and step > 0) or \
+                (hi - lo) / step + 1 > SWEEP_MAX:
+            raise gcmd.error("SWEEP: FROM < TO, STEP > 0, at most %d "
+                             "speeds" % SWEEP_MAX)
+        return ("mm", lo, hi, step)
+
+    def sweep_speeds(self, m):
+        unit, lo, hi, step = self.sweep
+        if unit == "fe":
+            lo, hi, step = lo * m.period, hi * m.period, step * m.period
+        n = int((hi - lo) / step + 1e-9) + 1
+        return [round(lo + i * step, 2) for i in range(n)]
 
     @staticmethod
     def parse_lut(arm, gcmd):
@@ -297,8 +334,10 @@ class Verification(Runner):
                         mslut.table(eps)
                     except ValueError as e:
                         raise self.gcmd.error("ARMS %s: %s" % (arm, e))
-        plans = {n: self.speeds_for(self.motors[n], self.given_speeds,
-                                    VER_FE) for n in self.leaders}
+        plans = {n: self.speeds_for(
+            self.motors[n], self.sweep_speeds(self.motors[n])
+            if self.sweep else self.given_speeds, VER_FE)
+            for n in self.leaders}
         return plans, arm_tabs
 
     def measure_arms(self, plans, arm_tabs):
@@ -440,7 +479,7 @@ class Verification(Runner):
                            pct(tb["change"])))
                 else:
                     lines.append("%sno valid pairs" % head)
-                for c in res["disp_harm"]["cells"]:
+                for c in ([] if self.sweep else res["disp_harm"]["cells"]):
                     if c["change"] is None:
                         lines.append("  %5.0f mm/s: no valid pairs"
                                      % c["speed"])
@@ -449,6 +488,26 @@ class Verification(Runner):
                                  % (c["speed"], c["off_um"], c["on_um"],
                                     pct(c["change"]), pct(c["ci"][0]),
                                     pct(c["ci"][1])))
+        sweep = {}
+        if self.sweep:
+            for name in self.leaders:
+                speeds = [v for v, _ in plans[name]]
+                cur = sweep_curves(rows, name, speeds, list(pc.harmonics),
+                                   arms)
+                cur["knots"] = table_knots(pc.store.copy(name))
+                sweep[name] = cur
+                top = top_residuals(cur, ref, arms[1])
+                lines.append("%s sweep %g-%g mm/s, %d speeds: largest "
+                             "residuals (%s) %s" % (
+                                 self.motors[name].label, speeds[0],
+                                 speeds[-1], len(speeds), arms[1],
+                                 "; ".join(
+                                     "%g mm/s H%d %.2f um (%s %.2f)%s" % (
+                                         t["speed"], t["h"], t["on"], ref,
+                                         t["off"], ", between calibration "
+                                         "speeds %g and %g" % t["between"]
+                                         if t["between"] else "")
+                                     for t in top) or "none"))
         spectra = {}
         for name in self.leaders:
             speeds = [v for v, _ in plans[name]]
@@ -473,6 +532,7 @@ class Verification(Runner):
                 "where": {n: self.motors[n].where() for n in self.leaders
                           if self.motors[n].where()},
                 "repeats": self.repeats, "arms": arms, "reference": ref,
+                "sweep": sweep or None,
                 "by_arm": by_arm})
             lines.append("report %s (+ .png)" % path)
         except self.printer.command_error as e:
@@ -481,3 +541,68 @@ class Verification(Runner):
             if note:
                 lines.append(note)
         self.info("\n".join(lines))
+
+
+def sweep_curves(rows, name, speeds, hs, arms):
+    """Mean displacement (um) per harmonic, speed and arm over directions
+    and repeats: {"speeds", "harmonics", "arms": {arm: {"h": [um or
+    None]}}}."""
+    acc = {}
+    for r in rows:
+        if r["stepper"] != name:
+            continue
+        for h in hs:
+            if h in r.get("out_of_band", ()):
+                continue
+            x = r["disp_h"].get(h, r["disp_h"].get(str(h)))
+            if x is not None:
+                acc.setdefault((r["arm"], h, r["speed"]), []).append(x)
+    out = {"speeds": list(speeds), "harmonics": list(hs), "arms": {}}
+    for arm in arms:
+        out["arms"][arm] = {
+            str(h): [round(sum(v) / len(v), 4) if v else None
+                     for v in (acc.get((arm, h, s), []) for s in speeds)]
+            for h in hs}
+    return out
+
+
+def table_knots(tables):
+    """Speeds of the calibration points in these tables (any direction or
+    harmonic with a non-zero correction)."""
+    out = set()
+    for per_h in tables.values():
+        for pts in per_h.values():
+            for p in pts or ():
+                if p[1] > 0:
+                    out.add(round(float(p[0]), 2))
+    return sorted(out)
+
+
+def top_residuals(cur, ref, arm, n=SWEEP_TOP):
+    """The n largest residuals of arm (speed, harmonic), each a local
+    maximum along speed, with ref's value and the calibration speeds
+    around it."""
+    speeds, knots = cur["speeds"], cur.get("knots") or []
+    cand = []
+    for h in cur["harmonics"]:
+        on = cur["arms"][arm][str(h)]
+        off = cur["arms"][ref][str(h)]
+        for i, y in enumerate(on):
+            if y is None:
+                continue
+            left = on[i - 1] if i > 0 else None
+            right = on[i + 1] if i + 1 < len(on) else None
+            if (left is not None and left > y) or \
+                    (right is not None and right > y):
+                continue
+            v = speeds[i]
+            lo = [k for k in knots if k <= v]
+            hi = [k for k in knots if k >= v]
+            between = None
+            if lo and hi and v not in knots:
+                between = (lo[-1], hi[0])
+            cand.append({"speed": v, "h": h, "on": y,
+                         "off": off[i] if off[i] is not None else
+                         float("nan"), "between": between})
+    cand.sort(key=lambda c: -c["on"])
+    return cand[:n]
