@@ -221,7 +221,7 @@ class WobblescopeComparison:
                           "chips (%s): give CHIP=" % (chip, ", ".join(known)))
         self.chip = chip
         missing = [a.upper() for a in "xyz" if a not in self.homed()]
-        if missing:
+        if missing and not self.estimate_only:
             raise g.error("home the printer first (Wobblescope needs X, Y "
                           "and Z homed; not homed: %s)" % ", ".join(missing))
 

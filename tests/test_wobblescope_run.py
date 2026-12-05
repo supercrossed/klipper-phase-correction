@@ -333,6 +333,7 @@ class Run(unittest.TestCase):
 
     def test_estimate_only(self):
         d = self.daemon()
+        self.pc.printer.objs["toolhead"].homed = ""     # moves nothing
         c, g = self.start(d, ESTIMATE=1)
         self.assertIsNone(c.thread)
         self.assertIsNone(self.pc.background)
