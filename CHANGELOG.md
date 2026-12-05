@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0-beta.2 (2026-12-05)
 
 * **Four-motor hybrid CoreXY** (issue #7, e.g. RatRig V-Core 4 hybrid: two
   mirrored X motors and a Y pair, no motor turns alone): `JOINT=1` no
