@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0-beta.1 (2026-12-05)
 
 Fixes from a code audit of 0.12.2 (two independent reviews):
 
