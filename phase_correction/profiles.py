@@ -58,6 +58,25 @@ def validate_points(pts, where=""):
             raise ProfileError("%s: phase %g out of range" % (where, pha))
         prev = v
         out.append((v, mag, pha))
+    return continuous(out)
+
+
+def continuous(pts):
+    """The phases as phase_sk.c interpolates them: linear between two
+    speeds, so each step to the next point must be the short way round
+    (|step| <= pi).  The first phase is kept; later ones move by whole
+    turns.  Profiles written before 0.13 stored a group member in the
+    leader's frame (AWD with opposite direction) with every phase wrapped
+    to [-pi, pi): between two speeds whose phases straddle +-pi that
+    member got a correction turning the long way round, half a turn wrong
+    in the middle.  Loading makes them continuous again (no
+    recalibration); tables already continuous are unchanged."""
+    out, prev = [], None
+    for v, mag, pha in pts:
+        if prev is not None:
+            pha += 2.0 * math.pi * round((prev - pha) / (2.0 * math.pi))
+        out.append((v, mag, pha))
+        prev = pha
     return out
 
 

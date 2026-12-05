@@ -184,6 +184,22 @@ class Frames(unittest.TestCase):
                     got = self.interp(out, v)
                     self.assertLess(abs(got - want), 1e-12, (rel, offset, h, v))
 
+    def test_old_profile_unwrapped_on_load(self):
+        # a member table written by 0.12 (each point wrapped) reads back
+        # as the continuous one 0.13 writes
+        lead = [(10.0, 0.01, -0.1), (20.0, 0.012, 0.1), (40.0, 0.008, 0.45)]
+        new = groups.member_tables({1: {1: lead}}, "leader", -1, 0.0)[1][1]
+        old = [(v, m, (p + math.pi) % (2 * math.pi) - math.pi)
+               for v, m, p in new]
+        self.assertNotEqual([p for _, _, p in old], [p for _, _, p in new])
+        got = profiles.validate_points([list(p) for p in old])
+        for (v, m, p), (v2, m2, p2) in zip(got, new):
+            self.assertAlmostEqual(math.cos(p - p2), 1.0, 12)
+            self.assertAlmostEqual(p - got[0][2], p2 - new[0][2], 12)
+        # continuous tables are unchanged
+        self.assertEqual(profiles.validate_points([list(p) for p in lead]),
+                         lead)
+
     def lead_phase(self, pts, v):
         for (v0, _, p0), (v1, _, p1) in zip(pts, pts[1:]):
             if v0 <= v <= v1:
