@@ -242,6 +242,9 @@ class HybridVectors(unittest.TestCase):
         class G:
             def error(self, msg):
                 return ValueError(msg)
+
+            def respond_info(self, msg):
+                pass
         r.toolhead, r.gcmd = Th(), G()
         r.idex = FakeIdex(k)
         r.isolate = False
