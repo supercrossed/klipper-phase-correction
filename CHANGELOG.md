@@ -8,6 +8,10 @@
   + and - points of a speed are measured in turn, so each stroke starts
   where the previous one ended instead of travelling back. Verify keeps its
   random order of speeds and arms.
+* **Experimental** `WARM=1`: a recalibration starts from the previous
+  calibration's response instead of probing every point again (about a
+  quarter fewer runs on black2); harmonics that do not converge from it are
+  probed. See docs/calibration.md.
 * **Experimental** `AXES=auto`: per point and harmonic the better of the
   1-axis and 3-axis read-out, judged by the noise per axis.
 * Calibration reports carry `runs`: every cruise with its corrections,

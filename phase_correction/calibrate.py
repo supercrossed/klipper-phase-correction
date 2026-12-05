@@ -25,7 +25,9 @@
 # the group's, and every member gets the group's tables in its own frame.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
+import json
 import math
+import os
 import time
 
 import numpy as np
@@ -55,6 +57,12 @@ RETRY_MIN_UM = 0.5     # re-measure a rejected point once if it matters
 REFINE_MIN_UM = 0.05   # um residual displacement
 REFINE_MIN_FRAC = 0.03  # share of the uncorrected displacement d
 REFINE_MAX = 3         # refine steps at most (each measured, kept if better)
+# WARM=1: start from the response G of the previous calibration (no probes)
+# where it was fitted reliably; a harmonic whose measured residual is not
+# below this share of its uncorrected displacement is probed after all
+WARM_RATIO = 0.25
+WARM_G_OK = ("", "below noise", "correction too large", "no improvement")
+WARM_SKIP = ("weak probe response",)   # not measurable last time: skipped
 
 
 def probe_sign(harmonics, h):
@@ -85,6 +93,8 @@ class Calibration(Runner):
         if not self.hs or any(h not in pc.harmonics for h in self.hs):
             raise gcmd.error("HARMONICS must be a subset of %s"
                              % pc.harmonics)
+        self.warm = bool(gcmd.get_int("WARM", 0, minval=0, maxval=1))
+        self.prior = {}
         self.model = gcmd.get("MODEL", self.cfg.get("model", "table")).lower()
         if self.model not in models.MODELS:
             raise gcmd.error("MODEL must be one of %s"
@@ -236,6 +246,12 @@ class Calibration(Runner):
             if h in chosen:
                 res[h]["axes"] = chosen[h]
             c1[h] = c if why is None else 0j
+        return (yield from self.check_refine(m, v, fit, res, c1, axes))
+
+    def check_refine(self, m, v, fit, res, c1, axes):
+        """Measure the fitted corrections c1, refine them, judge them
+        against the uncorrected displacement; a generator like
+        point_steps().  -> res"""
         # r1: measure the fitted correction
         z1 = axes((yield c1, fit, "check")[0])
 
@@ -278,11 +294,139 @@ class Calibration(Runner):
                 r["ok"], r["why"] = False, "no improvement"
         return res
 
+    def point_warm(self, m, v, sgn, delta, prior):
+        """WARM=1: one uncorrected run, the correction from the previous
+        calibration's response G, then check and refine as usual.  prior:
+        {h: G or a reason string}.  A generator like point_steps()."""
+        active = [h for h in self.hs if m.measurable(h, v)]
+        z, nz = yield {}, active, "warm"
+        fit = [h for h in active if not isinstance(prior.get(h), str)]
+        res, c1 = {}, {}
+        for h in active:
+            d = z[h]
+            G = prior.get(h)
+            if isinstance(G, str):
+                res[h] = {"d": d, "G": 0j, "fit_rms": 0.0, "noise": nz,
+                          "c": 0j, "ok": False, "why": G, "refined": False,
+                          "base": 0j, "resid": d, "warm": True}
+                continue
+            c = -d / G
+            why = None
+            if abs(d) <= SNR_DIST * nz:
+                why = "below noise"
+            elif abs(c) > CAP.get(h, .02):
+                why = "correction too large"
+            res[h] = {"d": d, "G": G, "fit_rms": 0.0, "noise": nz, "c": c,
+                      "ok": why is None, "why": why, "refined": False,
+                      "base": 0j, "warm": True}
+            c1[h] = c if why is None else 0j
+        if not fit:
+            return res
+        return (yield from self.check_refine(m, v, fit, res, c1,
+                                             lambda z: z))
+
+    def warm_failed(self, r, h, v, m):
+        """A warm-started harmonic that has to be probed after all."""
+        if not r.get("warm") or r["why"] == "below noise" or (
+                r["why"] or "").endswith("(previous calibration)"):
+            return False
+        if not r["ok"]:
+            return True
+        lim = max(REFINE_MIN_UM, WARM_RATIO * displacement_um(
+            r["d"], h, v, m.period))
+        return displacement_um(r["resid"], h, v, m.period) > lim
+
+    def load_prior(self):
+        """WARM=1: {leader: {(speed, dir): {h: G or reason}}} from the
+        calibration report the current tables come from, if they still
+        match the driver setup and were measured the same way."""
+        pc = self.pc
+        pc.check_profile()
+        out = {}
+        for n in self.leaders:
+            m = self.motors[n]
+            prov = pc.store.provenance.get(n) or {}
+            why = None
+            if any(mb in pc.profile_problems for mb in m.members):
+                why = "the driver setup changed"
+            elif prov.get("joint"):
+                why = "the tables come from a joint calibration"
+            elif not prov.get("source"):
+                why = "no calibration report recorded"
+            rep = None
+            if why is None:
+                path = os.path.join(pc.results_dir, "calibration-%s.json"
+                                    % prov["source"])
+                try:
+                    with open(path) as f:
+                        rep = json.load(f)
+                    entries = rep["steppers"][n]["report"]
+                except (OSError, ValueError, KeyError, TypeError):
+                    why = "report %s not readable" % os.path.basename(path)
+                else:
+                    if rep.get("axes", "along") != "along":
+                        why = "it was read with AXES=%s" % rep.get("axes")
+            if why is not None:
+                self.info("%s: WARM=1 not possible (%s): full calibration"
+                          % (m.label, why))
+                continue
+            p = {}
+            for e in entries:
+                key = (float(e["speed"]), int(e["dir"]))
+                h = int(e["h"])
+                why = (e.get("why") or "").replace(
+                    " (previous calibration)", "")
+                if e.get("ok") or (why in WARM_G_OK and not e.get("warm")):
+                    G = complex(*e["G"])
+                    if abs(G) > 0:
+                        p.setdefault(key, {})[h] = G
+                elif why in WARM_SKIP:
+                    p.setdefault(key, {})[h] = "%s (previous calibration)" \
+                        % why
+            out[n] = p
+            self.info("%s: WARM=1 starts from calibration %s" % (
+                m.label, prov["source"]))
+        return out
+
+    def warm_prior(self, m, v, sgn):
+        """{h: G or reason} for a point when every measurable harmonic has
+        one, else None (full point)."""
+        p = getattr(self, "prior", {}).get(m.name, {}).get(
+            (float(v), int(sgn)))
+        if not p:
+            return None
+        if any(h not in p for h in self.hs if m.measurable(h, v)):
+            return None
+        return p
+
     def point_retry(self, m, v, sgn, delta):
         """point_steps() plus one more measurement of rejected harmonics
         that matter, around the corrected state of the ones that passed (a
         large harmonic corrected first makes the others behave more
-        linearly).  A generator like point_steps()."""
+        linearly).  With WARM=1 and a usable previous response: the
+        warm-started point, and the probes only for the harmonics that do
+        not converge from it.  A generator like point_steps()."""
+        prior = self.warm_prior(m, v, sgn)
+        if prior is not None:
+            res = yield from self.point_warm(m, v, sgn, delta, prior)
+            redo = [h for h, r in res.items()
+                    if self.warm_failed(r, h, v, m)]
+            if not redo:
+                return res
+            base = {h: r["c"] for h, r in res.items()
+                    if r["ok"] and h not in redo}
+            self.info("%s %.0f mm/s %s: %s not converged from the previous "
+                      "response, probing" % (
+                          m.name, v, "+" if sgn > 0 else "-",
+                          ", ".join("H%d" % h for h in redo)))
+            res2 = yield from self.point_steps(
+                m, v, sgn, delta, base=base,
+                d0={h: r["d"] for h, r in res.items()}, targets=redo)
+            for h in redo:
+                if h in res2:
+                    res2[h]["warm_fallback"] = True
+                    res[h] = res2[h]
+            return res
         res = yield from self.point_steps(m, v, sgn, delta)
         retry = [h for h, r in res.items()
                  if not r["ok"] and r["why"] in RETRY_WHY
@@ -353,7 +497,7 @@ class Calibration(Runner):
                         "retried": bool(r.get("retried")),
                         "refined": bool(r.get("refined")),
                         "disp_um": before, "resid_um": after})
-                    for k in ("axes3d", "axes"):
+                    for k in ("axes3d", "axes", "warm", "warm_fallback"):
                         if k in r:
                             report[-1][k] = r[k]
                     live[str(h)] = [round(before, 3), round(after, 3),
@@ -390,6 +534,10 @@ class Calibration(Runner):
                     % ", ".join(bad))
         plans = {n: self.speeds_for(self.motors[n], self.given_speeds,
                                     CAL_FE) for n in self.leaders}
+        if self.warm:
+            if self.axes3d:
+                raise self.gcmd.error("WARM=1 needs AXES=along")
+            self.prior = self.load_prior()
         est = sum(len(p) * CAL_SEC_PER_SPEED for p in plans.values())
         self.info("phase correction calibration: %s, harmonics %s, model %s, "
                   "centre %.1f,%.1f Z%.1f, about %.0f min" % (
@@ -495,6 +643,9 @@ class Calibration(Runner):
             rep = self.write_json("calibration", {
                 "session": self.session, "harmonics": self.hs,
                 "runs": self.run_log,
+                "axes": "auto" if getattr(self, "axes_auto", False) else (
+                    "3d" if self.axes3d else "along"),
+                "warm": sorted(self.prior) if self.prior else None,
                 "model": self.model,
                 "center": list(self.center), "accel": self.accel,
                 "groups": {n: self.motors[n].members for n in self.leaders

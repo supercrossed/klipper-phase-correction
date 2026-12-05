@@ -208,6 +208,24 @@ heat maps, curves per harmonic and the correction that was stored:
 
 ![calibration example](img/calibration-example.png)
 
+### Experimental: WARM=1 (quicker recalibration)
+
+`PHASE_CORRECTION_CALIBRATE WARM=1` starts every point from the response
+measured by the previous calibration (the one the current tables come
+from) instead of probing it again: one run without correction, the
+correction computed from the stored response, then the usual check and
+refinement. A harmonic that does not get below 25 % of its uncorrected
+displacement this way is probed after all; a harmonic the previous
+calibration could not measure ("weak probe response") is skipped again; a
+point whose previous response is incomplete is measured in full. Every
+correction that is kept was measured, as in a full calibration.
+
+It is refused (full calibration, with a console note) when the driver
+setup changed since, when the tables come from `JOINT=1`, or when the
+previous report is missing; it needs `AXES=along`. On black2 data it saved
+about a quarter of the runs. Recalibrate in full after mechanical changes
+(belts, motors, toolhead).
+
 ### Experimental: AXES=3d and JOINT=1
 
 Both are untested on hardware and may change. They follow the approach of
