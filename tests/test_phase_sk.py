@@ -63,6 +63,19 @@ class PhaseSk(unittest.TestCase):
     def shift(self, p):
         return MAG * math.sin(K * p + 0.3)
 
+    def test_peek_reads_inner_without_writing(self):
+        # audit #27: the ABI check reads the firmware's struct through this
+        # build's layout before attach writes anything
+        lib, d = self.lib, ctypes.c_double
+        tq = ctypes.c_void_p()
+        pos, pre, post = d(), d(), d()
+        lib.phase_sk_peek.argtypes = [ctypes.c_void_p] + [ctypes.c_void_p] * 4
+        lib.phase_sk_peek(lib.harness_inner(), ctypes.byref(tq),
+                          ctypes.byref(pos), ctypes.byref(pre),
+                          ctypes.byref(post))
+        self.assertEqual((tq.value, pos.value, pre.value, post.value),
+                         (0x1234, 12.5, 0.25, 0.5))
+
     def test_shift_in_a_long_move(self):
         for t in (0.0, 0.00001, 0.001, 0.05, 0.1):
             p = 1.0 + 100.0 * t

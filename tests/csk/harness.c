@@ -7,7 +7,10 @@ lin_pos(struct stepper_kinematics *sk, struct move *m, double t)
     return m->start_pos + (m->start_v + m->half_accel * t) * t;
 }
 
-static struct stepper_kinematics inner = {.calc_position_cb = lin_pos};
+static struct stepper_kinematics inner = {
+    .calc_position_cb = lin_pos, .commanded_pos = 12.5,
+    .gen_steps_pre_active = 0.25, .gen_steps_post_active = 0.5,
+    .tq = (struct trapq *)0x1234};
 
 double __visible
 harness_pos(struct stepper_kinematics *sk, double start_pos, double move_t

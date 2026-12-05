@@ -265,6 +265,12 @@ class CorrectedStepper:
             inner = self.stepper.get_stepper_kinematics()
             if inner != cur:
                 return rescan
+            # before attach: presync reads and writes the firmware's struct
+            # through this build's layout
+            if not self.peek_ok(cur):
+                self.pc.fatal("stepper_kinematics layout mismatch - the "
+                              "plugin does not match this firmware")
+                return rescan
             self.inner_ref = inner          # keeps the inner sk alive
             self.plib.phase_sk_attach(self.wrapper, cur)
             if not self.layout_ok(cur):
@@ -298,6 +304,18 @@ class CorrectedStepper:
             self.plib.phase_sk_set_mute(self.wrapper, mute)
             self.pushed_mute = mute
         return rescan
+
+    def peek_ok(self, inner):
+        """This build's view of the firmware's struct stepper_kinematics
+        (read only) against the firmware's own accessors."""
+        ffi, flib = self.ffi, self.flib
+        tq = ffi.new("struct trapq **")
+        pos, pre, post = (ffi.new("double *") for _ in range(3))
+        self.plib.phase_sk_peek(inner, tq, pos, pre, post)
+        return (tq[0] == flib.itersolve_get_trapq(inner)
+                and pos[0] == flib.itersolve_get_commanded_pos(inner)
+                and pre[0] == flib.itersolve_get_gen_steps_pre_active(inner)
+                and post[0] == flib.itersolve_get_gen_steps_post_active(inner))
 
     def layout_ok(self, inner):
         """Check the wrapper's view of struct stepper_kinematics against the

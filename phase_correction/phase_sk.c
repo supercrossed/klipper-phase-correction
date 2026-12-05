@@ -249,6 +249,20 @@ phase_sk_presync(struct stepper_kinematics *sk)
     return changed;
 }
 
+// Read-only view of a firmware stepper_kinematics through this build's
+// struct layout: Python compares it with the firmware's own accessors
+// before attach / presync write anything (ABI drift guard, audit #27)
+void __visible
+phase_sk_peek(struct stepper_kinematics *in, struct trapq **tq
+              , double *commanded_pos, double *pre_active
+              , double *post_active)
+{
+    *tq = in->tq;
+    *commanded_pos = in->commanded_pos;
+    *pre_active = in->gen_steps_pre_active;
+    *post_active = in->gen_steps_post_active;
+}
+
 // Start wrapping 'inner' (load its full generation state)
 void __visible
 phase_sk_attach(struct stepper_kinematics *sk

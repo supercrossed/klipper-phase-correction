@@ -17,6 +17,10 @@
 * `PHASE_CORRECTION_LIVE SWITCH=1` (or any odd `SWITCH`): OFF ran always
   in one direction and ON in the other, so a direction difference looked
   like the correction's effect. The order is now off,on,on,off.
+* The firmware-layout (ABI) check runs before the plugin first reads or
+  writes the firmware's step generation struct, not after (a read-only
+  peek compared with the firmware's accessors; checked on Klipper and
+  Kalico).
 
 ## 0.13.0-beta.3 (2026-12-05)
 
