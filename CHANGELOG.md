@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+* **Four-motor hybrid CoreXY** (issue #7, e.g. RatRig V-Core 4 hybrid: two
+  mirrored X motors and a Y pair, no motor turns alone): `JOINT=1` no
+  longer needs a motor that turns alone; it calibrates from X and Y moves
+  (`POSITIONS=2` adds a second position that separates the X motors).
+  New `PHASE_CORRECTION_VERIFY MOVES=1` verifies the X and Y moves instead
+  of single motors. The standard calibration's error "cannot move on its
+  own" now points to both. Experimental: checked on a simulated machine.
+* IDEX: `CARRIAGES=COPY` for `JOINT=1` and `VERIFY MOVES=1` (both
+  carriages in COPY mode; a hybrid CoreXY IDEX then has the motor layout
+  of the four-motor hybrid). `JOINT=1` no longer refuses `[dual_carriage]`
+  outright.
+
 ## 0.13.0-beta.1 (2026-12-05)
 
 Fixes from a code audit of 0.12.2 (two independent reviews):

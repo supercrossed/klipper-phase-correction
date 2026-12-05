@@ -179,6 +179,57 @@ class JointAtSpeed(unittest.TestCase):
         self.assertLess(w2, max(w1, 0.02), lines)
         self.assertEqual(sorted(set(r["iteration"] for r in report)), [1, 2])
 
+    def test_hybrid_four_motors(self):
+        # issue #7: x = x-y and x1 = x+y drive one carriage (nearly the
+        # same response), the Y pair turns only in Y moves; X and Y at two
+        # positions are enough to separate them
+        names = ["stepper_x", "stepper_x1", "stepper_y", "stepper_y1"]
+        G = np.array([40, 30, 2], complex)
+        gains = {"stepper_x": G,
+                 "stepper_x1": G * 0.95 + np.array([0, 1.5, 1j]),
+                 "stepper_y": np.array([5, 42, -3j]),
+                 "stepper_y1": np.array([5, 42, -3j]) * 1.05}
+        X = [("stepper_x", 1), ("stepper_x1", 1)]
+        Y = [("stepper_x", -1), ("stepper_x1", 1), ("stepper_y", 1),
+             ("stepper_y1", 1)]
+        m = FakeM()
+        tests = [{"name": n, "m": m, "turning": t, "diag": False}
+                 for n, t in (("X", X), ("Y", Y), ("X @2", X), ("Y @2", Y))]
+        ph = {("X", "stepper_x1"): 0.7, ("X @2", "stepper_x1"): 1.9,
+              ("Y", "stepper_x1"): 0.7, ("Y @2", "stepper_x1"): 0.7,
+              ("Y", "stepper_y"): 0.3, ("Y @2", "stepper_y"): 1.5,
+              ("Y", "stepper_y1"): 0.8, ("Y @2", "stepper_y1"): 2.0}
+        err = errors(names)
+
+        def plant(t, sgn, cs):
+            out = {}
+            for h in HS:
+                a = np.zeros(3, dtype=complex)
+                for s, sense in t["turning"]:
+                    d = 1 if sense * sgn > 0 else 0
+                    x = err[(s, d, h)] + cs.get(s, {}).get(h, 0j)
+                    if sense < 0:
+                        x = -np.conj(x)
+                    a += gains[s] * x * cmath.exp(
+                        1j * ph.get((t["name"], s), 0.0) * h)
+                out[h] = a
+            return out
+        cal = make(plant, [["stepper_x"], ["stepper_x1"],
+                           ["stepper_y", "stepper_y1"]],
+                   {"stepper_y1": ("own", 1)})
+        sol, report = cal.at_speed(V, tests, {}, 1, 1)
+        res = []
+        for t in tests:
+            for sgn in (1, -1):
+                cs = {s: {h: sol.get(((s, 1 if sense * sgn > 0 else 0), h),
+                                     0j) for h in HS}
+                      for s, sense in t["turning"]}
+                z0, z1 = plant(t, sgn, {}), plant(t, sgn, cs)
+                res += [np.linalg.norm(z1[h]) / np.linalg.norm(z0[h])
+                        for h in HS]
+        self.assertLess(float(np.median(res)), 0.02, cal.lines)
+        self.assertLess(max(res), 0.2, cal.lines)
+
     def test_corexy_awd(self):
         worst, sol, _, lines = self.check(True)
         self.assertLess(worst, 0.05, lines)
@@ -215,6 +266,7 @@ class PlanPc:
 def planner(rows, leaders, names, positions=1):
     cal = jc.JointCalibration.__new__(jc.JointCalibration)
     cal.pc, cal.hs = PlanPc(rows), list(HS)
+    cal.rows = rows
     cal.names, cal.leaders = names, leaders
     cal.tests_kinds, cal.positions = {"diag", "axes"}, positions
     cal.accel, cal.machine_accel = 4000.0, 10000.0
@@ -255,6 +307,41 @@ class Plan(unittest.TestCase):
         # motor speed = commanded speed: X move at 1 mm per motor mm
         self.assertAlmostEqual(tests["X"]["m"].un, 1.0)
         self.assertAlmostEqual(tests["diag stepper_x"]["m"].un, 0.5 ** 0.5)
+
+    def test_hybrid_four_motors(self):
+        # issue #7: RatRig V-Core 4.1 hybrid, stepper_x = x-y, stepper_x1 =
+        # x+y (mirrored), stepper_y = stepper_y1 = y; no motor turns alone
+        rows = {"stepper_x": (1, -1, 0), "stepper_x1": (1, 1, 0),
+                "stepper_y": (0, 1, 0), "stepper_y1": (0, 1, 0)}
+        names = ["stepper_x", "stepper_x1", "stepper_y", "stepper_y1"]
+        cal = planner(rows, ["stepper_x", "stepper_x1", "stepper_y"], names,
+                      positions=2)
+        for n in cal.leaders:
+            cal.motors[n].isolated = False
+        tests = {t["name"]: t for t in cal.plan_tests()}
+        self.assertEqual(sorted(tests), ["X", "X @2", "Y", "Y @2"])
+        self.assertEqual(dict(tests["X"]["turning"]),
+                         {"stepper_x": 1, "stepper_x1": 1})
+        self.assertEqual(dict(tests["Y"]["turning"]),
+                         {"stepper_x": 1, "stepper_x1": -1,
+                          "stepper_y": -1, "stepper_y1": -1})
+        # Y is referenced to stepper_x (first leader turning): 1 mm of
+        # stepper_x is -1 mm of Y
+        np.testing.assert_allclose(tests["Y"]["m"].u, [0, -1, 0])
+        self.assertAlmostEqual(tests["X @2"]["center"][1] - 150.0,
+                               0.8 / 32.0)
+        self.assertAlmostEqual(tests["Y @2"]["center"][0] - 150.0,
+                               0.8 / 32.0)
+
+    def test_move_vector(self):
+        rows = {"stepper_x": (1, -1, 0), "stepper_y": (0, 1, 0),
+                "stepper_z": (0, 0, 1)}
+        np.testing.assert_allclose(measure.move_vector(rows, "stepper_x"),
+                                   [1, 0, 0])
+        np.testing.assert_allclose(measure.move_vector(rows, "stepper_y"),
+                                   [0, 1, 0])
+        with self.assertRaises(ValueError):
+            measure.move_vector(rows, "stepper_z")
 
     def test_cartesian_dedup(self):
         rows = {"stepper_x": (1, 0, 0), "stepper_y": (0, 1, 0)}

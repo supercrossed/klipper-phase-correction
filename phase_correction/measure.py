@@ -219,6 +219,23 @@ def motor_vector(kin, name, center, members=None):
     return u
 
 
+def move_vector(rows, name):
+    """Toolhead direction per motor mm for a motor that cannot turn alone
+    (joint calibration, move verification): the X or Y move in which it
+    turns the most.  rows: {stepper: (dx, dy, dz)} (groups.kin_rows).
+    ValueError if it does not turn in X or Y."""
+    row = rows.get(name)
+    best = None
+    for d in ((1.0, 0.0), (0.0, 1.0)):
+        r = row[0] * d[0] + row[1] * d[1] if row else 0.0
+        if abs(r) > 1e-9 and (best is None or abs(r) > abs(best[1])):
+            best = (d, r)
+    if best is None:
+        raise ValueError("%s does not move with X or Y" % name)
+    (dx, dy), r = best
+    return np.array([dx / r, dy / r, 0.0])
+
+
 def harmonic_lockin(a, theta, hs, fe):
     """{h: complex lock-in amplitude} of the samples a (n, or n x 3) at the
     electrical angle theta; harmonics below WINDOW_BELOW_HZ detrended and
@@ -320,19 +337,24 @@ class Motor:
         self.chip = chip
         self.period = ps_stepper.period()
         self.fs = None
+        # False: the motor cannot turn alone on this machine (four-motor
+        # hybrid CoreXY, IDEX in COPY); only joint moves measure it
+        self.isolated = True
         # where it is measured: centre and (lo, hi) of the toolhead, and on
         # an IDEX the carriage modes and positions (idex.py)
         self.center = self.limits = None
         self.setup = self.targets = None
+        self.where_center = None      # a joint move's centre (report)
 
     def where(self):
         """IDEX: carriage modes and positions for the report, else None."""
         if self.setup is None:
             return None
+        c = self.center if self.center is not None else self.where_center
         return {"carriages": idex.label(self.setup),
                 "positions": {k: round(v, 2) for k, v in
                               sorted(self.targets.items())},
-                "center": [round(float(x), 2) for x in self.center]}
+                "center": [round(float(x), 2) for x in c]}
 
     def fmax(self):
         return FMAX_FRACTION * self.fs if self.fs else FMAX_DEFAULT
@@ -368,9 +390,19 @@ class Motor:
 class Runner:
     """Shared motion + capture helpers."""
 
+    # standard calibration / verification: every motor (group) must turn
+    # alone.  A joint calibration or move verification sets it False:
+    # motors that cannot are measured in X / Y moves together with others.
+    isolate = True
+
     def __init__(self, pc, gcmd):
         self.pc = pc
         self.gcmd = gcmd
+        # CARRIAGES=COPY (JOINT=1 / VERIFY MOVES=1 on an IDEX): every
+        # measurement with both carriages moving together
+        self.carriages = gcmd.get("CARRIAGES", "").strip().upper() or None
+        self.fixed_setup = None
+        self.rows = {}        # motor mm per toolhead mm, as measured
         self.printer = pc.printer
         self.toolhead = pc.toolhead
         self.cfg = pc.cal_cfg
@@ -466,10 +498,11 @@ class Runner:
             raise self.gcmd.error(str(e))
         if self.idex is not None:
             self.idex.save()
+        self._fix_carriages()
         gframes = self.pc.group_frames()
         for g in self.groups:
             n = g[0]
-            u, setup = self._motor_vector(n, g)
+            u, setup, isolated = self._vector(n, g)
             chip_name, _ = self._accel_chip(n, accel.motor_axis(u))
             chip = self.printer.lookup_object(chip_name, None)
             if chip is None or not hasattr(chip, "start_internal_client"):
@@ -485,14 +518,17 @@ class Runner:
                                           % mb)
                 frames[mb] = (frame, rel, off)
             m = Motor(n, self.pc.steppers[n], u, chip_name, chip, g, frames)
+            m.isolated = isolated
             self._place(m, setup)
             # requested accel is in motor mm/s^2; cap the toolhead accel of
             # the cruise at the machine's max_accel
             m.accel = min(self.accel, self.machine_accel / m.un)
             self.motors[n] = m
-            self.info("%s: moves toolhead (%.3f, %.3f) per motor mm, "
+            self.info("%s: %s (%.3f, %.3f) per motor mm, "
                       "accelerometer [%s], electrical period %.3f mm%s%s%s"
-                      % (m.label, u[0], u[1], chip_name, m.period,
+                      % (m.label, "moves toolhead" if isolated else
+                         "does not turn alone - measured in joint moves, "
+                         "reference move", u[0], u[1], chip_name, m.period,
                          ", accel limited to %.0f mm/s^2 by max_accel"
                          % (m.accel * m.un) if m.accel < self.accel else "",
                          "".join("; %s: %s frame, angle offset %.3f rad" % (
@@ -590,6 +626,49 @@ class Runner:
                 "ACCEL_CHIP=" % name)
         return chip, source
 
+    def _fix_carriages(self):
+        """CARRIAGES=COPY: the carriage modes of the whole measurement, and
+        the motor rows in them (switched without moving, then restored;
+        enter() sets them for real)."""
+        kin = self.toolhead.get_kinematics()
+        if self.carriages is None:
+            self.rows = groups.kin_rows(kin.get_steppers(), self.center)
+            return
+        if self.isolate:
+            raise self.gcmd.error("CARRIAGES= is for JOINT=1 and VERIFY "
+                                  "MOVES=1")
+        if self.idex is None:
+            raise self.gcmd.error("CARRIAGES=: no [dual_carriage]")
+        if self.carriages != idex.COPY:
+            raise self.gcmd.error("CARRIAGES=COPY is the only choice")
+        self.fixed_setup = idex.copy_setup(self.idex.pairs())
+        try:
+            self.idex.modes(self.fixed_setup)
+            self.rows = groups.kin_rows(kin.get_steppers(), self.center)
+        finally:
+            self.idex.restore(move=False)
+
+    def _vector(self, name, members):
+        """-> (toolhead direction per motor mm, IDEX setup or None,
+        isolated).  A joint run (isolate False) measures a motor that
+        cannot turn alone in X / Y moves (move_vector)."""
+        if self.isolate:
+            u, setup = self._motor_vector(name, members)
+            return u, setup, True
+        if self.fixed_setup is None and self.idex is None:
+            try:
+                return motor_vector(self.toolhead.get_kinematics(), name,
+                                    self.center, members), None, True
+            except ValueError:
+                pass
+        elif self.fixed_setup is None:
+            raise self.gcmd.error("on an IDEX, JOINT=1 and VERIFY MOVES=1 "
+                                  "need CARRIAGES=COPY")
+        try:
+            return move_vector(self.rows, name), self.fixed_setup, False
+        except ValueError as e:
+            raise self.gcmd.error(str(e))
+
     def _motor_vector(self, name, members=None):
         """-> (toolhead direction per motor mm, IDEX setup or None).  On an
         IDEX the carriage modes are tried (without moving) until the motor
@@ -599,6 +678,13 @@ class Runner:
             try:
                 return motor_vector(kin, name, self.center, members), None
             except ValueError as e:
+                if "on its own" in str(e):
+                    raise self.gcmd.error(
+                        "%s. On this machine motors only turn together "
+                        "(e.g. a four-motor hybrid CoreXY): calibrate with "
+                        "PHASE_CORRECTION_CALIBRATE JOINT=1 POSITIONS=2, "
+                        "verify with PHASE_CORRECTION_VERIFY MOVES=1"
+                        % e)
                 raise self.gcmd.error(str(e))
         why = []
         try:

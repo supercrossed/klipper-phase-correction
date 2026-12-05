@@ -40,7 +40,94 @@ def _unit(x, y):
     return (x / n, y / n)
 
 
+def plan_moves(r, kinds, positions, hmax):
+    """The moves of a joint calibration / move verification for Runner r
+    (after check_ready): [{name, m (Motor along the move, reference
+    angle), turning [(stepper, sense)], center, diag}].
+      diag: along each motor's own direction, for motors that turn alone
+      axes: X and Y (all motors that turn with them), at POSITIONS=2 also
+            at a second position that shifts the phase between them
+    A move whose motors would not all run at the same speed is left out
+    (e.g. the diagonals of a four-motor hybrid CoreXY: one X motor at
+    twice the speed of the Y pair)."""
+    rows = r.rows
+    missing = [n for n in r.names if n not in rows]
+    if missing:
+        raise r.gcmd.error("joint moves: no kinematics for %s"
+                           % ", ".join(missing))
+    cands = []
+    if "diag" in kinds:
+        for n in r.leaders:
+            if r.motors[n].isolated:
+                u = r.motors[n].u
+                cands.append(("diag %s" % r.motors[n].label,
+                              _unit(u[0], u[1]), n))
+    if "axes" in kinds:
+        cands += [("X", (1.0, 0.0), None), ("Y", (0.0, 1.0), None)]
+    out, seen = [], []
+    for name, d, ref in cands:
+        if any(abs(d[0] * e[1] - d[1] * e[0]) < 1e-3 for e in seen):
+            continue        # the same line as an earlier move
+        rr = {s: row[0] * d[0] + row[1] * d[1] for s, row in rows.items()}
+        others = sorted(s for s in rr if abs(rr[s]) > 1e-3
+                        and s not in r.names)
+        if others:
+            # a motor outside this calibration would move unmodelled
+            r.info("joint: %s left out (%s turn%s too; calibrate "
+                   "without STEPPER= to include it)" % (
+                       name, ", ".join(others),
+                       "s" if len(others) == 1 else ""))
+            continue
+        turning = [s for s in r.names if abs(rr[s]) > 1e-3]
+        if not turning:
+            continue
+        if ref is None or ref not in turning:
+            ref = next(s for s in r.leaders if s in turning) \
+                if any(s in turning for s in r.leaders) else None
+        if ref is None:
+            continue
+        speeds = set(round(abs(rr[s]) / abs(rr[ref]), 3) for s in turning)
+        if any(abs(x - 1.0) > SPEED_TOL for x in speeds):
+            r.info("joint: %s left out (its motors run at different "
+                   "speeds)" % name)
+            continue
+        seen.append(d)
+        base = r.motors[ref]
+        u = np.array([d[0] / rr[ref], d[1] / rr[ref], 0.0])
+        m = Motor(base.name, base.st, u, base.chip_name, base.chip)
+        m.accel = min(r.accel, r.machine_accel / m.un)
+        m.fs = base.fs
+        # IDEX (CARRIAGES=COPY): the carriages as for the reference motor
+        m.setup, m.targets, m.limits = base.setup, base.targets, base.limits
+        m.where_center = base.center
+        sense = [(s, 1 if rr[s] * rr[ref] > 0 else -1) for s in turning]
+        c0 = base.center if base.center is not None else r.center
+        centers = [np.array(c0, dtype=float)]
+        if positions > 1 and name in ("X", "Y") and len(turning) > 1:
+            c2 = centers[0].copy()
+            # shifts the phase between the motors by ~90 deg at the
+            # highest harmonic
+            i = 1 if name == "X" else 0
+            c2[i] += base.period / (4.0 * hmax)
+            lo, hi = base.limits or r.limits
+            margin = r.cfg["margin"]
+            if lo[i] + margin <= c2[i] <= hi[i] - margin:
+                centers.append(c2)
+            else:
+                r.info("joint: %s second position left out (outside "
+                       "the axis limits minus calibration_margin)" % name)
+        for i, c in enumerate(centers):
+            out.append({"name": name + (" @2" if i else ""), "m": m,
+                        "turning": sense, "center": c,
+                        "diag": name.startswith("diag")})
+    if not out:
+        raise r.gcmd.error("joint calibration: no usable move")
+    return out
+
+
 class JointCalibration(Calibration):
+    isolate = False         # motors that cannot turn alone: joint moves
+
     def __init__(self, pc, gcmd):
         Calibration.__init__(self, pc, gcmd)
         tests = gcmd.get("TESTS", "diag,axes").lower()
@@ -53,79 +140,8 @@ class JointCalibration(Calibration):
 
     # plan ------------------------------------------------------------------
     def plan_tests(self):
-        """[{name, m (Motor along the move, reference angle), turning
-        [(stepper, sense)], center}]"""
-        rows = self.pc.kin_rows
-        missing = [n for n in self.names if n not in rows]
-        if missing:
-            raise self.gcmd.error("joint calibration: no kinematics for %s"
-                                  % ", ".join(missing))
-        cands = []
-        if "diag" in self.tests_kinds:
-            for n in self.leaders:
-                u = self.motors[n].u
-                cands.append(("diag %s" % self.motors[n].label,
-                              _unit(u[0], u[1]), n))
-        if "axes" in self.tests_kinds:
-            cands += [("X", (1.0, 0.0), None), ("Y", (0.0, 1.0), None)]
-        out, seen = [], []
-        hmax = max(self.hs)
-        for name, d, ref in cands:
-            if any(abs(d[0] * e[1] - d[1] * e[0]) < 1e-3 for e in seen):
-                continue        # the same line as an earlier move
-            r = {s: row[0] * d[0] + row[1] * d[1] for s, row in rows.items()}
-            others = sorted(s for s in r if abs(r[s]) > 1e-3
-                            and s not in self.names)
-            if others:
-                # a motor outside this calibration would move unmodelled
-                self.info("joint: %s left out (%s turn%s too; calibrate "
-                          "without STEPPER= to include it)" % (
-                              name, ", ".join(others),
-                              "s" if len(others) == 1 else ""))
-                continue
-            turning = [s for s in self.names if abs(r[s]) > 1e-3]
-            if not turning:
-                continue
-            if ref is None or ref not in turning:
-                ref = next(s for s in self.leaders if s in turning) \
-                    if any(s in turning for s in self.leaders) else None
-            if ref is None:
-                continue
-            speeds = set(round(abs(r[s]) / abs(r[ref]), 3) for s in turning)
-            if any(abs(x - 1.0) > SPEED_TOL for x in speeds):
-                self.info("joint: %s left out (its motors run at different "
-                          "speeds)" % name)
-                continue
-            seen.append(d)
-            base = self.motors[ref]
-            u = np.array([d[0] / r[ref], d[1] / r[ref], 0.0])
-            m = Motor(base.name, base.st, u, base.chip_name, base.chip)
-            m.accel = min(self.accel, self.machine_accel / m.un)
-            m.fs = base.fs
-            sense = [(s, 1 if r[s] * r[ref] > 0 else -1) for s in turning]
-            centers = [np.array(self.center, dtype=float)]
-            if self.positions > 1 and name in ("X", "Y") and \
-                    len(turning) > 1:
-                c2 = centers[0].copy()
-                # shifts the phase between the motors by ~90 deg at the
-                # highest harmonic
-                i = 1 if name == "X" else 0
-                c2[i] += base.period / (4.0 * hmax)
-                lo, hi = self.limits
-                margin = self.cfg["margin"]
-                if lo[i] + margin <= c2[i] <= hi[i] - margin:
-                    centers.append(c2)
-                else:
-                    self.info("joint: %s second position left out (outside "
-                              "the axis limits minus calibration_margin)"
-                              % name)
-            for i, c in enumerate(centers):
-                out.append({"name": name + (" @2" if i else ""), "m": m,
-                            "turning": sense, "center": c,
-                            "diag": name.startswith("diag")})
-        if not out:
-            raise self.gcmd.error("joint calibration: no usable move")
-        return out
+        return plan_moves(self, self.tests_kinds, self.positions,
+                          max(self.hs))
 
     def ties(self):
         """Same-sense motors of one group: equal tables (joint.solve)."""
@@ -314,9 +330,6 @@ class JointCalibration(Calibration):
     # run -------------------------------------------------------------------
     def run(self):
         self.check_ready()
-        if self.idex is not None:
-            raise self.gcmd.error("JOINT=1 is not supported with "
-                                  "[dual_carriage] yet")
         pc = self.pc
         if len(self.hs) < len(pc.harmonics):
             # harmonics not calibrated now keep their tables and get the
@@ -352,6 +365,8 @@ class JointCalibration(Calibration):
         ok = False
         try:
             self.begin()
+            # IDEX (CARRIAGES=COPY): carriages into their modes and places
+            self.enter(self.motors[self.leaders[0]])
             for n in self.names:
                 pc.store.clear(n)
             pc.calibrating = self.leaders[0]

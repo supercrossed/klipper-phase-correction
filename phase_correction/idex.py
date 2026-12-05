@@ -11,13 +11,18 @@
 # at the end.  Klipper's own range check (SET_DUAL_CARRIAGE) stays the
 # backstop against collisions.
 #
+# A joint calibration / move verification (JOINT=1, VERIFY MOVES=1) can
+# instead run with CARRIAGES=COPY: both carriages move together, so on a
+# hybrid IDEX a = x-y, b = x+y (u follows x) and y turn like the four motors
+# of a hybrid CoreXY with mirrored X motors (issue #7).
+#
 # The pure parts (candidates, layout, move order) need no klippy; Idex
 # talks to Klipper's dual_carriage module.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import itertools
 
-PRIMARY, MIRROR = "PRIMARY", "MIRROR"
+PRIMARY, MIRROR, COPY = "PRIMARY", "MIRROR", "COPY"
 STATE = "phase_correction"
 SAFE_EXTRA = 2.0       # mm more than safe_distance between the carriages
 EPS = 1e-6
@@ -75,11 +80,18 @@ def candidates(prs):
     return combos
 
 
+def copy_setup(prs):
+    """Every pair in COPY: the active carriage PRIMARY, the other one
+    following it at a fixed distance."""
+    return [(COPY, a, b) for a, b in prs]
+
+
 def label(setup):
-    """'x PRIMARY' / 'x PRIMARY + u MIRROR' (pairs joined with ', ')."""
+    """'x PRIMARY' / 'x PRIMARY + u MIRROR' / 'x PRIMARY + u COPY' (pairs
+    joined with ', ')."""
     return ", ".join(
         "%s PRIMARY" % p.name if mode == PRIMARY
-        else "%s PRIMARY + %s MIRROR" % (p.name, d.name)
+        else "%s PRIMARY + %s %s" % (p.name, d.name, mode)
         for mode, p, d in setup)
 
 
@@ -110,6 +122,18 @@ def layout(choice, other, center, margin):
         x = center if lo + margin <= center <= hi - margin \
             else (lo + hi) / 2.0
         return {c.name: x, d.name: park}, x, (lo, hi)
+    if mode == COPY:
+        # d follows c at the smallest safe distance, on its own side
+        g = max(c.safe, d.safe) + SAFE_EXTRA
+        if high_low(c, d)[0] is c:
+            g = -g
+        lo, hi = max(c.lo, d.lo - g), min(c.hi, d.hi - g)
+        if hi - lo < 2.0 * margin + EPS:
+            raise IdexError("carriages %s and %s: no room for COPY moves"
+                            % (c.name, d.name))
+        x = center if lo + margin <= center <= hi - margin \
+            else (lo + hi) / 2.0
+        return {c.name: x, d.name: x + g}, x, (lo, hi)
     # MIRROR: c moves +L while d moves -L; the gap shrinks by 2L
     s = max(c.safe, d.safe) + SAFE_EXTRA
     c_high = high_low(c, d)[0] is c
@@ -195,9 +219,9 @@ class Idex:
         """Switch the modes without moving (probing the motor vectors)."""
         for mode, p, d in setup:
             self.run("SET_DUAL_CARRIAGE CARRIAGE=%s MODE=PRIMARY" % p.name)
-            if mode == MIRROR:
-                self.run("SET_DUAL_CARRIAGE CARRIAGE=%s MODE=MIRROR"
-                         % d.name)
+            if mode in (MIRROR, COPY):
+                self.run("SET_DUAL_CARRIAGE CARRIAGE=%s MODE=%s"
+                         % (d.name, mode))
 
     def plan(self, setup, center, margin):
         """-> ({carriage: position}, {axis: (centre, (lo, hi))})"""

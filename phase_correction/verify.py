@@ -59,7 +59,16 @@ def arm_name(text):
 class Verification(Runner):
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
+        # MOVES=1: verify X and Y moves (all motors that turn with them)
+        # instead of each motor alone - for machines where no motor turns
+        # alone (four-motor hybrid CoreXY, IDEX with CARRIAGES=COPY)
+        self.by_moves = bool(gcmd.get_int("MOVES", 0, minval=0, maxval=1))
+        self.moves = {}
+        if self.by_moves:
+            self.isolate = False
         self.sweep = self.parse_sweep(gcmd)
+        if self.by_moves and self.sweep:
+            raise gcmd.error("MOVES=1 and SWEEP= cannot be combined")
         self.given_speeds = None if self.sweep else parse_speeds(
             gcmd, "SPEEDS", self.cfg["verify_speeds"])
         self.repeats = gcmd.get_int("REPEATS", 1 if self.sweep else 3,
@@ -74,6 +83,8 @@ class Verification(Runner):
         for arm in self.arms:
             if arm.startswith("lut:"):
                 self.luts[arm] = self.parse_lut(arm, gcmd)
+        if self.luts and self.by_moves:
+            raise gcmd.error("MOVES=1 and ARMS lut: cannot be combined")
         self.lut_act = None
 
     @staticmethod
@@ -303,9 +314,32 @@ class Verification(Runner):
 
     def run(self):
         self.check_ready()
+        if self.by_moves:
+            self.use_moves()
         plans, arm_tabs = self.prepare()
         rows, spec = self.measure_arms(plans, arm_tabs)
         self.finish(plans, rows, spec)
+
+    def use_moves(self):
+        """MOVES=1: the X and Y moves of a joint calibration replace the
+        motors (keys "move X", "move Y"); each is measured against its
+        reference motor's angle, every turning motor with its own tables."""
+        from .joint_calibrate import plan_moves
+        tests = plan_moves(self, {"axes"}, 1, max(self.pc.harmonics))
+        motors = {}
+        for t in tests:
+            m = t["m"]
+            key = "move " + t["name"]
+            m.center = t["center"]
+            m.members = [s for s, _ in t["turning"]]
+            m.label = "%s (%s)" % (key, ", ".join(
+                "%s%s" % (s, "" if sense > 0 else " reversed")
+                for s, sense in t["turning"]))
+            motors[key] = m
+            self.moves[key] = [[s, sense] for s, sense in t["turning"]]
+            self.info("verify %s" % m.label)
+        self.motors = motors
+        self.leaders = list(motors)
 
     def prepare(self):
         """Checks and plan: ({stepper: [(speed, delta)]}, {(arm, stepper):
@@ -397,8 +431,10 @@ class Verification(Runner):
                                                   plans[name]])
                             cap = self.cruise(m, v, sgn, delta, tag={
                                 "arm": arm, "rep": rep})
-                            z, nz, idx = self.lockin(m, cap, v, hs,
-                                                     axes=arm == "off")
+                            # the axes check needs a motor alone
+                            z, nz, idx = self.lockin(
+                                m, cap, v, hs,
+                                axes=arm == "off" and not self.by_moves)
                             dh = {h: (displacement_um(z[h], h, v, m.period)
                                       if m.measurable(h, v) else 0.0)
                                   for h in hs}
@@ -577,6 +613,7 @@ class Verification(Runner):
                            if len(self.motors[n].members) > 1},
                 "where": {n: self.motors[n].where() for n in self.leaders
                           if self.motors[n].where()},
+                "moves": self.moves or None,
                 "repeats": self.repeats, "arms": arms, "reference": ref,
                 "sweep": sweep or None,
                 "worse": worse or None,

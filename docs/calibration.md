@@ -280,6 +280,37 @@ shows an estimate) and writes `joint-<date>.json` instead of the
 calibration report (no PNG, no `REFIT`). Verify the result with
 `PHASE_CORRECTION_VERIFY` as usual.
 
+#### Machines where no motor turns alone (four-motor hybrid CoreXY)
+
+On some machines every move turns several motors, e.g. a RatRig V-Core 4
+hybrid with four XY motors (`stepper_x` = x−y, `stepper_x1` = x+y
+mirrored, `stepper_y` and `stepper_y1` = y): an X move turns both X
+motors, a Y move all four, a diagonal one X motor at twice the speed of
+the Y pair. The standard calibration and verification need a motor that
+turns alone, so they stop with "cannot move on its own"; use the joint
+calibration and verify by moves instead (since 0.13):
+
+```gcode
+G28
+PHASE_CORRECTION_CALIBRATE JOINT=1 POSITIONS=2
+PHASE_CORRECTION_VERIFY MOVES=1
+```
+
+* The joint calibration then uses the X and Y moves at two positions (the
+  second shifts the phase between the X motors); diagonals whose motors
+  would run at different speeds are left out (console: "left out"). Motors
+  with identical rows (the Y pair) are a motor group as usual.
+* `PHASE_CORRECTION_VERIFY MOVES=1` compares OFF and ON for the X and the
+  Y move (report keys `move X`, `move Y`, with the turning motors under
+  `moves`) instead of per motor. It also works on any other machine.
+* On an IDEX, `CARRIAGES=COPY` runs both with the carriages in COPY mode
+  (the primary carriage at the measuring centre, the other one following
+  at the safe distance); a hybrid CoreXY IDEX then turns its motors like
+  the four-motor hybrid above. The modes are restored at the end.
+
+Status: the solution was checked on a simulated machine; the first run on
+a printer is still to come. Please report your results (README, FAQ).
+
 ## PHASE_CORRECTION_VERIFY
 
 ```

@@ -95,6 +95,17 @@ class Pure(unittest.TestCase):
         with self.assertRaises(idex.IdexError):
             idex.layout(("PRIMARY", x, None), u, 50, 10)
 
+    def test_layout_copy(self):
+        # x is the high carriage: u follows below it at the safe distance
+        x, u = phoenix()
+        pos, c, (lo, hi) = idex.layout(("COPY", x, u), u, 230.0, MARGIN)
+        g = SAFE + idex.SAFE_EXTRA
+        self.assertEqual(pos, {"x": 230.0, "u": 230.0 - g})
+        self.assertAlmostEqual(lo, -71.65 + g)
+        self.assertAlmostEqual(hi, 343.0 + g if 343.0 + g < 425.0 else 425.0)
+        setup = idex.copy_setup(idex.pairs(phoenix()))
+        self.assertEqual(idex.label(setup), "x PRIMARY + u COPY")
+
     def test_move_order_always_safe(self):
         rng = random.Random(3)
         for _ in range(2000):
@@ -130,6 +141,8 @@ class HybridKin:
             return X, -71.65, Y, Z
         if self.mode == "u PRIMARY":
             return 425.0, X, Y, Z
+        if self.mode == "x PRIMARY + u COPY":
+            return X, X - 80.65, Y, Z
         return X, 350.0 - X, Y, Z          # x PRIMARY + u MIRROR
 
     def get_steppers(self):
@@ -209,6 +222,51 @@ class HybridVectors(unittest.TestCase):
             "b0": ("u PRIMARY", [1, 0, 0]),
             "y0": ("x PRIMARY + u MIRROR", [1, 1, 0])})
         self.assertEqual(r.idex.restored, 3)
+
+    def runner(self, k, carriages):
+        r = measure.Runner.__new__(measure.Runner)
+        r.center = np.array(self.C)
+        r.carriages, r.fixed_setup, r.rows = carriages, None, {}
+
+        class Th:
+            def get_kinematics(self):
+                return k
+
+        class G:
+            def error(self, msg):
+                return ValueError(msg)
+        r.toolhead, r.gcmd = Th(), G()
+        r.idex = FakeIdex(k)
+        r.isolate = False
+        return r
+
+    def test_copy_rows_like_hybrid_corexy(self):
+        # IDEX in COPY: a = x-y, b = x+y, y: the four-motor hybrid CoreXY
+        # of issue #7 (a/b mirrored, no motor turns alone)
+        k = HybridKin()
+        r = self.runner(k, "COPY")
+        r._fix_carriages()
+        self.assertEqual(k.mode, "x PRIMARY")               # restored
+        self.assertEqual(idex.label(r.fixed_setup), "x PRIMARY + u COPY")
+        self.assertEqual({n: tuple(round(x, 6) for x in r.rows[n][:2])
+                          for n in ("a0", "b0", "y0")},
+                         {"a0": (1, -1), "b0": (1, 1), "y0": (0, 1)})
+        for n in ("a0", "b0", "y0"):
+            u, setup, iso = r._vector(n, [n, n[0] + "1"])
+            self.assertFalse(iso)
+            self.assertIs(setup, r.fixed_setup)
+        np.testing.assert_allclose(r._vector("y0", ["y0", "y1"])[0],
+                                   [0, 1, 0])
+
+    def test_copy_needs_joint(self):
+        k = HybridKin()
+        r = self.runner(k, None)
+        with self.assertRaises(ValueError):
+            r._vector("a0", ["a0", "a1"])           # IDEX without COPY
+        r = self.runner(k, "COPY")
+        r.isolate = True
+        with self.assertRaises(ValueError):
+            r._fix_carriages()                      # not for CALIBRATE
 
 
 if __name__ == "__main__":
