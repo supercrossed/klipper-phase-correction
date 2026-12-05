@@ -379,7 +379,7 @@ def plot_sweep(ax, sw, ref_l, arm_l):
     v = sw["speeds"]
     for k in sw.get("knots") or []:
         if v[0] <= k <= v[-1]:
-            ax.axvline(k, color=AXIS, lw=0.8, zorder=0)
+            ax.axvline(k, color=INK2, lw=0.9, ls=":", alpha=0.7, zorder=0)
     for i, h in enumerate(sw["harmonics"]):
         c = SERIES[i % len(SERIES)]
         on = [_nan(x) for x in sw["arms"][arm_l][str(h)]]
@@ -390,7 +390,7 @@ def plot_sweep(ax, sw, ref_l, arm_l):
     ax.set_yscale("log")
     lo, hi = ax.get_ylim()
     ax.set_ylim(max(lo, hi * 1e-3), hi)
-    ax.set_xlabel("motor speed [mm/s]  (grey lines: calibration speeds)")
+    ax.set_xlabel("motor speed [mm/s]  (dotted: calibration speeds)")
     ax.set_ylabel("vibration [um]")
     ax.set_title("Per harmonic: %s solid, %s dashed" % (arm_l, ref_l))
     ax.legend(loc="upper right", ncol=4, fontsize=7)
