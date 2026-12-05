@@ -208,6 +208,7 @@ class Pc:
         self.stop_request = False
         self.names = ["stepper_x", "stepper_y"]
         self.steppers = {n: St() for n in self.names}
+        self.harmonics = [1, 2, 4, 8]
         self.results_dir = results
         self.progress_log = []
         self.switches = []

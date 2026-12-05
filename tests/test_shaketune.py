@@ -40,6 +40,27 @@ class Pure(unittest.TestCase):
         self.assertEqual(a[a.index("--period") + 1], "0.8")
 
 
+class Period(unittest.TestCase):
+    def test_compare_period(self):
+        class S:
+            def __init__(self, p):
+                self.p = p
+
+            def period(self):
+                return self.p
+
+        class P:
+            pass
+        pc = P()
+        pc.steppers = {"stepper_x": S(0.8), "stepper_y": S(0.8),
+                       "stepper_z": S(0.16)}
+        self.assertEqual(shaketune.compare_period(pc), (0.8, None))
+        pc.steppers["stepper_y"] = S(1.6)
+        period, note = shaketune.compare_period(pc)
+        self.assertEqual(period, 0.8)
+        self.assertIn("stepper_y 1.6 mm", note)
+
+
 class Unavailable(unittest.TestCase):
     def printer(self, handlers, cfg):
         g = Gcode(".", None)
@@ -133,6 +154,7 @@ class Pc:
         self.stop_request = False
         self.names = ["stepper_x", "stepper_y"]
         self.steppers = {n: St() for n in self.names}
+        self.harmonics = [1, 2, 4, 8]
         self.results_dir = results
         self.progress = []
 
@@ -196,6 +218,8 @@ class Sequence(unittest.TestCase):
         self.assertEqual(len(self.spawned), 1)
         files = [a for a in self.spawned[0] if a[:3] in ("off", "on:")]
         self.assertEqual(len(files), 4)
+        a = self.spawned[0]
+        self.assertEqual(a[a.index("--harmonics") + 1], "1,2,4,8")
 
     def test_estimate_only_moves_nothing(self):
         run, pc, gc, g = self.make({"ESTIMATE": 1})

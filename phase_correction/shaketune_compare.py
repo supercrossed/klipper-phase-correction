@@ -487,6 +487,16 @@ def detect_peaks(data, threshold, rel=0.04, window=10, vicinity=10):
 
 
 # ------------------------------------------------------------- statistics
+def common_finite(curves, keep):
+    """Cells (speeds) kept and finite in every run's curve: sums over runs
+    must cover the same cells, a NaN read as 0 in one run is a fake
+    change (audit #21)."""
+    ok = np.array(keep, bool).copy()
+    for v in curves:
+        ok &= np.isfinite(v)
+    return ok
+
+
 def paired_change(off, on):
     """Geometric mean of the paired ON/OFF ratios, with a 95 % CI over the
     pairs (None with a single pair) and the single-pair values."""
@@ -686,13 +696,22 @@ def main():
                      "speeds are missing from the harmonic/other split"
                      % (nocruise[0], nocruise[-1]))
 
-    # per-run sums over speed = area under the curve on Shake&Tune's x axis
+    # per-run sums over speed = area under the curve on Shake&Tune's x axis,
+    # over the cells every run has: a cell missing in one run (no cruise,
+    # NaN) would otherwise count as 0 there and look like a change
+    masks = {}
+
+    def cells(key, angles):
+        if (key, angles) not in masks:
+            masks[(key, angles)] = {a: common_finite(
+                [curve(i, a, key) for i in range(len(data))], keep)
+                for a in angles}
+        return masks[(key, angles)]
+
     def area(i, key, angles=main_angles):
-        tot = 0.0
-        for a in angles:
-            v = curve(i, a, key)[keep]
-            tot += np.nansum(v)
-        return tot
+        angles = tuple(angles)
+        m = cells(key, angles)
+        return float(sum(np.sum(curve(i, a, key)[m[a]]) for a in angles))
 
     def change(key, angles=main_angles, fn=None):
         fn = fn or (lambda i: area(i, key, angles))

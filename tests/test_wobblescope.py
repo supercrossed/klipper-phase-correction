@@ -135,6 +135,17 @@ class Limits(unittest.TestCase):
         self.stc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.stc)
 
+    def test_common_cells(self):
+        # audit #21: a speed missing (NaN) in the ON run is left out of
+        # both runs, not counted as 0 vibration in ON
+        off = np.array([1.0, 2.0, 4.0])
+        on = np.array([1.0, 2.0, np.nan])
+        m = self.stc.common_finite([off, on], np.ones(3, bool))
+        self.assertEqual(m.tolist(), [True, True, False])
+        self.assertEqual(off[m].sum(), on[m].sum())
+        m = self.stc.common_finite([off, on], np.array([False, True, True]))
+        self.assertEqual(m.tolist(), [False, True, False])
+
     def test_unpacked_limit(self):
         raw = zstd_compress(b"\0" * (3 << 20))
         self.assertEqual(len(self.stc.zstd_decompress(raw)), 3 << 20)

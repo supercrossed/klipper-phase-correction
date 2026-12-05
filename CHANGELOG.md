@@ -9,6 +9,11 @@
   value in between a guess. Console, report (`interval_checks`) and panel.
   Tested on 36 single-motor calibrations (1.3 % of intervals flagged) and
   the Phoenix MINI Y pair (finds 64-80 mm/s).
+* Shake&Tune / Wobblescope comparison: the totals cover only the speeds
+  every run has (a speed missing in one ON run counted as zero vibration
+  and looked like an improvement), and the configured `harmonics` are
+  passed on (it always used 1,2,4,8); a note when the XY motors have
+  different electrical periods.
 
 ## 0.13.0-beta.3 (2026-12-05)
 

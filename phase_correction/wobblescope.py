@@ -75,12 +75,13 @@ def run_seconds(params, angular_step):
     return shaketune.run_seconds(p) * directions / 2.0
 
 
-def compare_args(runs, out, period, chip, title):
+def compare_args(runs, out, period, chip, title, harmonics=None):
     files = ["%s:%s" % (r["arm"], r["zip"]) for r in runs
              if r["arm"] in ("off", "on") and r.get("zip")]
     return [sys.executable, COMPARE] + files + [
         "--out", out, "--period", "%.6g" % period, "--chip", chip,
-        "--title", title]
+        "--title", title] + (["--harmonics", ",".join(
+            "%d" % h for h in harmonics)] if harmonics else [])
 
 
 def have_zstd():
@@ -546,7 +547,9 @@ class WobblescopeComparison:
                                         % r["session_id"], {"pinned": True})
                 r["pinned"] = st == 200
             kin = (pc.meta() or {}).get("kinematics") or ""
-            period = next(iter(pc.steppers.values())).period()
+            period, note = shaketune.compare_period(pc)
+            if note:
+                self.say(note)
             manifest = {"type": "wobblescope", "session": self.session,
                         "wobblescope": {"url": self.api.base,
                                         "version": getattr(
@@ -572,7 +575,7 @@ class WobblescopeComparison:
             self.say("Wobblescope comparison: sessions downloaded and "
                      "pinned in Wobblescope, comparing ...")
             args = compare_args(runs, base + "-compare", period, self.chip,
-                                socket.gethostname())
+                                socket.gethostname(), pc.harmonics)
             log = os.path.join(pc.results_dir, "report.log")
             with open(log, "a") as fh:
                 proc = subprocess.Popen(args, stdout=subprocess.DEVNULL,

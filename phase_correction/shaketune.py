@@ -94,7 +94,23 @@ def run_seconds(p):
     return 2.0 * motion + n * SPEED_OVERHEAD_S
 
 
-def compare_args(runs, out, p, period, kinematics, title):
+def compare_period(pc):
+    """(period, note) for the comparison: one electrical period for the XY
+    motors (the vibrations profile cannot tell them apart); a note when
+    they differ (audit #21)."""
+    xy = [(n, s.period()) for n, s in pc.steppers.items()
+          if not n.replace("stepper", "").strip(" _").startswith("z")] or \
+        [(n, s.period()) for n, s in pc.steppers.items()]
+    period = xy[0][1]
+    if len(set(round(p, 6) for _, p in xy)) > 1:
+        return period, ("the motors have different electrical periods (%s): "
+                        "the comparison uses %g mm, its harmonic/other split "
+                        "is approximate" % (", ".join(
+                            "%s %g mm" % (n, p) for n, p in xy), period))
+    return period, None
+
+
+def compare_args(runs, out, p, period, kinematics, title, harmonics=None):
     """Command line of shaketune_compare.py (the warm-up is left out)."""
     files = ["%s:%s" % (r["arm"], r["stdata"]) for r in runs
              if r["arm"] in ("off", "on") and r.get("stdata")]
@@ -103,7 +119,8 @@ def compare_args(runs, out, p, period, kinematics, title):
         "--accel", "%g" % p["ACCEL"], "--max-speed", "%g" % p["MAX_SPEED"],
         "--increment", "%g" % p["SPEED_INCREMENT"],
         "--period", "%.6g" % period, "--kinematics", kinematics,
-        "--title", title]
+        "--title", title] + (["--harmonics", ",".join(
+            "%d" % h for h in harmonics)] if harmonics else [])
 
 
 def sha256(path):
@@ -292,7 +309,9 @@ class ShakeTuneComparison:
         kin = (pc.meta() or {}).get("kinematics") or ""
         kinematics = "corexy" if kin in ("corexy", "limited_corexy") \
             else "cartesian"
-        period = next(iter(pc.steppers.values())).period()
+        period, note = compare_period(pc)
+        if note:
+            self.info(note)
         manifest = {"type": "shaketune", "session": self.session,
                     "command": CMD, "params": self.params,
                     "pairs": self.pairs, "warmup": bool(self.warmup),
@@ -312,7 +331,8 @@ class ShakeTuneComparison:
             self.info("manifest %s.json (no OFF/ON pair to compare)" % base)
             return
         args = compare_args(runs, base + "-compare", self.params, period,
-                            kinematics, socket.gethostname())
+                            kinematics, socket.gethostname(),
+                            pc.harmonics)
         log = os.path.join(pc.results_dir, "report.log")
         try:
             with open(log, "a") as fh:
