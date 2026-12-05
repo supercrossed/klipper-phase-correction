@@ -187,6 +187,14 @@ class Sequence(unittest.TestCase):
         self.assertEqual(gc.scripts, [])
         self.assertTrue(any("about 70 min" in x for x in g.lines), g.lines)
 
+    def test_refuses_on_full_disk(self):
+        run, pc, gc, g = self.make()
+        run.free_mb = lambda: 100.0
+        with self.assertRaises(Err) as e:
+            run.run()
+        self.assertIn("MB free", str(e.exception))
+        self.assertEqual(gc.scripts, [])
+
     def test_needs_raw_data(self):
         run, pc, gc, g = self.make(keep=False)
         with self.assertRaises(Err) as e:

@@ -25,6 +25,9 @@ common scale, the repeats and the split into "motor harmonics" and
 * A matching calibration: `PHASE_CORRECTION_STATUS` shows every motor
   active and no profile mismatch, no `FORCE=1`.
 * About an hour with nothing else on the printer.
+* Free disk space: about 300 MB plus 60 MB per run (the command checks
+  before every run). A full disk during a Shake&Tune recording shuts
+  Klipper down.
 
 ## Run it
 

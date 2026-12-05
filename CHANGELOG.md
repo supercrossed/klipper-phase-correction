@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* SHAKETUNE checks the free disk space before every run (300 MB + 60 MB
+  per remaining run) and writes its manifest atomically: on black2 a full
+  SD card shut Klipper down in the third run and left an empty manifest.
 * **VERIFY warns when the correction makes a harmonic worse**: a
   harmonic clearly larger with the correction than without (above 1.3x,
   by more than 0.2 um and two standard errors) means the motor's error

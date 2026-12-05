@@ -19,6 +19,7 @@ import json
 import logging
 import math
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -31,6 +32,11 @@ DEFAULT_RESULTS = "~/printer_data/config/ShakeTune_results"
 MIN_SPEED = 2.0               # Shake&Tune's lowest speed
 SPEED_OVERHEAD_S = 2.86       # per speed, both directions (black2, 5. 12.)
 FIND_TIMEOUT_S = 60.0         # the recording appears after the command
+# free disk space needed: Shake&Tune writes its measurement chunks and a
+# ~15 MB recording + PNG per run; a full disk shuts Klipper down mid-run
+# (black2, 5. 12. 2026)
+FREE_MB_BASE = 300.0
+FREE_MB_PER_RUN = 60.0
 PARAMS = (("SIZE", 100.0), ("Z_HEIGHT", 20.0), ("MAX_SPEED", 200.0),
           ("SPEED_INCREMENT", 2.0), ("ACCEL", 3000.0),
           ("TRAVEL_SPEED", 120.0))
@@ -140,6 +146,24 @@ class ShakeTuneComparison:
                                         or DEFAULT_RESULTS))
         self.folder = os.path.join(folder, "vibrations")
 
+    def free_mb(self):
+        path = self.folder
+        while path and not os.path.isdir(path):
+            path = os.path.dirname(path)
+        try:
+            return shutil.disk_usage(path or "/").free / 1e6
+        except OSError:
+            return None
+
+    def check_space(self, runs_left):
+        need = FREE_MB_BASE + FREE_MB_PER_RUN * runs_left
+        free = self.free_mb()
+        if free is not None and free < need:
+            raise self.gcmd.error(
+                "only %.0f MB free on the disk, %d run(s) need about %.0f "
+                "MB (Shake&Tune's recordings and temporary files): free "
+                "some space first" % (free, runs_left, need))
+
     def recordings(self):
         try:
             return set(f for f in os.listdir(self.folder)
@@ -176,6 +200,7 @@ class ShakeTuneComparison:
                       " ".join("%s=%g" % kv for kv in self.params.items())))
         if self.estimate_only:
             return
+        self.check_space(len(order))
         pc = self.pc
         was_enabled = pc.enabled
         runs = []
@@ -186,6 +211,7 @@ class ShakeTuneComparison:
                     self.info("Shake&Tune comparison stopped on request "
                               "after %d of %d runs" % (i, len(order)))
                     break
+                self.check_space(len(order) - i)
                 el = time.time() - t_start
                 pc.set_progress(mode="shaketune", stepper=arm, index=i + 1,
                                 total=len(order), elapsed=round(el, 1),
@@ -241,8 +267,15 @@ class ShakeTuneComparison:
                     "pairs": self.pairs, "warmup": bool(self.warmup),
                     "runs": runs, "kinematics": kinematics,
                     "period_mm": period, "meta": pc.meta()}
-        with open(base + ".json", "w") as fh:
-            json.dump(manifest, fh, indent=1)
+        tmp = base + ".json.tmp"
+        try:
+            with open(tmp, "w") as fh:
+                json.dump(manifest, fh, indent=1)
+            os.replace(tmp, base + ".json")
+        except OSError as e:
+            self.info("manifest NOT WRITTEN (%s); runs: %s" % (e, "; ".join(
+                "%s %s" % (r["arm"], r.get("stdata")) for r in runs)))
+            return
         compared = [r for r in runs if r["arm"] in ("off", "on")]
         if not ({"off", "on"} <= set(r["arm"] for r in compared)):
             self.info("manifest %s.json (no OFF/ON pair to compare)" % base)
