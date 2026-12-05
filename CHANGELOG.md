@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* "no usable calibration speed" now says why (the reason for the lowest
+  speed, e.g. the motor travel left around the centre) and what to change;
+  troubleshooting entry added.
 * **Shake&Tune comparison reads Wobblescope sessions** (folder or
   download `.zip`): the same OFF/ON summary on one scale, settings taken
   from the sessions, and with Wobblescope's angular resolution the

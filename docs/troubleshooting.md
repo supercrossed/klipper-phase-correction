@@ -141,6 +141,25 @@ Without motors_sync:
    that motor. Report anything else with the `verify-*.json` files (the
    rows keep the complex lock-in `z_h`).
 
+**"stepper_x: no usable calibration speed"**
+Every speed of the run was skipped (CALIBRATE, VERIFY and LIVE plan their
+strokes the same way); the message gives the reason for the lowest one,
+the console has a "skipping" line per speed. Usually there is not enough
+straight travel around the centre the strokes start from:
+
+* The centre is `calibration_center`, or `CENTER_X`/`CENTER_Y` of the
+  command; without them the first `probe_points` entry of
+  `[resonance_tester]`, else the middle of the axis limits. A probe point
+  near an edge leaves no room: set `calibration_center` to the middle of
+  the bed.
+* `calibration_margin` (default 10 mm) is kept from the axis limits on
+  both sides. Each stroke of a CoreXY motor runs diagonally, so the room
+  in X and in Y both count.
+* Very low `ACCEL=` / `calibration_accel` makes the ramps long.
+
+If the reason is the speed ("toolhead speed ... > max_velocity"), lower
+the speeds or raise `MAX_SPEED=` / `max_velocity`.
+
 **"stepper_x: skipping 280 mm/s - ..."**
 That speed does not fit: either the toolhead speed is above `MAX_SPEED` /
 `max_velocity`, or there is not enough travel on this bed. For travel:

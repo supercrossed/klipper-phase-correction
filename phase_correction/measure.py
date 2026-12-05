@@ -654,7 +654,14 @@ class Runner:
                      2.0 * half - ramp)
         if cruise < MIN_PERIODS_HARD * m.period or \
                 cruise / v < MIN_CRUISE_TIME:
-            return None, "not enough travel on this bed (raise ACCEL)"
+            need = ramp + max(MIN_PERIODS_HARD * m.period,
+                              MIN_CRUISE_TIME * v)
+            return None, (
+                "not enough travel on this bed: %.0f mm of motor travel "
+                "around the centre X%.0f Y%.0f (axis limits minus "
+                "calibration_margin %.0f), %.0f mm needed" % (
+                    max(2.0 * half, 0.0), center[0], center[1], margin,
+                    need))
         return ramp + cruise, None
 
     def begin(self):
@@ -953,15 +960,28 @@ class Runner:
             speeds = sorted(given)
         else:
             speeds = default_speeds(m.period, default_fe)
-        out = []
+        out, whys = [], []
         for v in speeds:
             delta, why = self.plan(m, v)
             if delta is None:
                 self.info("%s: skipping %.0f mm/s - %s" % (m.name, v, why))
+                whys.append(why)
                 continue
             out.append((v, delta))
         if not out:
-            raise self.gcmd.error("%s: no usable calibration speed" % m.name)
+            first = whys[0] if whys else "no speeds given"
+            hint = ("move the centre away from the edge (calibration_center "
+                    "or CENTER_X=/CENTER_Y=; without them the first "
+                    "[resonance_tester] probe_points entry is used), lower "
+                    "calibration_margin or raise ACCEL="
+                    if first.startswith("not enough travel") else
+                    "lower the speeds or raise MAX_SPEED= / max_velocity")
+            raise self.gcmd.error(
+                "%s: no usable calibration speed - all %d speeds skipped, "
+                "the lowest one (%.0f mm/s) because: %s. Fix: %s "
+                "(docs/troubleshooting.md)" % (
+                    m.name, len(speeds), speeds[0] if speeds else 0, first,
+                    hint))
         return out
 
     def write_json(self, prefix, data):
