@@ -94,6 +94,24 @@ and where that comes from; see [hardware.md](hardware.md#accelerometers).
 `calibration_center` or `CENTER_X`/`CENTER_Y` lies outside the axis limits
 minus `calibration_margin`.
 
+**"WARNING stepper a0 + stepper a1: the correction (on) makes H1 at ... worse than off"**
+VERIFY found a harmonic that is clearly larger with the correction than
+without it: the motor's own error at that harmonic is no longer what was
+calibrated, so the table adds a wrong correction instead of cancelling.
+Seen on a printer with two motors per belt (Phoenix, pair a, 5. 12.
+2026): after one of three Klipper restarts H1 without correction dropped
+to about a quarter at the same phase and the response at 60-160 Hz by
+almost half, H1 with correction rose from 0.2-0.6 to 0.9-2.4 um. The next
+restart and G28 brought back the calibrated state (-93 %). The likely
+cause is how the two motors of the pair settle against each other when
+they are enabled. What to do:
+
+1. `FIRMWARE_RESTART` (or restart Klipper), `G28`, and
+   `PHASE_CORRECTION_VERIFY STEPPER=<motor> SPEEDS=20,30,40` again.
+2. If the warning stays, recalibrate that motor.
+3. If it comes and goes with restarts, report it with both `verify-*.json`
+   files (the rows keep the complex lock-in `z_h` for this).
+
 **"stepper_x: skipping 280 mm/s - ..."**
 That speed does not fit: either the toolhead speed is above `MAX_SPEED` /
 `max_velocity`, or there is not enough travel on this bed. For travel:

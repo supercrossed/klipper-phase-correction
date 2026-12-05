@@ -77,5 +77,26 @@ class Sweep(unittest.TestCase):
         self.assertAlmostEqual(top[0]["off"], 3.0)
 
 
+    def test_worse_harmonics(self):
+        rows = []
+        # Phoenix pair a after a bad restart (5. 12. 2026), 3 repeats x 2
+        # directions: H1 raised by the correction, H2 lowered
+        for arm, h1, h2 in (("off", [0.6, 0.7, 0.5, 0.65, 0.7, 0.6],
+                             [15.0] * 6),
+                            ("on", [1.2, 1.3, 1.1, 1.25, 1.3, 1.3],
+                             [0.9] * 6)):
+            for i in range(6):
+                rows.append({"stepper": "a", "arm": arm, "speed": 20.0,
+                             "dir": 1 if i % 2 else -1, "out_of_band": [],
+                             "disp_h": {1: h1[i], 2: h2[i]}})
+        w = verify.worse_harmonics(rows, "a", [20.0], [1, 2], "off", "on")
+        self.assertEqual([(c["speed"], c["h"]) for c in w], [(20.0, 1)])
+        # small absolute change: not flagged
+        for r in rows:
+            r["disp_h"][1] *= 0.1
+        self.assertEqual(verify.worse_harmonics(rows, "a", [20.0], [1, 2],
+                                                "off", "on"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

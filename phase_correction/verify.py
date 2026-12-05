@@ -40,6 +40,10 @@ MAX_ARMS = 5
 SWEEP_FE = (20.0, 150.0, 2.5)
 SWEEP_MAX = 200           # speeds
 SWEEP_TOP = 3             # largest residuals listed per motor
+# a harmonic the correction makes worse: arm mean above WORSE_RATIO x the
+# reference mean, by more than WORSE_MIN_UM and 2 standard errors
+WORSE_RATIO = 1.3
+WORSE_MIN_UM = 0.2
 ZERO_MAG = 1e-5        # rad, "zero" arm: wrapper attached, no correction
 
 
@@ -394,6 +398,12 @@ class Verification(Runner):
                                 "stepper": name, "rep": rep, "speed": v,
                                 "dir": sgn, "arm": arm,
                                 "disp_h": dh,
+                                # complex lock-in (acceleration, leader's
+                                # angle): tells a changed motor error from
+                                # a changed mechanical response afterwards
+                                "z_h": {h: [round(z[h].real, 6),
+                                            round(z[h].imag, 6)]
+                                        for h in hs if m.measurable(h, v)},
                                 "disp_harm": math.sqrt(sum(
                                     x * x for x in dh.values())),
                                 "disp_band": self.band_disp_um(f, disp),
@@ -488,6 +498,33 @@ class Verification(Runner):
                                  % (c["speed"], c["off_um"], c["on_um"],
                                     pct(c["change"]), pct(c["ci"][0]),
                                     pct(c["ci"][1])))
+        worse = {}
+        for name in self.leaders:
+            speeds = [v for v, _ in plans[name]]
+            for arm in arms[1:]:
+                w = worse_harmonics(rows, name, speeds, list(pc.harmonics),
+                                    ref, arm)
+                if not w:
+                    continue
+                worse.setdefault(arm, {})[name] = w
+                byh = {}
+                for c in w:
+                    byh.setdefault(c["h"], []).append(c)
+                lines.append(
+                    "WARNING %s: the correction (%s) makes %s worse than %s "
+                    "- the motor's error changed since the calibration "
+                    "(after a restart or homing on some printers; "
+                    "docs/troubleshooting.md). Check again after a "
+                    "restart, then recalibrate this motor."
+                    % (self.motors[name].label, arm, "; ".join(
+                        "H%d at %s%s" % (h, ", ".join(
+                            "%g mm/s %.2f -> %.2f um" % (
+                                c["speed"], c["ref_um"], c["arm_um"])
+                            for c in sorted(cs, key=lambda c: c["ref_um"]
+                                            - c["arm_um"])[:4]),
+                            " and %d more speeds" % (len(cs) - 4)
+                            if len(cs) > 4 else "")
+                        for h, cs in sorted(byh.items())), ref))
         sweep = {}
         if self.sweep:
             for name in self.leaders:
@@ -533,6 +570,7 @@ class Verification(Runner):
                           if self.motors[n].where()},
                 "repeats": self.repeats, "arms": arms, "reference": ref,
                 "sweep": sweep or None,
+                "worse": worse or None,
                 "by_arm": by_arm})
             lines.append("report %s (+ .png)" % path)
         except self.printer.command_error as e:
@@ -576,6 +614,37 @@ def table_knots(tables):
                 if p[1] > 0:
                     out.add(round(float(p[0]), 2))
     return sorted(out)
+
+
+def worse_harmonics(rows, name, speeds, hs, ref, arm):
+    """(speed, harmonic) cells where arm is clearly above ref: the mean
+    over repeats and directions above WORSE_RATIO x ref, by more than
+    WORSE_MIN_UM and two standard errors of the difference.  A correction
+    that raises a harmonic no longer matches the motor's error."""
+    out = []
+    for v in speeds:
+        for h in hs:
+            vals = {}
+            for r in rows:
+                if r["stepper"] != name or r["speed"] != v or \
+                        r["arm"] not in (ref, arm) or \
+                        h in r.get("out_of_band", ()):
+                    continue
+                x = r["disp_h"].get(h, r["disp_h"].get(str(h)))
+                if x is not None:
+                    vals.setdefault(r["arm"], []).append(float(x))
+            a, b = vals.get(ref, []), vals.get(arm, [])
+            if len(a) < 2 or len(b) < 2:
+                continue
+            ma, mb = sum(a) / len(a), sum(b) / len(b)
+            va = sum((x - ma) ** 2 for x in a) / (len(a) - 1)
+            vb = sum((x - mb) ** 2 for x in b) / (len(b) - 1)
+            se = math.sqrt(va / len(a) + vb / len(b))
+            if mb > WORSE_RATIO * ma and mb - ma > max(WORSE_MIN_UM,
+                                                       2.0 * se):
+                out.append({"speed": v, "h": h, "ref_um": round(ma, 3),
+                            "arm_um": round(mb, 3)})
+    return out
 
 
 def top_residuals(cur, ref, arm, n=SWEEP_TOP):
