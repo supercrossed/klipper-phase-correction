@@ -267,7 +267,9 @@ point in ten, which is the case `auto` avoids.
 * moves along each motor's direction (`diag`) and along X and Y (`axes`,
   where on CoreXY both belts turn, one of them reversed in Y moves);
   `POSITIONS=2` repeats the axis moves a fraction of a millimetre further
-  along the other axis, which changes the phase between the motors;
+  along the other axis, which changes the phase between the motors (the
+  shift is chosen so every harmonic gets a large phase change: 0.13 mm,
+  120° at H1/H2/H4/H8, on a 0.8 mm period);
 * every turning motor is probed on its own while the others hold their
   corrections; all three accelerometer axes are read and the response
   model has a conjugate term, so a reversed motor needs no special case;

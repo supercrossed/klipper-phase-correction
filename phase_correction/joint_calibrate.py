@@ -40,7 +40,30 @@ def _unit(x, y):
     return (x / n, y / n)
 
 
-def plan_moves(r, kinds, positions, hmax):
+def second_offset(rows, sense, axis, period, hs):
+    """Shift (mm) of the second position along 'axis' for a move whose
+    turning motors are sense [(stepper, +-1)].  Moving the centre by d
+    changes the phase between motors n and m (in the move's common angle)
+    by h * 2 pi * (s_n row_n - s_m row_m)[axis] * d / period; the two
+    positions separate them best when that difference stays far from 0 and
+    2 pi for every harmonic.  -> the smallest d that maximises the worst
+    harmonic's |sin(diff / 2)| (P/6 for CoreXY / the hybrid with H1, H2,
+    H4, H8: 120 deg at each)."""
+    k = [s * rows[n][axis] for n, s in sense]
+    spread = max(k) - min(k)
+    if spread < 1e-9:
+        return None
+    best, out = -1.0, None
+    for j in range(1, 97):              # d in (0, P/2]
+        d = period * j / 192.0
+        score = min(abs(math.sin(math.pi * h * spread * d / period))
+                    for h in hs)
+        if score > best + 1e-9:
+            best, out = score, d
+    return out
+
+
+def plan_moves(r, kinds, positions, hs):
     """The moves of a joint calibration / move verification for Runner r
     (after check_ready): [{name, m (Motor along the move, reference
     angle), turning [(stepper, sense)], center, diag}].
@@ -106,10 +129,8 @@ def plan_moves(r, kinds, positions, hmax):
         centers = [np.array(c0, dtype=float)]
         if positions > 1 and name in ("X", "Y") and len(turning) > 1:
             c2 = centers[0].copy()
-            # shifts the phase between the motors by ~90 deg at the
-            # highest harmonic
             i = 1 if name == "X" else 0
-            c2[i] += base.period / (4.0 * hmax)
+            c2[i] += second_offset(rows, sense, i, base.period, hs) or 0.0
             lo, hi = base.limits or r.limits
             margin = r.cfg["margin"]
             if lo[i] + margin <= c2[i] <= hi[i] - margin:
@@ -150,8 +171,7 @@ class JointCalibration(Calibration):
             if self.positions == 2:
                 self.info("joint: motors that only turn together - "
                           "POSITIONS=2 (POSITIONS=1 to override)")
-        return plan_moves(self, self.tests_kinds, self.positions,
-                          max(self.hs))
+        return plan_moves(self, self.tests_kinds, self.positions, self.hs)
 
     def ties(self):
         """Same-sense motors of one group: equal tables (joint.solve)."""

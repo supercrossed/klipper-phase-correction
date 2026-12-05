@@ -326,7 +326,7 @@ class Verification(Runner):
         motors (keys "move X", "move Y"); each is measured against its
         reference motor's angle, every turning motor with its own tables."""
         from .joint_calibrate import plan_moves
-        tests = plan_moves(self, {"axes"}, 1, max(self.pc.harmonics))
+        tests = plan_moves(self, {"axes"}, 1, list(self.pc.harmonics))
         motors = {}
         for t in tests:
             m = t["m"]

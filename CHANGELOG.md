@@ -7,6 +7,11 @@
   is measured in joint moves.
 * Tests: the four-motor hybrid (also `inverted: true`) through the real
   setup, move plan and move verification.
+* `JOINT=1 POSITIONS=2`: the second position is shifted so the motors'
+  relative phase changes a lot at every harmonic (0.13 mm, 120° at H1, H2,
+  H4 and H8 on a 0.8 mm period). It was 0.025 mm, only 22.5° at H1, which
+  left the two X motors of a four-motor hybrid poorly separated at H1
+  (two independent analyses; simulated worst case about 5x better).
 * `JOINT=1` on machines where motors only turn together uses
   `POSITIONS=2` unless `POSITIONS=` is given (with one position the two X
   motors of a four-motor hybrid are only partly separable).

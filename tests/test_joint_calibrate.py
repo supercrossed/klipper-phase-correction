@@ -8,6 +8,7 @@ turning stepper adds G_s * L(e_s,d + c_s), L linear or antilinear
     python -m unittest discover tests
 """
 import cmath
+import math
 import os
 import sys
 import unittest
@@ -303,7 +304,7 @@ class Plan(unittest.TestCase):
                          {"stepper_x": 1, "stepper_x1": 1})
         # the second position moves the other axis by a fraction of a period
         self.assertAlmostEqual(tests["X @2"]["center"][1] - 150.0,
-                               0.8 / 32.0)
+                               0.8 / 6.0)
         # motor speed = commanded speed: X move at 1 mm per motor mm
         self.assertAlmostEqual(tests["X"]["m"].un, 1.0)
         self.assertAlmostEqual(tests["diag stepper_x"]["m"].un, 0.5 ** 0.5)
@@ -329,9 +330,24 @@ class Plan(unittest.TestCase):
         # stepper_x is -1 mm of Y
         np.testing.assert_allclose(tests["Y"]["m"].u, [0, -1, 0])
         self.assertAlmostEqual(tests["X @2"]["center"][1] - 150.0,
-                               0.8 / 32.0)
+                               0.8 / 6.0)
         self.assertAlmostEqual(tests["Y @2"]["center"][0] - 150.0,
-                               0.8 / 32.0)
+                               0.8 / 6.0)
+
+    def test_second_offset(self):
+        # X move of the hybrid, shifted along Y: x (row y -1) and x1 (+1)
+        # separate by 2 d; P/6 puts them 120 deg apart at H1, H2, H4, H8
+        rows = {"stepper_x": (1, -1, 0), "stepper_x1": (1, 1, 0)}
+        sense = [("stepper_x", 1), ("stepper_x1", 1)]
+        d = jc.second_offset(rows, sense, 1, 0.8, [1, 2, 4, 8])
+        self.assertAlmostEqual(d, 0.8 / 6.0)
+        for h in (1, 2, 4, 8):
+            ang = math.degrees(2 * math.pi * h * 2 * d / 0.8) % 360
+            self.assertAlmostEqual(min(ang, 360 - ang), 120.0)
+        # nothing to separate along that axis
+        self.assertIsNone(jc.second_offset(
+            {"a": (1, 0, 0), "b": (1, 0, 0)}, [("a", 1), ("b", 1)], 1, 0.8,
+            [1, 2]))
 
     def test_move_vector(self):
         rows = {"stepper_x": (1, -1, 0), "stepper_y": (0, 1, 0),

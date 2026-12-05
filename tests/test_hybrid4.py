@@ -195,7 +195,7 @@ class Setup(unittest.TestCase):
             for t in tests.values():
                 self.assertAlmostEqual(t["m"].un, 1.0)
             self.assertAlmostEqual(tests["X @2"]["center"][1] - 150.0,
-                                   0.8 / 32.0)
+                                   0.8 / 6.0)
 
     def test_default_positions(self):
         # no POSITIONS given: 2 on the hybrid (x / x1 need the second
