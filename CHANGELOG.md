@@ -13,6 +13,9 @@
   carriages in COPY mode; a hybrid CoreXY IDEX then has the motor layout
   of the four-motor hybrid). `JOINT=1` no longer refuses `[dual_carriage]`
   outright.
+* Panel: speed labels on the x axis no longer run into each other on
+  charts with many speeds (sweeps); rounder speeds are labelled first.
+  Suggested by a tester.
 
 ## 0.13.0-beta.1 (2026-12-05)
 

@@ -633,6 +633,23 @@ document.addEventListener("toggle", e => {
 let resizeT;
 new ResizeObserver(() => { clearTimeout(resizeT); resizeT = setTimeout(drawAll, 60); }).observe(document.body);
 
+// x tick labels that fit side by side: [{x (px), text}] -> the ones to draw.
+// Rounder numbers win (100 before 50 before 20...), so a sweep with dozens of
+// speeds shows 20, 50, 100, 200 instead of overlapping "161820...".
+function fitLabels(items) {
+  const round = t => {
+    const n = Math.abs(Number(t));
+    if (!isFinite(n) || n === 0) return 0;
+    for (const d of [1000, 500, 200, 100, 50, 20, 10, 5, 2, 1]) if (Math.abs(n / d - Math.round(n / d)) < 1e-9) return d;
+    return 0;
+  };
+  const half = t => String(t).length * 3.4 + 4;       // 11px tabular figures + gap
+  const order = items.map((it, i) => ({ ...it, i, r: round(it.text) })).sort((a, b) => b.r - a.r || a.i - b.i);
+  const kept = [];
+  for (const it of order)
+    if (kept.every(k => Math.abs(k.x - it.x) >= half(k.text) + half(it.text))) kept.push(it);
+  return kept.sort((a, b) => a.i - b.i);
+}
 function axes(sx, sy, xs, ys, w, h, m, spec) {
   let g = "";
   for (const y of ys) {
@@ -640,10 +657,8 @@ function axes(sx, sy, xs, ys, w, h, m, spec) {
     g += `<line x1="${m.l}" x2="${w - m.r}" y1="${p}" y2="${p}" stroke="var(--grid)"/>`;
     g += `<text x="${m.l - 6}" y="${p + 3.5}" text-anchor="end">${spec.yFmt ? spec.yFmt(y) : tickFmt(y)}</text>`;
   }
-  for (const x of xs) {
-    const p = sx(x);
-    g += `<text x="${p}" y="${h - m.b + 15}" text-anchor="middle">${spec.xFmt ? spec.xFmt(x) : tickFmt(x)}</text>`;
-  }
+  for (const t of fitLabels(xs.map(x => ({ x: sx(x), text: spec.xFmt ? spec.xFmt(x) : tickFmt(x) }))))
+    g += `<text x="${t.x}" y="${h - m.b + 15}" text-anchor="middle">${t.text}</text>`;
   g += `<line x1="${m.l}" x2="${w - m.r}" y1="${h - m.b}" y2="${h - m.b}" stroke="var(--axis)"/>`;
   if (spec.xLabel) g += `<text x="${(m.l + w - m.r) / 2}" y="${h - 4}" text-anchor="middle">${esc(spec.xLabel)}</text>`;
   if (spec.yLabel) g += `<text transform="translate(11 ${(m.t + h - m.b) / 2}) rotate(-90)" text-anchor="middle">${esc(spec.yLabel)}</text>`;
@@ -716,9 +731,10 @@ function drawBars(spec, w, h, id) {
   }
   const ns = spec.series.length, gap = 2, inner = Math.min(bw * 0.78, 26 * ns);
   const each = (inner - gap * (ns - 1)) / ns;
+  for (const t of fitLabels(cats.map((c, i) => ({ x: m.l + bw * (i + 0.5), text: String(c) }))))
+    g += `<text x="${t.x}" y="${h - m.b + 15}" text-anchor="middle">${esc(t.text)}</text>`;
   cats.forEach((c, i) => {
     const cx = m.l + bw * (i + 0.5);
-    g += `<text x="${cx}" y="${h - m.b + 15}" text-anchor="middle">${esc(c)}</text>`;
     spec.series.forEach((s, k) => {
       const v = s.values[i]; if (!v || v.y == null) return;
       const x = cx - inner / 2 + k * (each + gap);
