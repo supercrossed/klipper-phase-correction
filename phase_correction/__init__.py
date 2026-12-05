@@ -189,6 +189,7 @@ class PhaseCorrection:
         self._watching = False
         self.broken = None            # set when the plugin must stay off
         self.calibrating = None       # leader of the group calibrated
+        self.step_history = "last-edge"   # core.history_convention()
         self.calibrating_members = set()   # its members (probes attached)
         self.toolhead = None
         self.steppers = {}
@@ -220,7 +221,12 @@ class PhaseCorrection:
         self.printer.register_event_handler("stepper:sync_mcu_position",
                                             self._sync_mcu_position)
         self.homing_moves = 0
-        for ev, cb in (("homing:homing_move_begin", self._homing_move_begin),
+        # a whole rail homing (home_rails_begin..end): the retract between
+        # the homing moves is an ordinary move, on Kalico still at the
+        # homing current - not what the correction was calibrated for
+        self.homing_rails = False
+        for ev, cb in (("homing:home_rails_begin", self._home_rails_begin),
+                       ("homing:homing_move_begin", self._homing_move_begin),
                        ("homing:homing_move_end", self._homing_move_end),
                        ("homing:home_rails_end", self._homing_reset),
                        ("gcode:command_error", self._homing_reset)):
@@ -398,6 +404,7 @@ class PhaseCorrection:
         if self.printer.lookup_object("motion_queuing", None) is None:
             raise self.printer.config_error(
                 "phase_correction: unsupported firmware (no motion_queuing)")
+        self.step_history = core.history_convention(flib)
         for n in self.names:
             if n not in kin:
                 raise self.printer.config_error(
@@ -568,20 +575,34 @@ class PhaseCorrection:
         plots.plot_missing(self.results_dir)
         return self.reactor.NEVER
 
-    def _homing_move_begin(self, hmove):
-        if not self.homing_moves and any(
+    def homing_muted(self):
+        """Correction muted: a homing / probing move or a rail homing."""
+        return bool(self.homing_moves or self.homing_rails)
+
+    def _flush_before_mute(self):
+        if not self.homing_muted() and any(
                 st.attached for st in self.steppers.values()):
             # generate everything queued so far with the correction: the
             # step generation then stands at the end of the last move
             # (speed 0, shift 0), where muting changes nothing
             self.toolhead.flush_step_generation()
+
+    def _home_rails_begin(self, *args):
+        self._flush_before_mute()
+        self.homing_rails = True
+
+    def _homing_move_begin(self, hmove):
+        self._flush_before_mute()
         self.homing_moves += 1
 
     def _homing_move_end(self, hmove):
         self.homing_moves = max(0, self.homing_moves - 1)
 
     def _homing_reset(self, *args):
+        # home_rails_end (Kalico main: also after a failure) and every
+        # command error (a failed homing on older Kalico / Klipper)
         self.homing_moves = 0
+        self.homing_rails = False
 
     def _sync_mcu_position(self, stepper):
         st = self.steppers.get(stepper.get_name())
@@ -642,7 +663,7 @@ class PhaseCorrection:
         """Nothing queued or moving and no print running or paused: the
         moment the correction may be attached or detached without a jump
         (a flush then starts every motor from rest)."""
-        if self.is_printing() or self.homing_moves or \
+        if self.is_printing() or self.homing_muted() or \
                 self.progress is not None or self.background is not None \
                 or self.calibrating is not None:
             return False
@@ -1555,6 +1576,7 @@ class PhaseCorrection:
                 "plugin": VERSION,
                 "software": args.get("software_version"),
                 "firmware": core.FIRMWARE,
+                "step_history": self.step_history,
                 "kinematics": kin, "harmonics": self.harmonics,
                 "steppers": steppers}
 

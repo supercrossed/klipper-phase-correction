@@ -40,10 +40,24 @@ class Pick(unittest.TestCase):
                          "adxl345 toolhead")
         self.assertEqual(accel.from_resonance_tester(
             [("xy", "adxl345")], "y"), "adxl345")
+        # Kalico accel_chips: one ("xy", chip) per entry - the first wins,
+        # the source says which others were possible
+        rt = [("xy", "adxl345 bed"), ("xy", "adxl345 toolhead")]
+        chip, source = accel.pick("stepper_x", "xy", [], rt, PRESENT)
+        self.assertEqual(chip, "adxl345 bed")
+        self.assertEqual(source, "[resonance_tester], also possible: "
+                                 "adxl345 toolhead")
+        self.assertTrue(accel.ambiguous(source))
+        self.assertFalse(accel.ambiguous("accel_chip (panel)"))
 
     def test_fallbacks(self):
-        self.assertEqual(accel.pick("stepper_x", "x", [], [], PRESENT),
-                         ("adxl345 bed", "first accelerometer in the config"))
+        chip, source = accel.pick("stepper_x", "x", [], [], PRESENT)
+        self.assertEqual(chip, PRESENT[0])
+        self.assertTrue(source.startswith("first accelerometer in the "
+                                          "config, also present: "))
+        self.assertTrue(accel.ambiguous(source))
+        self.assertEqual(accel.pick("stepper_x", "x", [], [], PRESENT[:1]),
+                         (PRESENT[0], "first accelerometer in the config"))
         self.assertEqual(accel.pick("stepper_x", "x", [], [], []),
                          (None, "none found"))
 

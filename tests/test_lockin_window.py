@@ -64,5 +64,73 @@ class Window(unittest.TestCase):
         self.assertGreater(abs(rect - z[1]), 10.0)    # it did before
 
 
+
+@unittest.skipIf(np is None, "numpy needed")
+class StepHistory(unittest.TestCase):
+    """Kalico bleeding-edge reports the nearest step, mainline the last one
+    emitted (tests/history_probe.py); past_positions() gives the last one
+    on both."""
+
+    class Stepper:
+        def __init__(self, nearest, interval=1e-4, sdir=1):
+            self.nearest, self.i, self.sdir = nearest, interval, sdir
+
+        def get_step_dist(self):
+            return 0.003125
+
+        def get_past_mcu_position(self, t):
+            k = t / self.i                  # steps at 0, i, 2i, ...
+            n = int(np.floor(k + 0.5)) if self.nearest else int(np.floor(k))
+            return self.sdir * (n + 1)
+
+    def test_both_conventions_give_the_last_step(self):
+        v = 0.003125 / 1e-4                 # motor mm/s: a step per 100 us
+        t = 0.0101037 + np.arange(977) * 1.0031e-5    # off the step grid
+        for sdir in (1, -1):
+            last = measure.past_positions(self.Stepper(False, sdir=sdir), t,
+                                          v, "last-edge")
+            raw = measure.past_positions(self.Stepper(True, sdir=sdir), t,
+                                         v, "last-edge")
+            fixed = measure.past_positions(self.Stepper(True, sdir=sdir), t,
+                                           v, "nearest-edge")
+            self.assertGreater(np.mean(raw != last), 0.4)    # half ahead
+            np.testing.assert_array_equal(fixed, last)
+
+
+@unittest.skipIf(np is None, "numpy needed")
+class AccelIntegrity(unittest.TestCase):
+    """Kalico review: a non-critical accelerometer MCU that drops out, and
+    lost samples."""
+
+    def test_accel_mcu(self):
+        class Mcu:
+            is_non_critical = True
+            non_critical_disconnected = False
+
+            def get_name(self):
+                return "toolboard"
+
+        class Chip:
+            pass
+        chip = Chip()
+        self.assertIsNone(measure.accel_mcu(chip))      # Klipper: none
+        chip.mcu = Mcu()
+        self.assertIs(measure.accel_mcu(chip), chip.mcu)
+        self.assertFalse(measure.mcu_down(chip.mcu))
+        chip.mcu._reconnecting = True
+        self.assertTrue(measure.mcu_down(chip.mcu))
+        chip.mcu.is_non_critical = False
+        self.assertIsNone(measure.accel_mcu(chip))
+
+    def test_sample_gap(self):
+        t = np.arange(0.0, 1.0, 1 / 3200.0)
+        gap, med = measure.sample_gap(t, 0.1, 0.9)
+        self.assertAlmostEqual(med, 1 / 3200.0)
+        self.assertLess(gap, 2 * med)
+        t = np.concatenate([t[:1000], t[1100:]])     # 31 ms lost
+        gap, med = measure.sample_gap(t, 0.1, 0.9)
+        self.assertGreater(gap, 0.03)
+        self.assertEqual(measure.sample_gap(t, 2.0, 3.0), (0.0, 0.0))
+
 if __name__ == "__main__":
     unittest.main()

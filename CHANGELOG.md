@@ -1,4 +1,25 @@
 # Changelog
+* **Kalico bleeding-edge: the electrical angle of the accelerometer
+  samples.** Its step history (`get_past_mcu_position`) reports the
+  nearest step, not the last one emitted (mainline Klipper and Kalico
+  main), so the measured angle ran up to one microstep ahead (45° at H8
+  with 16 microsteps). The plugin detects that tree and reads half a step
+  interval earlier; the report's `meta.step_history` says which
+  convention was used. A nightly check builds each firmware tree's step
+  history and compares it with the plugin's assumption. (The calibration
+  itself is a ratio of two readings in the same frame and was not biased;
+  LUT calibration and raw-data comparisons across firmwares were.)
+* **Homing: the correction stays muted for the whole rail homing**, also
+  for the retract between the homing moves (an ordinary move, on Kalico at
+  the homing current); any error ends it.
+* **Accelerometer choice and data:**
+  * when the chip is picked automatically and several were possible
+    (Kalico's `[resonance_tester] accel_chips`, or several accelerometers
+    in the config), the console and the panel say that the config order
+    decided and which others were possible;
+  * a stroke during which a non-critical accelerometer MCU (Kalico) drops
+    out or reconnects is refused;
+  * a console note when the accelerometer lost samples during a stroke.
 
 ## 0.13.0-beta.4 (2026-12-05)
 

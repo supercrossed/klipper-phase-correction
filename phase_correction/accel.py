@@ -43,18 +43,46 @@ def from_resonance_tester(rt_names, axis):
     return None
 
 
+def rt_candidates(rt_names, axis):
+    """Every [resonance_tester] chip that could measure a motor moving
+    along axis (from_resonance_tester() takes the first)."""
+    out = []
+    for chip_axis, chip in rt_names:
+        if (chip_axis == "xy" or chip_axis == axis
+                or any(a in chip_axis for a in axis)) and chip not in out:
+            out.append(chip)
+    return out
+
+
+AUTO = ("[resonance_tester]", "first accelerometer in the config")
+
+
 def pick(name, axis, choices, rt_names, present):
     """-> (chip or None, where it comes from).  choices: [(value, source)]
-    in order of precedence (command / settings, per motor before all)."""
+    in order of precedence (command / settings, per motor before all).
+    When the choice was automatic and other chips were possible too, the
+    source names them (the order in the config decided: Kalico's
+    [resonance_tester] accel_chips can list the toolhead, the bed and the
+    frame)."""
     for value, source in choices:
         if value:
             return value, source
     chip = from_resonance_tester(rt_names, axis)
     if chip:
-        return chip, "[resonance_tester]"
+        others = [c for c in rt_candidates(rt_names, axis) if c != chip]
+        return chip, AUTO[0] + (", also possible: %s" % ", ".join(others)
+                                if others else "")
     for chip in present:
-        return chip, "first accelerometer in the config"
+        others = [c for c in present if c != chip]
+        return chip, AUTO[1] + (", also present: %s" % ", ".join(others)
+                                if others else "")
     return None, "none found"
+
+
+def ambiguous(source):
+    """An automatic choice among several chips (pick())."""
+    return isinstance(source, str) and source.startswith(AUTO) \
+        and ", also " in source
 
 
 def motor_axis(u):

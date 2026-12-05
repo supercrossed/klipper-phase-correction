@@ -299,7 +299,7 @@ class CorrectedStepper:
         if params != self.pushed:
             self.plib.phase_sk_set_params(self.wrapper, *params)
             self.pushed = params
-        mute = 1 if self.pc.homing_moves else 0
+        mute = 1 if self.pc.homing_muted() else 0
         if mute != self.pushed_mute:
             self.plib.phase_sk_set_mute(self.wrapper, mute)
             self.pushed_mute = mute

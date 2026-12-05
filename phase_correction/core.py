@@ -117,6 +117,21 @@ def get_ffi():
     return _cache
 
 
+def history_convention(flib):
+    """Which step the firmware's step history (get_past_mcu_position)
+    reports between two emitted steps: "last-edge" (the last step already
+    emitted: mainline Klipper, Kalico main) or "nearest-edge" (up to the
+    next step: Kalico bleeding-edge-v2, the tree with the high-precision
+    step compression - its history reader rounds to the nearest step for
+    every packet).  Checked against the real sources by
+    tests/history_probe.py (nightly)."""
+    try:
+        getattr(flib, "stepcompress_hp_enable")
+    except AttributeError:
+        return "last-edge"
+    return "nearest-edge"
+
+
 def _remove_stale(keep):
     """Delete helpers of older sources/headers (each update through
     Moonraker would leave one).  Another firmware sharing this checkout

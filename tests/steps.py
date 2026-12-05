@@ -20,6 +20,11 @@ def steps(dump):
     Kalico and Klipper)."""
     st, clk, d, pin = {}, {}, {}, {}
     for line in dump.splitlines():
+        if re.match(r"\s*(?:\S+\s+)?queue_step_hp ", line):
+            # Kalico bleeding-edge high-precision packets (add2, shift):
+            # not decoded - a comparison without them would be wrong
+            raise SystemExit("queue_step_hp packets in the dump: the decoder "
+                             "does not handle high_precision_step_compress")
         m = re.match(r"\s*(?:\S+\s+)?(queue_step|set_next_step_dir|"
                      r"reset_step_clock|config_stepper) (.*)", line)
         if not m:

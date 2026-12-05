@@ -10,6 +10,8 @@
 #   2. the import / C wrapper build (klippy loads the plugin in batch mode)
 #   3. run_platform.sh: correction ON vs OFF on both trees (step counts kept,
 #      correction effective and of the same size, stock == stock)
+#   4. history_probe.py: the step history convention of each tree matches
+#      what core.history_convention() assumes for it
 #
 #   tests/nightly.sh                 # run now
 #   CACHE=~/pc-nightly tests/nightly.sh
@@ -111,6 +113,10 @@ if [ $FAILED -eq 0 ]; then
     # surface plugin errors from the batch logs (layout check, API changes)
     grep -h "phase_correction" "$CACHE"/work/*.log 2>/dev/null |
         grep -iE "error|fatal|disabled|mismatch|traceback" | sort -u | head -20
+    echo "== step history convention"
+    for tree in "$CACHE/klipper" "$CACHE/kalico"; do
+        "$PY" "$T/history_probe.py" --check "$tree" || FAILED=1
+    done
 fi
 
 RES=$([ $FAILED -eq 0 ] && echo OK || echo FAIL)

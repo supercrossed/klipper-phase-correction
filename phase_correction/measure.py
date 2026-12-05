@@ -157,6 +157,43 @@ def parse_speeds(gcmd, key, cfg_value):
     return vals
 
 
+def accel_mcu(chip):
+    """The accelerometer's MCU when it may drop out and come back (Kalico
+    is_non_critical), else None."""
+    mcu = getattr(chip, "mcu", None) or getattr(chip, "_mcu", None)
+    return mcu if getattr(mcu, "is_non_critical", False) else None
+
+
+def mcu_down(mcu):
+    return bool(getattr(mcu, "non_critical_disconnected", False)
+                or getattr(mcu, "_reconnecting", False))
+
+
+def sample_gap(t, lo, hi):
+    """Largest gap between accelerometer samples in [lo, hi] against the
+    usual sample interval -> (gap s, median s)."""
+    t = np.asarray(t)
+    s = t[(t >= lo) & (t <= hi)]
+    if len(s) < 3:
+        return 0.0, 0.0
+    d = np.diff(s)
+    return float(d.max()), float(np.median(d))
+
+
+def past_positions(stepper, t, v, convention):
+    """MCU step positions at the times t of a cruise at motor speed v: the
+    last step emitted at each sample (the driver's electrical angle).  A
+    nearest-edge step history (Kalico bleeding-edge-v2,
+    core.history_convention) already reports the next step after the
+    midpoint between two steps, half a step interval ahead: it is asked
+    half an interval earlier, which gives the last emitted step again at
+    constant speed (the cruise; the ramps are not used)."""
+    back = 0.5 * stepper.get_step_dist() / v \
+        if convention == "nearest-edge" else 0.0
+    return np.array([stepper.get_past_mcu_position(x - back) for x in t],
+                    dtype=float)
+
+
 class CaptureData:
     def __init__(self, t, acc, theta, pos):
         self.t, self.acc, self.theta, self.pos = t, acc, theta, pos
@@ -528,11 +565,17 @@ class Runner:
         for g in self.groups:
             n = g[0]
             u, setup, isolated = self._vector(n, g)
-            chip_name, _ = self._accel_chip(n, accel.motor_axis(u))
+            chip_name, source = self._accel_chip(n, accel.motor_axis(u))
+            if accel.ambiguous(source):
+                self.info("%s: accelerometer %s chosen by the config order "
+                          "(%s) - set accel_chip_%s (panel: Settings) if "
+                          "that is not the one on the toolhead" % (
+                              n, chip_name, source, n.replace(" ", "_")))
             chip = self.printer.lookup_object(chip_name, None)
             if chip is None or not hasattr(chip, "start_internal_client"):
                 raise self.gcmd.error("accelerometer '%s' not found"
                                       % chip_name)
+            self._watch_mcu(chip)
             frames = {}
             for mb in g[1:]:
                 frame, rel = gframes[mb]
@@ -636,6 +679,33 @@ class Runner:
                     "limits minus calibration_margin)" % (
                         a, c, lo[i] + margin, hi[i] - margin))
         return np.array([cx, cy, z]), z
+
+    def _watch_mcu(self, chip):
+        """Count the disconnects of a non-critical accelerometer MCU
+        (Kalico) so that a stroke spanning one is refused (once per MCU
+        and klippy run: the handlers stay registered)."""
+        mcu = accel_mcu(chip)
+        if mcu is None:
+            return
+        drops = getattr(self.pc, "mcu_drops", None)
+        if drops is None:
+            drops = self.pc.mcu_drops = {}
+        name = mcu.get_name()
+        if name in drops:
+            return
+        drops[name] = 0
+
+        def bump(*args):
+            drops[name] += 1
+        for ev in ("disconnected", "reconnected"):
+            self.printer.register_event_handler(
+                "danger:non_critical_mcu_%s:%s" % (name, ev), bump)
+
+    def _drops(self, chip):
+        mcu = accel_mcu(chip)
+        if mcu is None:
+            return None
+        return (getattr(self.pc, "mcu_drops", {}) or {}).get(mcu.get_name())
 
     def _accel_chip(self, name, axis):
         """-> (chip, source); see accel.py for the order."""
@@ -860,6 +930,10 @@ class Runner:
         th.dwell(SETTLE_TRAVEL)
         th.wait_moves()
         tx0 = self.tx_bytes(m)
+        mcu, drops0 = accel_mcu(m.chip), self._drops(m.chip)
+        if mcu is not None and mcu_down(mcu):
+            raise self.gcmd.error("the MCU of [%s] (%s) is disconnected"
+                                  % (m.chip_name, mcu.get_name()))
         client = m.chip.start_internal_client()
         cs, stop_cs = self.poll_current(m)
         try:
@@ -875,6 +949,12 @@ class Runner:
         finally:
             stop_cs()
         tx1 = self.tx_bytes(m)
+        if mcu is not None and (mcu_down(mcu)
+                                or self._drops(m.chip) != drops0):
+            raise self.gcmd.error(
+                "the MCU of [%s] (%s) disconnected during the stroke - its "
+                "data is not usable; run again once it is back"
+                % (m.chip_name, mcu.get_name()))
         samples = client.get_samples()
         if not samples or len(samples) < 50:
             raise self.gcmd.error("no accelerometer samples from [%s]"
@@ -883,8 +963,8 @@ class Runner:
         arr = arr[np.argsort(arr[:, 0], kind="stable")]
         t = arr[:, 0]
         stepper = m.st.stepper
-        mcu = np.array([stepper.get_past_mcu_position(x) for x in t],
-                       dtype=float)
+        mcu = past_positions(stepper, t, v,
+                             getattr(self.pc, "step_history", None))
         ref = m.st.reference()
         sign = m.st.dir_sign()
         theta = ref[1] + sign * 2.0 * math.pi * (mcu - ref[0]) / \
@@ -1000,6 +1080,18 @@ class Runner:
             raise self.gcmd.error("cruise too short (%d samples)" % len(ok))
         k = int(0.1 * len(ok))
         idx = ok[k: len(ok) - k]
+        gap, med = sample_gap(cap.t, cap.t[idx[0]], cap.t[idx[-1]])
+        warned = self.__dict__.setdefault("_gap_warned", set())
+        if med > 0 and gap > max(10.0 * med, 0.005) and \
+                m.name not in warned:
+            # lost samples (overflow, a busy bus): the lock-in counts
+            # samples, not time - the reading is less certain
+            warned.add(m.name)
+            self.info(self._warn(
+                "%s: accelerometer [%s] dropped data during a stroke (first "
+                "at %g mm/s: %.1f ms gap, samples every %.2f ms) - check "
+                "its wiring / bus load" % (m.label, m.chip_name, v,
+                                           1000.0 * gap, 1000.0 * med)))
         cap.cs_scale = self.current_scale(m, v, cap, idx)
         a = cap.acc[idx]
         th = cap.theta[idx]
