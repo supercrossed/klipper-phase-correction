@@ -231,8 +231,8 @@ dashboard panel is available as an **experimental** extra. [Web panel](docs/web_
    with the newest `calibration-*.json` / `verify-*.json` (+ `.png`) from
    `printer_data/config/phase_correction/`. The web panel's verification tab has a link
    that opens the form already filled in from the report.
-4. Questions, quick results or just chatting about it: the project's channel in the
-   **VOC** section of the [Voron Discord](https://discord.gg/voron).
+4. Questions, quick results or just chatting about it: the **klipper-phase-correction**
+   thread in the **#voc_works** forum (VOC section) of the [Voron Discord](https://discord.gg/voron).
 
 How to report a problem and what to attach: [FAQ](#how-do-i-report-a-problem-or-share-my-logs).
 
@@ -272,8 +272,9 @@ firmware fork and without a fast driver bus. [Full comparison](docs/how_it_works
   [open an issue](https://github.com/tetsu97/klipper-phase-correction/issues/new/choose).
   For a measurement use the *Test report* template; the link in the web panel's
   verification tab fills it in from your report (nothing is sent until you submit it).
-* **Voron Discord:** the project's channel in the **VOC** section of the
-  [Voron Discord](https://discord.gg/voron), for questions and quick results.
+* **Voron Discord:** the **klipper-phase-correction** thread in the **#voc_works** forum
+  (VOC section) of the [Voron Discord](https://discord.gg/voron), for questions and quick
+  results.
 
 Attach (drag and drop into the issue or the Discord message):
 

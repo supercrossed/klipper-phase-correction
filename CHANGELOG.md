@@ -3,7 +3,7 @@
 ## Unreleased
 
 * README: FAQ on reporting a problem and sharing logs (GitHub issue or the
-  project's channel in the VOC section of the Voron Discord, which files
+  klipper-phase-correction thread in #voc_works on the Voron Discord, which files
   to attach and where they are), updating, where results are, missing PNG,
   turning it off.
 
