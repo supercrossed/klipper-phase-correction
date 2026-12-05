@@ -61,8 +61,8 @@ Use `KLIPPER_PATH=/path/to/klipper ./install.sh` for a non-default location.
 
 `install.sh` (also `-u` and `--version`) refuses to run while a print is
 running or paused, or a phase correction measurement is running (asked
-through Moonraker; if Moonraker cannot be reached it warns and goes on).
-`--force` skips this check.
+through Moonraker; if Moonraker cannot be reached or the print state cannot
+be read, it stops too). `--force` skips this check.
 
 ### A specific release: `--version`
 
