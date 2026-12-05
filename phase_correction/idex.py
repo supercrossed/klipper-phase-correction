@@ -80,10 +80,18 @@ def candidates(prs):
     return combos
 
 
-def copy_setup(prs):
-    """Every pair in COPY: the active carriage PRIMARY, the other one
-    following it at a fixed distance."""
-    return [(COPY, a, b) for a, b in prs]
+def copy_setup(prs, order=None):
+    """Every pair in COPY: the first carriage of the config (order: names
+    in config order) PRIMARY, the other one following it at a fixed
+    distance - whichever was active.  Older Klipper refuses COPY for the
+    first carriage."""
+    out = []
+    for a, b in prs:
+        if order and b.name in order and a.name in order and \
+                order.index(b.name) < order.index(a.name):
+            a, b = b, a
+        out.append((COPY, a, b))
+    return out
 
 
 def label(setup):
@@ -234,6 +242,10 @@ class Idex:
             pos.update(p)
             axes[choice[1].axis] = (c, rng)
         return pos, axes
+
+    def order(self):
+        """Carriage names in config order."""
+        return list(self.dc.dc_rails)
 
     def go(self, setup, targets, speed):
         """Move the carriages to 'targets' one by one (each as PRIMARY, so

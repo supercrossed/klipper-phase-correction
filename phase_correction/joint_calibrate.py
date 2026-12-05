@@ -136,11 +136,20 @@ class JointCalibration(Calibration):
                                if t.strip())
         if not self.tests_kinds or not self.tests_kinds <= {"diag", "axes"}:
             raise gcmd.error("TESTS: diag and/or axes")
-        self.positions = gcmd.get_int("POSITIONS", 1, minval=1, maxval=2)
+        # None: 1, or 2 where motors only turn together (plan_tests)
+        self.positions = gcmd.get_int("POSITIONS", None, minval=1, maxval=2)
         self.iterations = gcmd.get_int("ITERATIONS", 1, minval=1, maxval=3)
 
     # plan ------------------------------------------------------------------
     def plan_tests(self):
+        if self.positions is None:
+            # motors that cannot turn alone (four-motor hybrid): with one
+            # position the X motors are only partly separable
+            self.positions = 1 if all(
+                self.motors[n].isolated for n in self.leaders) else 2
+            if self.positions == 2:
+                self.info("joint: motors that only turn together - "
+                          "POSITIONS=2 (POSITIONS=1 to override)")
         return plan_moves(self, self.tests_kinds, self.positions,
                           max(self.hs))
 

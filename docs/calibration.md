@@ -306,7 +306,11 @@ PHASE_CORRECTION_VERIFY MOVES=1
 * On an IDEX, `CARRIAGES=COPY` runs both with the carriages in COPY mode
   (the primary carriage at the measuring centre, the other one following
   at the safe distance); a hybrid CoreXY IDEX then turns its motors like
-  the four-motor hybrid above. The modes are restored at the end.
+  the four-motor hybrid above. The modes are restored at the end. Each
+  move is read by one accelerometer, so the motors of the other carriage
+  are seen only through the frame: a test mode, the standard per-carriage
+  calibration stays the right one for an IDEX.
+* Without `POSITIONS=`, `JOINT=1` uses two positions on such machines.
 
 Status: the solution was checked on a simulated machine; the first run on
 a printer is still to come. Please report your results (README, FAQ).

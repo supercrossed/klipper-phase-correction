@@ -658,12 +658,18 @@ class Runner:
             raise self.gcmd.error("CARRIAGES=: no [dual_carriage]")
         if self.carriages != idex.COPY:
             raise self.gcmd.error("CARRIAGES=COPY is the only choice")
-        self.fixed_setup = idex.copy_setup(self.idex.pairs())
+        self.fixed_setup = idex.copy_setup(self.idex.pairs(),
+                                           self.idex.order())
         try:
             self.idex.modes(self.fixed_setup)
             self.rows = groups.kin_rows(kin.get_steppers(), self.center)
         finally:
             self.idex.restore(move=False)
+        self.info("CARRIAGES=COPY: each move is read by one accelerometer "
+                  "(its reference motor's); motors that drive the other "
+                  "carriage are seen only through the frame (often 'weak'). "
+                  "A test mode - per-carriage calibration stays the "
+                  "standard on an IDEX")
 
     def _vector(self, name, members):
         """-> (toolhead direction per motor mm, IDEX setup or None,

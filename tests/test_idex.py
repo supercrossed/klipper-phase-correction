@@ -105,6 +105,10 @@ class Pure(unittest.TestCase):
         self.assertAlmostEqual(hi, 343.0 + g if 343.0 + g < 425.0 else 425.0)
         setup = idex.copy_setup(idex.pairs(phoenix()))
         self.assertEqual(idex.label(setup), "x PRIMARY + u COPY")
+        # T1 (u) active: still x PRIMARY, the first carriage of the config
+        x, u = phoenix(x_mode="INACTIVE", u_mode="PRIMARY")
+        setup = idex.copy_setup(idex.pairs((x, u)), ["x", "u"])
+        self.assertEqual(idex.label(setup), "x PRIMARY + u COPY")
 
     def test_move_order_always_safe(self):
         rng = random.Random(3)
@@ -172,6 +176,9 @@ class FakeIdex:
 
     def pairs(self):
         return idex.pairs(self.car)
+
+    def order(self):
+        return [c.name for c in self.car]
 
     def modes(self, setup):
         self.kin.mode = idex.label(setup)

@@ -197,6 +197,27 @@ class Setup(unittest.TestCase):
             self.assertAlmostEqual(tests["X @2"]["center"][1] - 150.0,
                                    0.8 / 32.0)
 
+    def test_default_positions(self):
+        # no POSITIONS given: 2 on the hybrid (x / x1 need the second
+        # position), 1 where every motor turns alone
+        r = runner(jc.JointCalibration, Kin(rows()))
+        r.hs, r.tests_kinds, r.positions = [1, 2, 4, 8], {"diag", "axes"}, None
+        r.check_ready()
+        names = [t["name"] for t in r.plan_tests()]
+        self.assertEqual(r.positions, 2)
+        self.assertIn("X @2", names)
+        corexy = {"stepper_x": (1.0, 1.0, 0.0), "stepper_y": (1.0, -1.0, 0.0),
+                  "stepper_z": (0.0, 0.0, 1.0)}
+        r = runner(jc.JointCalibration, Kin(corexy))
+        r.names, r.groups = ["stepper_x", "stepper_y"], [["stepper_x"],
+                                                         ["stepper_y"]]
+        r.leaders = ["stepper_x", "stepper_y"]
+        r.pc.groups = r.groups
+        r.hs, r.tests_kinds, r.positions = [1, 2, 4, 8], {"diag", "axes"}, None
+        r.check_ready()
+        r.plan_tests()
+        self.assertEqual(r.positions, 1)
+
     def test_motor_left_out_of_steppers(self):
         # the reporter's first try: only stepper_x, stepper_y listed
         r = runner(jc.JointCalibration, Kin(rows()))

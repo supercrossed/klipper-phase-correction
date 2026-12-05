@@ -7,6 +7,13 @@
   is measured in joint moves.
 * Tests: the four-motor hybrid (also `inverted: true`) through the real
   setup, move plan and move verification.
+* `JOINT=1` on machines where motors only turn together uses
+  `POSITIONS=2` unless `POSITIONS=` is given (with one position the two X
+  motors of a four-motor hybrid are only partly separable).
+* `CARRIAGES=COPY`: the first carriage of the config is always PRIMARY
+  (also when T1 was active; older Klipper refuses COPY for carriage 0), and
+  the console says that the other carriage's motors are seen only through
+  the frame.
 * A stop request (`PHASE_CORRECTION_STOP`, panel Stop) that arrived during
   the last point of a calibration still installed and saved the result;
   it now keeps the previous calibration, as the console says (also JOINT=1,
