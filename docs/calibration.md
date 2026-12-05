@@ -217,6 +217,16 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   and the weakest speed. It is an in-run estimate ("after" is measured in
   the same run, with the correction tuned to that point); only
   `PHASE_CORRECTION_VERIFY` gives an independent number.
+* **"the correction changes fast between 64-80 mm/s (H1+: 78 deg)"**:
+  between two neighbouring calibration speeds the measured correction
+  turns or changes size more than interpolation can be trusted with (a
+  phase error over about 60° stops helping, over 120° can make it worse),
+  and there is enough vibration at stake. The step generation interpolates
+  between the speeds, so the value in between is a guess. Add the
+  suggested speed(s) to `SPEEDS=` and calibrate again to measure it. Seen
+  on a resonance or with motor groups that turn in opposite directions; on
+  healthy single motors about 1 % of intervals are flagged. The report
+  keeps the details (`interval_checks`) and the panel shows the same note.
 
 The PNG report (next to the JSON) shows the vibration before and after as
 heat maps, curves per harmonic and the correction that was stored:

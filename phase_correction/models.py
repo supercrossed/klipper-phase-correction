@@ -157,3 +157,85 @@ def points_from_report(report, harmonics):
         key = (x["h"], 1 if x["dir"] > 0 else 0)
         measured.setdefault(key, []).append((float(x["speed"]), c, weight))
     return measured
+
+
+# interval checks -----------------------------------------------------------
+# Between two calibration speeds the step generation interpolates the
+# correction (magnitude and phase).  Where the measured correction turns or
+# changes size fast between neighbouring speeds, the value in between is a
+# guess; past about 60 deg of phase error a correction stops helping, past
+# 120 deg it can make things worse.  Thresholds from 38 single-motor
+# calibrations of three machines (0.8 % of intervals flagged) and the
+# Phoenix MINI Y pair (64-80 mm/s, H1 +: 96 deg, found).
+STEP_DEG = {1: 45.0, 2: 45.0, 4: 75.0}     # other harmonics: ambiguous only
+STEP_RATIO = {1: 2.0, 2: 2.5, 4: 2.5}
+AMBIGUOUS_DEG = 120.0
+STAKE_UM = 0.2          # vibration at stake (larger of the two points)
+SIGNIF = 3.0            # change against the points' uncertainty
+DIP = 0.4               # probe response below 0.4 x its neighbours' mean
+
+
+def interval_checks(report, period=None):
+    """Calibration report rows of one motor (calibrate.py: speed, dir, h,
+    c, G, noise, disp_um, ok) -> {"intervals": [...], "dips": [...]}.
+    intervals: neighbouring accepted speeds whose correction changes more
+    than interpolation can be trusted with; dips: speeds where the probe
+    response drops (a transmission dip, the measured value there is weak)."""
+    by = {}
+    for x in report:
+        if x.get("ok") and x.get("c") is not None and x.get("G") is not None:
+            by.setdefault((x["h"], x["dir"]), []).append(x)
+    intervals, dips = [], []
+    for (h, d), pts in sorted(by.items()):
+        pts = sorted(pts, key=lambda x: x["speed"])
+        cs = [complex(*x["c"]) for x in pts]
+        gs = [abs(complex(*x["G"])) for x in pts]
+        for i in range(len(pts) - 1):
+            a, b, ca, cb = pts[i], pts[i + 1], cs[i], cs[i + 1]
+            if abs(ca) < 1e-12 or abs(cb) < 1e-12:
+                continue
+            stake = max(a.get("disp_um") or 0.0, b.get("disp_um") or 0.0)
+            sig = math.hypot((a.get("noise") or 0.0) / max(gs[i], 1e-30),
+                             (b.get("noise") or 0.0) / max(gs[i + 1], 1e-30))
+            if stake < STAKE_UM or (sig > 0 and abs(cb - ca) / sig < SIGNIF):
+                continue
+            dphi = abs(math.degrees(cmath.phase(cb / ca)))
+            ratio = max(abs(ca), abs(cb)) / min(abs(ca), abs(cb))
+            kind = "ambiguous" if dphi > AMBIGUOUS_DEG else (
+                "step" if dphi > STEP_DEG.get(h, 361.0)
+                or ratio > STEP_RATIO.get(h, float("inf")) else None)
+            if kind:
+                intervals.append({
+                    "h": h, "dir": d, "from": a["speed"], "to": b["speed"],
+                    "dphi_deg": round(dphi, 1), "ratio": round(ratio, 2),
+                    "stake_um": round(stake, 3), "kind": kind})
+        for i in range(1, len(pts) - 1):
+            ref = math.sqrt(gs[i - 1] * gs[i + 1])
+            if ref > 0 and gs[i] < DIP * ref:
+                dips.append({"h": h, "dir": d, "speed": pts[i]["speed"],
+                             "ratio": round(gs[i] / ref, 2),
+                             "hz": round(h * pts[i]["speed"] / period, 1)
+                             if period else None})
+    return {"intervals": intervals, "dips": dips}
+
+
+def interval_note(label, checks):
+    """One console line for a motor's interval checks, or None."""
+    iv = checks["intervals"]
+    if not iv:
+        return None
+    worst = max(iv, key=lambda x: x["stake_um"])
+    mids = sorted(set(round((x["from"] + x["to"]) / 2.0) for x in iv))
+    txt = ", ".join("%g-%g mm/s (H%d%s: %.0f deg%s)" % (
+        x["from"], x["to"], x["h"], "+" if x["dir"] > 0 else "-",
+        x["dphi_deg"], ", x%.1f" % x["ratio"] if x["ratio"] > 1.5 else "")
+        for x in sorted(iv, key=lambda x: (x["from"], x["h"]))[:4])
+    more = len(iv) - 4
+    hz = sorted(set(d["hz"] for d in checks["dips"] if d["hz"]))
+    return ("%s: the correction changes fast between %s%s; between these "
+            "speeds it is interpolated, not measured%s (largest at stake "
+            "%.2f um). For measured values add %s to SPEEDS=" % (
+                label, txt, " and %d more" % more if more > 0 else "",
+                "; probe response dips near %s Hz" % "/".join(
+                    "%.0f" % f for f in hz[:3]) if hz else "",
+                worst["stake_um"], ",".join("%g" % v for v in mids[:3])))

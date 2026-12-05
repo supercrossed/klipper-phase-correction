@@ -694,6 +694,10 @@ class Calibration(Runner):
         DISABLE)."""
         pc = self.pc
         accepted = [n for n in results if n not in kept]
+        # where interpolation between the calibration speeds is a guess
+        checks = {n: models.interval_checks(r["report"],
+                                            self.motors[n].period)
+                  for n, r in results.items()}
         pc.idle()
         pc.forced = False
         pc.check_profile()
@@ -729,7 +733,8 @@ class Calibration(Runner):
                         "%d-%s" % (h, "pos" if d else "neg"): t
                         for (h, d), t in r["tables"].items()},
                     "notes": {"%d-%s" % (h, "pos" if d else "neg"): t
-                              for (h, d), t in r["notes"].items()}}
+                              for (h, d), t in r["notes"].items()},
+                    "interval_checks": checks[n]}
                     for n, r in results.items()}})
         except self.printer.command_error as e:
             rep = "NOT WRITTEN (%s)" % e
@@ -754,6 +759,9 @@ class Calibration(Runner):
                                  k["off_um"], k["on_um"],
                                  k["worst"]["speed"],
                                  100.0 * k["worst"]["change"]))
+            note = models.interval_note(label, checks[n])
+            if note:
+                lines.append(self._warn(note))
             if self.model != "table":
                 lines += ["  %s %s: %s" % (n, "H%d%s" % (
                     h, "+" if d else "-"), t)

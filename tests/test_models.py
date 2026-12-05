@@ -110,5 +110,53 @@ class FromReport(unittest.TestCase):
         self.assertNotIn((1, 0), p)
 
 
+
+class IntervalChecks(unittest.TestCase):
+    @staticmethod
+    def rows(phases, mags=None, h=1, d=1, G=2e4, disp=1.0, noise=10.0):
+        import cmath
+        mags = mags or [0.01] * len(phases)
+        return [{"speed": v, "dir": d, "h": h, "ok": True,
+                 "c": [cmath.rect(m, p).real, cmath.rect(m, p).imag],
+                 "G": [G, 0.0], "noise": noise, "disp_um": disp}
+                for v, p, m in zip((20, 30, 40, 52, 64, 80), phases, mags)]
+
+    def test_smooth_motor_quiet(self):
+        # phase slowly linear in speed (a delay): nothing to flag
+        chk = models.interval_checks(self.rows([0.0, 0.1, 0.2, 0.3, 0.4,
+                                                0.5]), 0.8)
+        self.assertEqual(chk["intervals"], [])
+        self.assertIsNone(models.interval_note("x", chk))
+
+    def test_phase_step_flagged(self):
+        # Phoenix Y pair: H1 turns ~96 deg between 64 and 80 mm/s
+        import math
+        chk = models.interval_checks(self.rows(
+            [0.0, 0.05, 0.1, 0.15, 0.2, 0.2 + math.radians(96)]), 0.8)
+        iv = chk["intervals"]
+        self.assertEqual([(x["from"], x["to"], x["kind"]) for x in iv],
+                         [(64, 80, "step")])
+        note = models.interval_note("stepper y0", chk)
+        self.assertIn("64-80 mm/s", note)
+        self.assertIn("add 72 to SPEEDS=", note)
+
+    def test_small_stake_or_noise_ignored(self):
+        import math
+        ph = [0.0, 0.0, 0.0, 0.0, 0.0, math.radians(100)]
+        self.assertEqual(models.interval_checks(
+            self.rows(ph, disp=0.05), 0.8)["intervals"], [])
+        # change within the noise: |dc| / (noise / |G|) < 3
+        self.assertEqual(models.interval_checks(
+            self.rows(ph, G=10.0, noise=10.0), 0.8)["intervals"], [])
+
+    def test_ambiguous_and_dip(self):
+        import math
+        rows = self.rows([0.0, 0.0, 0.0, 0.0, 0.0, math.radians(150)], h=8)
+        rows[2]["G"] = [2e3, 0.0]        # probe response dip at 40 mm/s
+        chk = models.interval_checks(rows, 0.8)
+        self.assertEqual(chk["intervals"][0]["kind"], "ambiguous")
+        self.assertEqual([(x["speed"], x["hz"]) for x in chk["dips"]],
+                         [(40, 400.0)])
+
 if __name__ == "__main__":
     unittest.main()

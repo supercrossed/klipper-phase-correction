@@ -1303,6 +1303,16 @@ async function fillReport(type) {
   bindView(); drawAll();
 }
 // the report's axes check (format 3 reports from 0.10 on): a wrong axes_map
+// calibration: where the correction changes too fast between two speeds to
+// trust the interpolation (models.interval_checks)
+function intervalWarn(st) {
+  const iv = ((st && st.interval_checks) || {}).intervals;
+  if (!Array.isArray(iv) || !iv.length) return "";
+  const items = iv.slice().sort((a, b) => Number(a.from) - Number(b.from)).slice(0, 6).map(x =>
+    `${esc(fmt(Number(x.from), 0))}–${esc(fmt(Number(x.to), 0))} mm/s (H${esc(String(Number(x.h)))}${Number(x.dir) > 0 ? "+" : "−"}: ${esc(fmt(Number(x.dphi_deg), 0))}°)`);
+  const mids = uniq(iv.map(x => Math.round((Number(x.from) + Number(x.to)) / 2))).sort((a, b) => a - b).slice(0, 3);
+  return `<div class="warnbox"><b>Between calibration speeds:</b> the correction changes fast between ${items.join(", ")}${iv.length > 6 ? ` and ${iv.length - 6} more` : ""}. There it is interpolated, not measured. For measured values add ${esc(mids.join(","))} to <code>SPEEDS=</code> and calibrate again.</div>`;
+}
 function axesWarn(data, n) {
   const r = ((data && data.axes_check) || {})[n];
   if (!r || !r.warn || !r.warn.length) return "";
@@ -1340,7 +1350,7 @@ function viewCalibration(data, n) {
   if (worst) h += tile("Strongest before", `H${worst.h} ${fmt(worst.disp_um, 1)} µm`, `${worst.speed} mm/s, ${worst.dir > 0 ? "+" : "−"} direction · ${worst.ok ? `after ${fmt(worst.resid_um, 2)} µm` : "skipped (not corrected)"}`);
   if (k) h += tile("Weakest speed", `${k.worst.speed} mm/s`, `${fmt(k.worst.off_um)} → ${fmt(k.worst.on_um)} µm (${pct(k.worst.change)}) · ${speeds.length} speeds${st.accel_chip ? ", " + st.accel_chip : ""}`);
   h += `</div>`;
-  h += axesWarn(data, n);
+  h += axesWarn(data, n) + intervalWarn(st);
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
   // first the one curve everybody reads (same look as the verification)

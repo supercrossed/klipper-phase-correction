@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+* **Calibration: a note where the correction changes too fast between
+  two speeds** (e.g. "64-80 mm/s (H1+: 78 deg) ... add 72 to SPEEDS="):
+  between calibration speeds the correction is interpolated, and a phase
+  turn of more than 45-75° (by harmonic) or a large size change makes the
+  value in between a guess. Console, report (`interval_checks`) and panel.
+  Tested on 36 single-motor calibrations (1.3 % of intervals flagged) and
+  the Phoenix MINI Y pair (finds 64-80 mm/s).
+
 ## 0.13.0-beta.3 (2026-12-05)
 
 * `JOINT=1` / `VERIFY MOVES=1` (0.13.0-beta.2): non-linear kinematics are
