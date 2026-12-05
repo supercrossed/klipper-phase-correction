@@ -373,7 +373,7 @@ PY
 # Read-only diagnosis of Moonraker updates (plus one update check = git
 # fetch, which is what Mainsail's refresh button does).
 check_updates() {
-    local conf origin cfg_origin st ok=1
+    local conf origin cfg_origin cfg_channel tag st ok=1
     conf=$(moonraker_conf)
     origin=$(git -C "${SRC_PATH}" remote get-url origin 2>/dev/null || true)
     echo "checkout:   ${SRC_PATH}"
@@ -390,13 +390,27 @@ check_updates() {
             $0 == s { f = 1; next } /^\[/ { f = 0 }
             f && /^origin *:/ { sub(/^origin *: */, ""); print; exit }' "${conf}")
         echo "configured origin: ${cfg_origin:-none}"
-        if awk -v s="${SECTION}" '
+        cfg_channel=$(awk -v s="${SECTION}" '
             $0 == s { f = 1; next } /^\[/ { f = 0 }
-            f && /^channel *: *(stable|beta)/ { found = 1 }
-            END { exit !found }' "${conf}"; then
-            echo "[PROBLEM] channel stable/beta in ${SECTION}: Moonraker then" \
-                 "only offers tagged releases. Use channel: dev"; ok=0
-        fi
+            f && /^channel *:/ { sub(/^channel *: */, ""); print; exit }' "${conf}")
+        echo "update channel: ${cfg_channel:-dev (not set: the Moonraker default)}"
+        case "${cfg_channel:-dev}" in
+            stable|beta)
+                # Moonraker offers a tag only if it contains the current
+                # commit: on a commit after the newest release nothing
+                # shows up until the next release (not a fault)
+                tag=$(git -C "${SRC_PATH}" describe --tags --abbrev=0 \
+                      2>/dev/null || true)
+                if [ -n "${tag}" ] && [ "$(git -C "${SRC_PATH}" rev-list \
+                        --count "${tag}..HEAD" 2>/dev/null || echo 0)" != 0 ]; then
+                    echo "[NOTE] the checkout is past the newest release" \
+                         "${tag}: channel ${cfg_channel} offers the next" \
+                         "release, not the commits in between"
+                fi ;;
+            dev) ;;
+            *) echo "[PROBLEM] channel: ${cfg_channel} in ${SECTION}; use" \
+                    "stable, beta or dev"; ok=0 ;;
+        esac
         if [ -n "${origin}" ] && [ "${cfg_origin}" != "${origin}" ]; then
             echo "[PROBLEM] origin in ${conf} differs from the checkout's git" \
                  "remote; Moonraker marks the repo invalid. Set origin:" \

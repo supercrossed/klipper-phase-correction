@@ -271,8 +271,12 @@ causes and lets Moonraker look for an update once:
   Moonraker cannot fetch either. `./install.sh --check` tests it.
 * Local changes in the checkout (`git status`): Moonraker does not update a
   modified repository.
-* `channel: stable` or `beta` in the section: Moonraker then waits for a
-  tagged release. Use `channel: dev`.
+* `channel: stable` or `beta` (the default since the update channels):
+  Moonraker offers releases only, and only a release that comes after the
+  commit you are on. On a commit past the newest release (e.g. after
+  `--version main` or a `dev` period) the list stays empty until the next
+  release; that is expected. `./install.sh --channel dev` follows every
+  commit instead ([update channels](releasing.md)).
 
 ## While printing
 
