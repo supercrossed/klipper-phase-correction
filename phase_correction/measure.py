@@ -800,8 +800,16 @@ class Runner:
         try:
             self.toolhead.wait_moves()
             if self.idex is not None:
-                # the carriages back where they were, in their old modes
-                self.idex.restore(move=True, speed=self.travel_speed)
+                # the carriages back where they were, in their old modes;
+                # not when a cleanup step failed to restore a driver (MSLUT)
+                # or the tables: then nothing more moves
+                broken = getattr(self.pc, "broken", None)
+                if broken:
+                    self.idex.restore(move=False)
+                    self.info("carriages NOT moved back (%s); their modes "
+                              "are restored" % broken)
+                else:
+                    self.idex.restore(move=True, speed=self.travel_speed)
                 self.toolhead.wait_moves()
         finally:
             self.toolhead.set_max_velocities(None, self.orig_limits[0], None,

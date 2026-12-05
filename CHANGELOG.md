@@ -26,6 +26,10 @@
   counts as printing: calibrations, verifications and switching the
   correction are refused while `[pause_resume]` is paused (before, only
   `print_stats` was checked, which such prints leave at standby).
+* IDEX: when restoring a driver's microstep table (`ARMS=lut:`) or the
+  tables fails at the end of a measurement, the plugin switches itself off
+  and the carriages are no longer driven back; only their modes are
+  restored, and the console says so.
 
 ## 0.13.0-beta.2 (2026-12-05)
 
