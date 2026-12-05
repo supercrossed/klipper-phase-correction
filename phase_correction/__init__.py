@@ -734,9 +734,16 @@ class PhaseCorrection:
         self.toolhead.flush_step_generation()
 
     def is_printing(self):
+        now = self.reactor.monotonic()
         pstats = self.printer.lookup_object("print_stats", None)
-        return pstats is not None and pstats.get_status(
-            self.reactor.monotonic())["state"] in ("printing", "paused")
+        if pstats is not None and pstats.get_status(now)["state"] in (
+                "printing", "paused"):
+            return True
+        # a print streamed by the host (OctoPrint, no virtual SD card)
+        # leaves print_stats at standby, also when it is paused: PAUSE is
+        # still seen by [pause_resume]
+        pr = self.printer.lookup_object("pause_resume", None)
+        return bool(pr is not None and pr.get_status(now).get("is_paused"))
 
     def check_not_printing(self, gcmd, allow=False):
         # every switch waits for the motion queue to drain (a pause in the

@@ -22,6 +22,10 @@
 * A calibration whose profile cannot be written (disk full) no longer
   stops before its report: the console and the panel say "NOT SAVED", the
   new tables work until Klipper restarts, `PHASE_CORRECTION_SAVE` retries.
+* A **paused print streamed by the host** (OctoPrint, no virtual SD card)
+  counts as printing: calibrations, verifications and switching the
+  correction are refused while `[pause_resume]` is paused (before, only
+  `print_stats` was checked, which such prints leave at standby).
 
 ## 0.13.0-beta.2 (2026-12-05)
 
