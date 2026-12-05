@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+* **Homing no longer shifts a motor pair against itself.** The MCU stops
+  the steppers at the endstop trigger with each one's correction shift in
+  its step count, and Klipper then gives all of them the same position:
+  with two motors of a pair at different electrical angles (motors_sync)
+  the difference of their shifts stayed between the motors after every
+  `G28` (Phoenix: 8-20 MSCNT counts per homing). The correction is now
+  muted (attached, shift 0) during homing and probing moves, switched only
+  at a standstill. Also: detaching the correction no longer writes a
+  stale position back into the stepper kinematics (an earlier attempt
+  that detached during homing crashed with `stepcompress ... Invalid
+  sequence`); new batch test `home` (`G28` and `M84` + `G28`) catches
+  both. Debug commands `PHASE_CORRECTION_TABLE`/`REF` accept short
+  stepper names.
 * SHAKETUNE checks the free disk space before every run (300 MB + 60 MB
   per remaining run) and writes its manifest atomically: on black2 a full
   SD card shut Klipper down in the third run and left an empty manifest.

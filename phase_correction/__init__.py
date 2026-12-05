@@ -208,6 +208,12 @@ class PhaseCorrection:
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("stepper:sync_mcu_position",
                                             self._sync_mcu_position)
+        self.homing_moves = 0
+        for ev, cb in (("homing:homing_move_begin", self._homing_move_begin),
+                       ("homing:homing_move_end", self._homing_move_end),
+                       ("homing:home_rails_end", self._homing_reset),
+                       ("gcode:command_error", self._homing_reset)):
+            self.printer.register_event_handler(ev, cb)
         gcode = self.printer.lookup_object("gcode")
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
                 "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE",
@@ -537,6 +543,21 @@ class PhaseCorrection:
         # render what is missing
         plots.plot_missing(self.results_dir)
         return self.reactor.NEVER
+
+    def _homing_move_begin(self, hmove):
+        if not self.homing_moves and any(
+                st.attached for st in self.steppers.values()):
+            # generate everything queued so far with the correction: the
+            # step generation then stands at the end of the last move
+            # (speed 0, shift 0), where muting changes nothing
+            self.toolhead.flush_step_generation()
+        self.homing_moves += 1
+
+    def _homing_move_end(self, hmove):
+        self.homing_moves = max(0, self.homing_moves - 1)
+
+    def _homing_reset(self, *args):
+        self.homing_moves = 0
 
     def _sync_mcu_position(self, stepper):
         st = self.steppers.get(stepper.get_name())
@@ -1200,6 +1221,7 @@ class PhaseCorrection:
     def _dbg_args(self, gcmd):
         self.check_not_printing(gcmd)
         n = gcmd.get("STEPPER")
+        n = "stepper " + n if ("stepper " + n) in self.names else n
         if n not in self.names:
             raise gcmd.error("Unknown phase correction stepper %s" % n)
         dirs = {"POS": (1,), "NEG": (0,), "BOTH": (0, 1)}.get(
@@ -1249,6 +1271,7 @@ class PhaseCorrection:
 
     def cmd_REF(self, gcmd):
         n = gcmd.get("STEPPER")
+        n = "stepper " + n if ("stepper " + n) in self.names else n
         if n not in self.names:
             raise gcmd.error("Unknown phase correction stepper %s" % n)
         self.idle()

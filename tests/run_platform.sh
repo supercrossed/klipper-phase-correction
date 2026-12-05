@@ -15,7 +15,7 @@
 # compared with "zero", which flushes at the same points.)
 #
 #   A=~/kalico-pc-test B=~/klipper-mainline tests/run_platform.sh [tests...]
-#   tests: stock skp is dis (default), fm (FORCE_MOVE)
+#   tests: stock skp is dis home (default), fm (FORCE_MOVE)
 #
 # Both trees need the plugin linked (klippy/plugins or klippy/extras).
 # Kalico and Klipper differ slightly in their own step timing, so the
@@ -61,7 +61,7 @@ run() { # klippy_dir gcode out [cfg]
   FAILED=1
 }
 FAILED=0
-tests=${*:-stock skp is dis}
+tests=${*:-stock skp is dis home}
 for t in $tests; do
   cp $T/t_$t.gcode $W/${t}_on.gcode
   LC_ALL=C perl -pe 's/MAGS=([\d.,]+)/"MAGS=" . join(",", map { 0 } split(",", $1))/e' \

@@ -36,6 +36,7 @@ struct phase_sk {
     struct stepper_kinematics sk;
     struct stepper_kinematics *inner;
     int nh, h[PS_MAXH];
+    int mute;                    // homing/probing move: no shift
     double origin, angle0, k;
     double vmin, vfull, vfade0, vfade1, vband;
     struct ps_table t[2][PS_MAXH];  // [dir 0=neg,1=pos][harmonic slot]
@@ -149,6 +150,8 @@ ps_calc_position(struct stepper_kinematics *sk, struct move *m
     struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
     struct stepper_kinematics *in = ps->inner;
     double pos = in->calc_position_cb(in, m, move_time);
+    if (ps->mute)
+        return pos;
     // Motor velocity by a 20us finite difference inside the same move: short
     // against the correction's own period (>= 1 ms at the highest speeds),
     // long against the solver's time resolution.  Near the move start the
@@ -258,6 +261,15 @@ phase_sk_detach(struct stepper_kinematics *sk)
     in->last_move_time = sk->last_move_time;
     in->commanded_pos = sk->commanded_pos;
     ps->inner = NULL;
+}
+
+// Suppress the shift (homing and probing moves).  Call only while the
+// step generation stands at a standstill (shift is 0 there anyway).
+void __visible
+phase_sk_set_mute(struct stepper_kinematics *sk, int mute)
+{
+    struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
+    ps->mute = mute;
 }
 
 void __visible

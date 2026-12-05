@@ -30,6 +30,7 @@ DEFS = """
     void phase_sk_attach(struct stepper_kinematics *sk
         , struct stepper_kinematics *inner);
     void phase_sk_detach(struct stepper_kinematics *sk);
+    void phase_sk_set_mute(struct stepper_kinematics *sk, int mute);
     void phase_sk_set_params(struct stepper_kinematics *sk
         , double origin, double angle0, double k, double vmin, double vfull
         , double vfade0, double vfade1, double vband);

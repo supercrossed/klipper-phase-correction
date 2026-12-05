@@ -65,6 +65,7 @@ class CorrectedStepper:
         self.ref_ok = True      # False after a gross MSCNT mismatch
         self.pushed = None
         self.pushed_k = None
+        self.pushed_mute = None
 
     # electrical angle reference -------------------------------------------
     def dir_sign(self):
@@ -243,10 +244,16 @@ class CorrectedStepper:
         if self.attached:
             if cur != self.wrapper:
                 # evicted by stepper.set_stepper_kinematics()
+                self.plib.phase_sk_presync(self.wrapper)
                 self.plib.phase_sk_detach(self.wrapper)
                 self._detached()
                 rescan = True
             elif not self.wanted(self.inner_ref):
+                # presync first: a set_position() since the last flush is
+                # only in the inner kinematics, and detach copies the
+                # wrapper's position back (a stale one makes the solver
+                # emit the whole difference at once: "Invalid sequence")
+                self.plib.phase_sk_presync(self.wrapper)
                 self.plib.phase_sk_detach(self.wrapper)
                 self.flib.syncemitter_set_stepper_kinematics(self.se,
                                                         self.inner_ref)
@@ -269,6 +276,7 @@ class CorrectedStepper:
             self.flib.syncemitter_set_stepper_kinematics(self.se, self.wrapper)
             self.attached = True
             self.pushed = None
+            self.pushed_mute = None
             self.set_max_error(self.pc.compression_error)
             rescan = True
         if self.plib.phase_sk_presync(self.wrapper):
@@ -285,6 +293,10 @@ class CorrectedStepper:
         if params != self.pushed:
             self.plib.phase_sk_set_params(self.wrapper, *params)
             self.pushed = params
+        mute = 1 if self.pc.homing_moves else 0
+        if mute != self.pushed_mute:
+            self.plib.phase_sk_set_mute(self.wrapper, mute)
+            self.pushed_mute = mute
         return rescan
 
     def layout_ok(self, inner):

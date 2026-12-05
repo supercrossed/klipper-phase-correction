@@ -32,6 +32,7 @@ firmware trees, for example stock Kalico and mainline Klipper, four times:
 | `is` | correction + `SET_INPUT_SHAPER` changes and shaping off |
 | `dis` | `DISABLE`/`ENABLE` between moves |
 | `fm` | `FORCE_MOVE` between moves (not run by default) |
+| `home` | `G28 X Y`, `M84` + `G28`, `G28 X` between moves (the correction muted during homing) |
 
 It fails when, on either tree:
 

@@ -113,6 +113,18 @@ state. Pairs b and y of the same printer did not change.
 
 What to do:
 
+If the printer has `motors_sync` (MRX8024): it measures and saves the
+offset between the two motors of a pair, but applies it only with
+`SYNC_MOTORS RESTORE_SYNC=1` (or a new `SYNC_MOTORS`). Without that call
+after every power-on and motor enable, the drivers start at the same
+microstep and the pair flips as above (Phoenix, 5. 12. 2026). Call it in
+your homing macro after `G28` (before `PHASE_CORRECTION_*`), check that
+the state no longer changes, then recalibrate the pair. Versions of this
+plugin before the homing fix (see the changelog) also shifted a synced
+pair a little at every `G28`; update first.
+
+Without motors_sync:
+
 1. Check: `M84`, `G28`, `PHASE_CORRECTION_VERIFY STEPPER=<motor>
    SPEEDS=20,30,40 REPEATS=2`, three or four times. If the warning comes
    and goes, it is this.
