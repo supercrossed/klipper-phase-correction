@@ -73,8 +73,9 @@ def plan_moves(r, kinds, positions, hmax):
                         and s not in r.names)
         if others:
             # a motor outside this calibration would move unmodelled
-            r.info("joint: %s left out (%s turn%s too; calibrate "
-                   "without STEPPER= to include it)" % (
+            r.info("joint: %s left out (%s turn%s too; list every XY "
+                   "motor in [phase_correction] steppers and calibrate "
+                   "without STEPPER=)" % (
                        name, ", ".join(others),
                        "s" if len(others) == 1 else ""))
             continue

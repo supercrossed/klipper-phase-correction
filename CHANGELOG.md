@@ -8,7 +8,10 @@
   (`POSITIONS=2` adds a second position that separates the X motors).
   New `PHASE_CORRECTION_VERIFY MOVES=1` verifies the X and Y moves instead
   of single motors. The standard calibration's error "cannot move on its
-  own" now points to both. Experimental: checked on a simulated machine.
+  own" now points to both. Experimental: checked on a simulated machine
+  and, for one speed, on a Phoenix MINI in COPY mode (below): H1 −81 %,
+  H2 −70 %, H4 −75 % in the calibration's own check. List all four XY
+  motors in `[phase_correction] steppers`.
 * IDEX: `CARRIAGES=COPY` for `JOINT=1` and `VERIFY MOVES=1` (both
   carriages in COPY mode; a hybrid CoreXY IDEX then has the motor layout
   of the four-motor hybrid). `JOINT=1` no longer refuses `[dual_carriage]`
