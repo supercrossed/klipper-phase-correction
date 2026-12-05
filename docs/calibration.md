@@ -503,6 +503,9 @@ change. About 1.5 s per stroke.
 
 * `SPEED` (motor mm/s) and `STROKES` default to `live_speed` (40) and
   `live_strokes` (24).
+* With an odd `SWITCH` (e.g. 1) the order goes off,on,on,off so that
+  both states get both directions equally; use a multiple of
+  4 × `SWITCH` strokes for a fully balanced comparison.
 * `MODE=off` only watches the uncorrected motor (also without a
   calibration), `MODE=on` keeps the correction on.
 * Stop it after the current stroke with the panel's *Stop* button or

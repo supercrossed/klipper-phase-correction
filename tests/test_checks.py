@@ -105,6 +105,18 @@ class Live(unittest.TestCase):
         s = [live.live_state(i, 2, "alternate") for i in range(8)]
         self.assertEqual(s, ["off", "off", "on", "on"] * 2)
         self.assertEqual(live.live_state(3, 2, "on"), "on")
+        # audit #22: odd SWITCH - each state both directions (+ on even
+        # strokes) equally over 4 x SWITCH strokes
+        for sw in (1, 3, 5):
+            n = 4 * sw
+            dirs = {"off": [], "on": []}
+            for i in range(n):
+                dirs[live.live_state(i, sw, "alternate")].append(i % 2)
+            for st in ("off", "on"):
+                self.assertEqual(len(dirs[st]), n // 2)
+                self.assertEqual(dirs[st].count(0), n // 4, (sw, st))
+        self.assertEqual([live.live_state(i, 1, "alternate")[:2]
+                          for i in range(4)], ["of", "on", "on", "of"])
 
     def test_summary(self):
         pts = [("off", {1: 3.0, 2: 4.0, 8: None}),

@@ -17,10 +17,18 @@ MODES = ("alternate", "off", "on")
 
 
 def live_state(stroke, switch, mode):
-    """'off' or 'on' for stroke number `stroke` (from 0)."""
+    """'off' or 'on' for stroke number `stroke` (from 0).  Strokes
+    alternate in direction (+ on even strokes); with an odd `switch` plain
+    alternation would give one state mostly the + and the other the -
+    direction (SWITCH=1: off always +, on always -), so every second pair
+    of blocks swaps the order (off,on,on,off): over 4 x switch strokes each
+    state gets both directions equally (audit #22)."""
     if mode != "alternate":
         return mode
-    return "off" if (stroke // switch) % 2 == 0 else "on"
+    block = stroke // switch
+    if switch % 2:
+        block += stroke // (2 * switch)
+    return "off" if block % 2 == 0 else "on"
 
 
 def live_summary(points, harmonics):

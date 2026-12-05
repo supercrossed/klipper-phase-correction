@@ -14,6 +14,9 @@
   and looked like an improvement), and the configured `harmonics` are
   passed on (it always used 1,2,4,8); a note when the XY motors have
   different electrical periods.
+* `PHASE_CORRECTION_LIVE SWITCH=1` (or any odd `SWITCH`): OFF ran always
+  in one direction and ON in the other, so a direction difference looked
+  like the correction's effect. The order is now off,on,on,off.
 
 ## 0.13.0-beta.3 (2026-12-05)
 
