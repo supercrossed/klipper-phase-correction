@@ -1,8 +1,8 @@
 {
  "mainsail_base": "v2.19.0",
- "fork_commit": "d7eb18e",
- "built": "2026-12-04",
- "url": "https://github.com/tetsu97/klipper-phase-correction/releases/download/v0.9.0/mainsail-phase-correction.zip",
- "sha256": "ef63961a389cca7fbeaf3b2560a3091a8cf530d76e7db34917b814c8262a8d6b",
+ "fork_commit": "1a7b2b5",
+ "built": "2026-12-06",
+ "url": "https://github.com/tetsu97/klipper-phase-correction/releases/download/v0.9.0/mainsail-phase-correction-20261206.zip",
+ "sha256": "7faaa70d8f256cbde0c1eed9d363523167dbf5d5b730d8e35de4637687d9c791",
  "source": "source/ (git format-patch against mainsail-crew/mainsail v2.19.0)"
 }

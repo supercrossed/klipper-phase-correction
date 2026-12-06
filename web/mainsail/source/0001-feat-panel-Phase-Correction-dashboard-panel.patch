@@ -1,4 +1,4 @@
-From d7eb18eb7491604c2b33415606ea66bebaafe94c Mon Sep 17 00:00:00 2001
+From 1a7b2b5813e8a8185e6a9110aa84cc70276daadd Mon Sep 17 00:00:00 2001
 From: klipper-phase-correction <phase-correction@users.noreply.invalid>
 Date: Fri, 4 Dec 2026 10:17:27 +0100
 Subject: [PATCH] feat(panel): Phase Correction dashboard panel
@@ -16,15 +16,15 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../panels/PhaseCorrection/ChartLegend.vue    |  28 +
  .../PhaseCorrection/PhaseCorrectionChart.vue  | 173 +++++
  .../panels/PhaseCorrection/types.ts           |  13 +
- .../panels/PhaseCorrectionPanel.vue           | 623 ++++++++++++++++++
- src/locales/cz.json                           |  44 ++
- src/locales/en.json                           |  44 ++
+ .../panels/PhaseCorrectionPanel.vue           | 649 ++++++++++++++++++
+ src/locales/cz.json                           |  47 ++
+ src/locales/en.json                           |  47 ++
  src/pages/Dashboard.vue                       |   2 +
  src/store/gui/getters.ts                      |   5 +
  src/store/variables.ts                        |   1 +
  src/types/moonraker/FileManagerRPC.ts         |  40 ++
  src/types/moonraker/index.ts                  |   3 +-
- 12 files changed, 978 insertions(+), 1 deletion(-)
+ 12 files changed, 1010 insertions(+), 1 deletion(-)
  create mode 100644 src/components/panels/PhaseCorrection/ChartLegend.vue
  create mode 100644 src/components/panels/PhaseCorrection/PhaseCorrectionChart.vue
  create mode 100644 src/components/panels/PhaseCorrection/types.ts
@@ -286,10 +286,10 @@ index 0000000..ee3f7d4
 +}
 diff --git a/src/components/panels/PhaseCorrectionPanel.vue b/src/components/panels/PhaseCorrectionPanel.vue
 new file mode 100644
-index 0000000..29e4424
+index 0000000..1a3f395
 --- /dev/null
 +++ b/src/components/panels/PhaseCorrectionPanel.vue
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,649 @@
 +<template>
 +    <panel
 +        v-if="klipperReadyForGui && exists"
@@ -409,10 +409,18 @@ index 0000000..29e4424
 +                <chart-legend :items="offOnLegend" class="mt-1" />
 +            </v-card-text>
 +        </template>
-+        <v-card-text
-+            v-else-if="!progress && !liveItems.length && !status.saved"
-+            class="pt-0 text-body-2 text--secondary">
-+            {{ $t('Panels.PhaseCorrectionPanel.NoResults') }}
++        <v-card-text v-else-if="!progress && !liveItems.length && !status.saved" class="pt-0 text-body-2">
++            <div class="text--secondary">{{ $t('Panels.PhaseCorrectionPanel.NoResults') }}</div>
++            <div class="mt-2">{{ $t('Panels.PhaseCorrectionPanel.GuideText') }}</div>
++            <div class="d-flex flex-wrap mt-2" style="gap: 8px">
++                <v-btn small outlined color="primary" :href="guideUrl" target="_blank">
++                    <v-icon small left>{{ mdiSchoolOutline }}</v-icon>
++                    {{ $t('Panels.PhaseCorrectionPanel.GuideOpen') }}
++                </v-btn>
++                <v-btn small text :disabled="!!status.broken" @click="openGuidePrompt">
++                    {{ $t('Panels.PhaseCorrectionPanel.GuidePrompt') }}
++                </v-btn>
++            </div>
 +        </v-card-text>
 +
 +        <v-divider />
@@ -484,7 +492,14 @@ index 0000000..29e4424
 +import PhaseCorrectionChart from '@/components/panels/PhaseCorrection/PhaseCorrectionChart.vue'
 +import { PhaseCorrectionSeries } from '@/components/panels/PhaseCorrection/types'
 +import ChartLegend from '@/components/panels/PhaseCorrection/ChartLegend.vue'
-+import { mdiChartBellCurve, mdiCheckDecagramOutline, mdiCircle, mdiSineWave, mdiTune } from '@mdi/js'
++import {
++    mdiChartBellCurve,
++    mdiCheckDecagramOutline,
++    mdiCircle,
++    mdiSchoolOutline,
++    mdiSineWave,
++    mdiTune,
++} from '@mdi/js'
 +
 +const LOADING_TOGGLE = 'phaseCorrectionToggle'
 +const REPORTS_URL = '/phase-correction/'
@@ -573,6 +588,7 @@ index 0000000..29e4424
 +    mdiCircle = mdiCircle
 +    mdiSineWave = mdiSineWave
 +    mdiTune = mdiTune
++    mdiSchoolOutline = mdiSchoolOutline
 +    LOADING_TOGGLE = LOADING_TOGGLE
 +
 +    dialog = false
@@ -645,6 +661,16 @@ index 0000000..29e4424
 +
 +    get reportsUrl(): string {
 +        return REPORTS_URL
++    }
++
++    // the plugin's first calibration guide: the page with animations, or
++    // the same steps as Klipper's pop-up (PHASE_CORRECTION_GUIDE, 0.13+)
++    get guideUrl(): string {
++        return `${REPORTS_URL}?guide=0`
++    }
++
++    openGuidePrompt() {
++        this.sendGcode('PHASE_CORRECTION_GUIDE', 'phaseCorrectionGuide')
 +    }
 +
 +    get recent(): RecentItem[] {
@@ -914,10 +940,10 @@ index 0000000..29e4424
 +}
 +</style>
 diff --git a/src/locales/cz.json b/src/locales/cz.json
-index 7e19418..7b8b077 100644
+index 7e19418..19452b8 100644
 --- a/src/locales/cz.json
 +++ b/src/locales/cz.json
-@@ -714,6 +714,50 @@
+@@ -714,6 +714,53 @@
                  "Temperature": "Teplota"
              }
          },
@@ -946,6 +972,9 @@ index 7e19418..7b8b077 100644
 +            "VibrationRemoved": "odstraněné vibrace motoru",
 +            "Never": "nikdy",
 +            "NoResults": "Zatím bez kalibrace. Zahomuj tiskárnu, ukliď stůl a stiskni Kalibrovat.",
++            "GuideText": "Poprvé? Průvodce ukáže, co korekce dělá, co kalibrace udělá s touto tiskárnou a jak číst výsledek. Nic nepohne.",
++            "GuideOpen": "Otevřít průvodce",
++            "GuidePrompt": "Průvodce v okně",
 +            "NotCalibrated": "Nekalibrováno",
 +            "Off": "vyp.",
 +            "On": "zap.",
@@ -969,10 +998,10 @@ index 7e19418..7b8b077 100644
              "ActiveSpool": "Aktivní cívka",
              "ChangeSpool": "Změnit cívku",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 538ceb4..d986f1c 100644
+index 538ceb4..dc5fea2 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -949,6 +949,50 @@
+@@ -949,6 +949,53 @@
              },
              "Unknown": "Unknown"
          },
@@ -1001,6 +1030,9 @@ index 538ceb4..d986f1c 100644
 +            "VibrationRemoved": "motor vibration removed",
 +            "Never": "never",
 +            "NoResults": "No calibration yet. Home the printer, clear the bed and press Calibrate.",
++            "GuideText": "New to it? The guide shows what the correction does, what the calibration will do to this printer and how to read the result. It moves nothing.",
++            "GuideOpen": "Open the guide",
++            "GuidePrompt": "Guide as pop-up",
 +            "NotCalibrated": "Not calibrated",
 +            "Off": "off",
 +            "On": "on",

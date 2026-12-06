@@ -18,6 +18,9 @@
   *Home all axes…* and *Calibrate…* buttons ask once more before anything
   moves. Without a profile, Klipper's start prints a one-line hint to it.
   KlipperScreen menu: new item *First calibration guide*.
+* Mainsail dashboard panel (experimental build, re-run
+  `web/install-mainsail-panel.sh`): before the first calibration it offers
+  the guide - the page with animations or the pop-up.
 * Panel: Calibrate, Verify, Live and the vibration test are greyed out when
   numpy is missing or no accelerometer is configured, as the next-step
   card already said (the buttons were active and the run failed at once).

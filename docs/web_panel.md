@@ -239,7 +239,8 @@ The script (uses `sudo` for the nginx part):
    kept). Reload Mainsail to see it.
 
 Open it from the sidebar, or directly at `http://<printer>/phase-correction/`.
-URL parameters: `?theme=light` for the light theme, `?tab=overview|calibration|verify|settings|history`,
+URL parameters: `?theme=light` for the light theme, `?tab=overview|calibration|verify|settings|history|how`,
+`?guide=0` for the first calibration guide,
 and `?verify=<file>.json` / `?calibration=<file>.json` to open a given report (the overview shows it first).
 
 Options: `NGINX_SITE=/etc/nginx/sites-available/fluidd` (one or more site
@@ -264,6 +265,10 @@ complete Mainsail build: Mainsail (base version in
 is in [`web/mainsail/source/`](../web/mainsail/source/README.md): a patch
 against Mainsail `v2.19.0` with rebuild instructions. Nothing has been
 proposed to Mainsail upstream yet.
+
+Before the first calibration the panel offers the first calibration guide:
+*Open the guide* opens this page at `?guide=0`, *Guide as pop-up* sends
+`PHASE_CORRECTION_GUIDE`.
 
 ```bash
 ~/klipper-phase-correction/web/install-mainsail-panel.sh      # install / update
