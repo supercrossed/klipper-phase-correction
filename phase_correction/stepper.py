@@ -37,6 +37,39 @@ TMC_DRIVERS = ("tmc5160", "tmc5262", "tmc2240", "tmc2130", "tmc2209",
 # Speed-dependent defaults expressed as electrical frequency (Hz), converted
 # with the motor's electrical period (4 full steps of travel).
 F_MIN, F_FULL, F_BAND = 2.5, 12.5, 12.5
+# standstill MSCNT reads that count against the steps before a driver is
+# reported as counting the other way (one could be a lost-step accident)
+OPPOSITE_CONFIRM = 2
+
+
+def _wrap(c):
+    """MSCNT counts wrapped to -512..512."""
+    return (c + 512.0) % 1024.0 - 512.0
+
+
+def counting_verdict(prev, cur, sign, phases):
+    """Do two standstill reads (mcu_pos, mscnt) follow the steps?
+
+    "same": MSCNT moved with the steps (the normal case); "opposite": it
+    moved the same amount the other way - the [tmc] section reads a driver
+    that counts against this stepper (cs_pin / uart_pin of another driver,
+    e.g. swapped within an AWD pair, or an inverted driver direction);
+    "mismatch": neither (lost steps, a driver reset); None: the two
+    positions cannot tell (less than two microsteps away from a multiple of
+    half the electrical period, where both directions land on the same
+    count)."""
+    q = 1024.0 / phases
+    tol = q / 2.0 + 0.5
+    exp = sign * q * (cur[0] - prev[0])
+    if abs(_wrap(2.0 * exp)) <= 4.0 * tol:
+        # the two hypotheses need a clear gap (at least two microsteps)
+        return None
+    d = cur[1] - prev[1]
+    if abs(_wrap(d - exp)) <= tol:
+        return "same"
+    if abs(_wrap(d + exp)) <= tol:
+        return "opposite"
+    return "mismatch"
 
 
 def wave_label(wave):
@@ -69,6 +102,9 @@ class CorrectedStepper:
         self.debug_ref = None   # (mcu_pos, mscnt) for batch tests
         self.fine = 0.0         # MSCNT counts the driver sits off-grid
         self.ref_ok = True      # False after a gross MSCNT mismatch
+        self.last_read = None   # (mcu_pos, mscnt) of the last standstill read
+        self.opposite = 0       # reads in a row that counted the other way
+        self.reversed = False   # MSCNT counts against the steps: no reference
         self.pushed = None
         self.pushed_k = None
         self.pushed_mute = None
@@ -83,9 +119,19 @@ class CorrectedStepper:
     def reference(self):
         """(ref_mcu, angle0) or None; angle = angle0 + sign*2pi*(p-ref)/P.
         None while unknown or after the driver disagreed with it."""
-        if not self.ref_ok and self.debug_ref is None:
+        if self.debug_ref is None and (not self.ref_ok or self.reversed):
             return None
         return self.raw_reference()
+
+    def ref_problem(self):
+        """Why the motor has no angle reference (None if it has one)."""
+        if self.reference() is not None:
+            return None
+        if self.reversed and self.debug_ref is None:
+            return self.REVERSED_TEXT
+        if not self.ref_ok:
+            return "MSCNT does not match the tracked phase"
+        return "motor not enabled yet - home the printer"
 
     def raw_reference(self):
         if self.debug_ref is not None:
@@ -126,9 +172,47 @@ class CorrectedStepper:
     def mscnt_error(self):
         """(mscnt, predicted, error) in counts; call at standstill."""
         mscnt = self.read_mscnt()
-        pred = self.angle_at_mcu(self.stepper.get_mcu_position())
+        pos = self.stepper.get_mcu_position()
+        self.note_read(pos, mscnt)
+        pred = self.angle_at_mcu(pos)
         pred = (pred / (2.0 * math.pi) * 1024.0) % 1024.0
-        return mscnt, pred, (mscnt - pred + 512.0) % 1024.0 - 512.0
+        return mscnt, pred, _wrap(mscnt - pred)
+
+    REVERSED_TEXT = (
+        "the driver's microstep counter (MSCNT) runs against the steps: the "
+        "[tmc] section reads another driver (cs_pin / uart_pin swapped, e.g. "
+        "within an AWD pair) or the driver direction is inverted (shaft)")
+
+    def note_read(self, pos, mscnt):
+        """Compare this standstill read with the previous one: a driver
+        whose counter runs the other way gets no angle reference.  The
+        firmware's own phase tracking cannot catch it: Kalico re-reads MSCNT
+        at every homing and only logs "phase change"."""
+        prev, self.last_read = self.last_read, (pos, mscnt)
+        if prev is None or self.debug_ref is not None:
+            return
+        v = counting_verdict(prev, self.last_read, self.dir_sign(),
+                             self.phases())
+        if v is None:
+            return
+        if v != "opposite":
+            self.opposite = 0
+            if v == "same" and self.reversed:
+                logging.info("phase_correction: %s MSCNT follows the steps "
+                             "again", self.name)
+                self.reversed = False
+            return
+        self.opposite += 1
+        if self.opposite >= OPPOSITE_CONFIRM and not self.reversed:
+            self.reversed = True
+            msg = ("phase_correction: %s: %s. Correction off for this "
+                   "motor (docs/troubleshooting.md)" % (
+                       self.name, self.REVERSED_TEXT))
+            logging.warning(msg)
+            try:
+                self.pc._respond(msg)
+            except Exception:
+                logging.exception("phase_correction: respond failed")
 
     # Runs from the stepper:sync_mcu_position event (after homing / set
     # position).  Handlers run in registration order = config order: with

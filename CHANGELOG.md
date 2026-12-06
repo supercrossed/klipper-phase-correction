@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+* A driver whose microstep counter runs against the steps is now named
+  as such (#4). The `[tmc]` section then reads another driver than its
+  `[stepper]` drives, most often `cs_pin` / `uart_pin` swapped between
+  the two motors of an AWD pair: the printer runs fine, but each section
+  reads its partner, and the correction stayed off with only "MSCNT
+  mismatch" (and Kalico logged "phase change" at every homing). The
+  plugin compares two standstill reads after homing; such a motor gets
+  no angle reference, and the console, `PHASE_CORRECTION_STATUS`, the
+  readiness check and the measurement errors say what to check. New
+  status field `reversed`; docs/troubleshooting.md has the fix.
 * KlipperScreen: the menu did not load - a comment in
   `klipperscreen/phase_correction.conf` had text after a bracket, and
   KlipperScreen rejects the whole file for that ("Invalid config file").

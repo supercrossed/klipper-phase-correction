@@ -31,7 +31,9 @@ def capabilities(ps_stepper):
     caps = {}
     caps["shift_timing"] = True     # checked at connect, else klippy stops
     caps["phase_ref"] = (True if ps_stepper.ref_ok
-                         else "MSCNT does not match the tracked phase")
+                         and not getattr(ps_stepper, "reversed", False)
+                         else ps_stepper.ref_problem()
+                         or "MSCNT does not match the tracked phase")
     caps["lut_static"] = (True if has_field(tmc, "mslut0")
                           else "driver has no programmable MSLUT")
     caps["quadrature_trim"] = (True if has_field(tmc, "offset_sin90")

@@ -85,6 +85,27 @@ tracks, so that motor is not corrected. It recovers on its own when the
 next check (homing, ENABLE) matches again. `FIRMWARE_RESTART` re-reads
 everything.
 
+**"the driver's microstep counter (MSCNT) runs against the steps"**
+Two reads of the driver's counter at a standstill moved the opposite
+way to the steps between them. The `[tmc...]` section talks to a
+different driver than the `[stepper...]` section with the same name
+drives:
+
+* `cs_pin` (SPI) or `uart_pin` (UART) swapped, most often between the
+  two motors of an AWD pair. The printer still runs, because both
+  drivers of a pair get the same current and settings, but each section
+  reads its partner, whose counter runs the other way. Match each
+  driver's `cs_pin` / `uart_pin` to the motor slot of its
+  `step_pin` / `dir_pin` (your board's pin diagram or the example
+  config of the board).
+* Possibly also a direction inverted inside the driver
+  (`driver_SHAFT: 1`): invert it with `dir_pin: !...` instead.
+
+Kalico and Klipper show the same thing in `klippy.log`: `Stepper
+stepper_x phase change (was .. now ..)` at every homing, also without
+this plugin. The motor stays uncorrected until a later read matches
+the steps again (after the fix: restart and home).
+
 **`PHASE_CORRECTION_STATUS MSCNT=1` shows a non-zero error**
 The angle reference is wrong. Report it with `klippy.log`. Possible causes:
 the driver was reset while running (power glitch), or a driver with an

@@ -548,9 +548,10 @@ class Runner:
         self.pc.idle()
         self.pc.measure_fine_all()
         for n in self.names:
-            if self.pc.steppers[n].reference() is None:
+            why = self.pc.steppers[n].ref_problem()
+            if why is not None:
                 raise self.gcmd.error("%s: no electrical angle reference "
-                                      "(motor not enabled?)" % n)
+                                      "(%s)" % (n, why))
         self.limits = ([float(x) for x in st["axis_minimum"][:3]],
                        [float(x) for x in st["axis_maximum"][:3]])
         self.center, self.z = self._center_z()
@@ -582,9 +583,10 @@ class Runner:
                 frame, rel = gframes[mb]
                 off = self.pc.group_offset(n, mb, rel)
                 if off is None:
+                    why = (self.pc.steppers[mb].ref_problem()
+                           or self.pc.steppers[n].ref_problem())
                     raise self.gcmd.error("%s: no electrical angle "
-                                          "reference (motor not enabled?)"
-                                          % mb)
+                                          "reference (%s)" % (mb, why))
                 frames[mb] = (frame, rel, off)
             m = Motor(n, self.pc.steppers[n], u, chip_name, chip, g, frames)
             m.isolated = isolated

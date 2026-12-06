@@ -1008,6 +1008,8 @@ class PhaseCorrection:
             ref = st.reference()
             if ref is not None:
                 ref_txt = "ok"
+            elif st.reversed:
+                ref_txt = "none - " + st.REVERSED_TEXT
             elif not st.ref_ok:
                 ref_txt = "MSCNT mismatch"
             else:
@@ -1251,6 +1253,9 @@ class PhaseCorrection:
         missing = [a.upper() for a in "xyz" if a not in homed]
         out.append(("block", "Axes not homed: %s" % ", ".join(missing))
                    if missing else ("ok", "Axes homed"))
+        for n, st in self.steppers.items():
+            if st.reversed:
+                out.append(("block", "%s: %s" % (n, st.REVERSED_TEXT)))
         for note in self.group_notes:
             out.append(("warn", note))
         for n, d in self.profile_notes.items():
@@ -1809,6 +1814,8 @@ class PhaseCorrection:
                 "models": {n: (self.store.provenance[n] or {}).get("model")
                            for n in self.names},
                 "capabilities": self.caps,
+                "reversed": [n for n, st in self.steppers.items()
+                             if st.reversed],
                 "saved": (self.profile or {}).get("saved"),
                 "broken": self.broken,
                 "progress": self.progress,

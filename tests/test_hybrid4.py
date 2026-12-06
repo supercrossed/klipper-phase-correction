@@ -77,6 +77,9 @@ class PSt:
     def reference(self):
         return 0.0
 
+    def ref_problem(self):
+        return None
+
     def period(self):
         return 0.8
 
