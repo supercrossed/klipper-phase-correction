@@ -19,9 +19,9 @@ below).
   **Calibrate** buttons. *Vibration test* is the OFF/ON comparison with
   Shake&Tune or Wobblescope ([docs](shaketune.md)); its dialog says which
   of them work on the printer. The
-  measurement buttons are only active when all axes are homed and nothing
-  is printing; they ask for confirmation first, and the state is checked
-  again at *Start*. Enable/Disable acts at once (not while printing).
+  measurement buttons are only active when all axes are homed, nothing
+  is printing, numpy is installed and an accelerometer is configured; they
+  ask for confirmation first, and the state is checked again at *Start*. Enable/Disable acts at once (not while printing).
 * **Next step**: a card on the Overview with what to do now and why a
   button is disabled: home the printer (*Home all axes* sends `G28` after
   a confirmation), calibrate, verify; the button of the next step is the
@@ -37,8 +37,29 @@ below).
   links the report and shows the run's warnings (status `last_run`).
 * **Previous profile**: the Profile card offers *Restore…* when a previous
   profile exists (`PHASE_CORRECTION_RESTORE`; again swaps back).
-* **Checks**: missing numpy or no accelerometer is shown before you press
-  a button.
+* **Before calibrating**: while the next step is a calibration, the
+  Overview lists what the panel can see from the status, live: Klipper and
+  the plugin ready, nothing printing or measuring, numpy, the accelerometer
+  each motor would use (a warning when it was picked by the config order or
+  is not loaded), homed axes, the motors and groups, the kinematics, a
+  driver whose phase did not match at startup, the saved profile and the
+  time. *To fix* is exactly what keeps *Calibrate* greyed out (one rule for
+  the buttons, this list and the check at *Start*); *check* and *note* never
+  block. Below it what only you can check (bed clear, accelerometer firm,
+  cables), and what Klipper checks when the run starts (accelerometer data
+  at standstill, every driver's microstep position).
+* **First calibration guide**: offered on the Overview until the printer
+  has a profile (*Not now* hides the offer; the guide stays reachable from
+  *Before calibrating* and the *How it works* tab). Five steps in the *How
+  it works* tab: the motor error, the step timing that cancels it, what the
+  calibration will do on this printer (time, motors, speeds, from the
+  status), the readiness list above, and how to read the result. The steps
+  with charts use an **example** - a real profile from the project's test
+  printer and the verification that measured exactly its tables
+  (`web/demo/`, `tests/test_web_demo.py` checks the pair) - labelled on
+  every view and never shown as your result. The guide sends nothing to the
+  printer; its last step opens the usual *Calibrate…* dialog (or *Home all
+  axes…*). `?guide=N` opens step N.
 * **Live progress**: while `PHASE_CORRECTION_CALIBRATE` or
   `PHASE_CORRECTION_VERIFY` runs, from the panel or from the console, you see
   the point, speed, direction, ON/OFF state, remaining time and the console

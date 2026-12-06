@@ -272,6 +272,25 @@ pre.cfg { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; backg
 .hiw-now b { color: var(--ink); }
 .hiw-txt { color: var(--ink-2); font-size: 12px; margin: 8px 0 0; }
 .hiw-txt b { color: var(--ink); font-weight: 600; }
+/* readiness list: the symbol carries the state too, not only the colour */
+.ready { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.ready li { display: grid; grid-template-columns: 20px 1fr; gap: 8px; align-items: start; font-size: 13px; }
+.ready .ic { width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; line-height: 1; margin-top: 1px; color: #fff; background: var(--ink-2); }
+.ready .ok .ic { background: var(--good); }
+.ready .block .ic { background: var(--crit); }
+.ready .warn .ic { background: var(--warn); color: #000; }
+.ready .hand .ic { background: transparent; color: var(--ink-2); border: 1.5px solid var(--ink-2); border-radius: 4px; width: 14px; height: 14px; margin: 2px 2px 0; }
+.ready .t { font-weight: 600; }
+.ready .d { color: var(--ink-2); }
+details.card > summary { cursor: pointer; }
+.guide-head { border-left: 3px solid var(--accent); }
+.guide-steps { display: inline-flex; gap: 5px; }
+.guide-steps span { width: 22px; height: 4px; border-radius: 2px; background: var(--border); }
+.guide-steps span.on { background: var(--accent); }
+.demo-note { font-size: 12px; border: 1px dashed var(--border); border-radius: 6px; padding: 6px 10px; margin-top: 10px; color: var(--ink-2); }
+.demo-note b { color: var(--ink); }
+.guide-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0 14px; }
 @media (max-width: 560px) { .fld { grid-template-columns: 1fr auto; } .fld .ctl { grid-column: 1 / 3; grid-row: 2; } .fld .hint { grid-column: 1 / 3; } }
 @media (max-width: 520px) {
   body { padding: 10px 12px 20px; }
@@ -374,7 +393,9 @@ try { if (localStorage.getItem("pc-hist-view") === "grid") S.histView = "grid"; 
 { const q = new URLSearchParams(location.search), t = q.get("tab"); if (["overview", "calibration", "verify", "settings", "history", "how"].includes(t)) S.tab = t;
   // ?calibration=<file>.json / ?verify=<file>.json open that report (links)
   S.pin = {};
-  for (const k of ["calibration", "verify"]) { const f = q.get(k); if (f && /^[\w.-]+\.json$/.test(f)) S.sel[k] = S.pin[k] = f; } }
+  for (const k of ["calibration", "verify"]) { const f = q.get(k); if (f && /^[\w.-]+\.json$/.test(f)) S.sel[k] = S.pin[k] = f; }
+  // ?guide=N opens the first calibration guide at step N (links, screenshots)
+  const g = parseInt(q.get("guide"), 10); if (g >= 0 && g < 5) { S.guide = g; S.tab = "how"; } }
 
 // ---------------------------------------------------------------- moonraker
 function connect() {
@@ -894,17 +915,26 @@ function statusPill() {
   el.lastElementChild.textContent = txt;
   el.title = txt === "on · motors off" ? "Correction is on; it attaches to a motor once the motor is enabled (e.g. at homing)" : "";
 }
+// a measurement cannot start without numpy or an accelerometer (the plugin
+// refuses it); same answer for the toolbar, the next-step card, the
+// readiness list and the check before Start
+function measBlock(p) {
+  const ck = p.checks || {};
+  return ck.numpy === false ? "numpy is missing in Klipper's Python environment"
+    : ck.accelerometer === false ? "No accelerometer in the configuration" : "";
+}
 function runState() {
   const p = pc(), st = (S.status.print_stats || {}).state;
   const busy = !!p.progress, printing = st === "printing" || st === "paused";
   const ha = (S.status.toolhead || {}).homed_axes || "";
   const homed = ["x", "y", "z"].every(a => ha.includes(a));
   const ok = S.connected && S.klippyReady && !S.error && !p.broken;
-  const why = !ok ? "Printer not ready" : busy ? "A measurement is running" : printing ? "Printer is printing" : !homed ? "Home all axes (G28) first" : "";
+  const meas = ok ? measBlock(p) : "";
+  const why = !ok ? "Printer not ready" : busy ? "A measurement is running" : printing ? "Printer is printing" : meas || (!homed ? "Home all axes (G28) first" : "");
   // every motor has a readable verification newer than its calibration and
   // the saved profile (worked out by fillOverview from the reports)
   const verified = !!S.verified;
-  return { p, busy, printing, homed, ok, why, verified };
+  return { p, busy, printing, homed, ok, meas, why, verified };
 }
 // minutes of a run with the printer's current settings
 function estMin(type) {
@@ -913,16 +943,15 @@ function estMin(type) {
   return Math.max(1, Math.round(n * info.sec / 60));
 }
 function buttons() {
-  const { p, busy, printing, homed, ok, verified } = runState();
+  const { p, busy, printing, ok, why, verified } = runState();
   const bt = document.getElementById("b-toggle"), bv = document.getElementById("b-verify"), bc = document.getElementById("b-cal");
   const bl = document.getElementById("b-live");
-  bl.disabled = !ok || busy || printing || !homed;
+  bl.disabled = !!why;
   bt.textContent = p.enabled ? "Disable" : "Enable";
   bt.disabled = !ok || busy || printing || (!p.enabled && !p.saved);
   bt.title = printing ? "Not while printing (it would pause the print)" : !p.enabled && !p.saved ? "Calibrate first" : p.enabled ? "Switch the correction off until the next restart" : "Switch the correction on";
-  bv.disabled = !ok || busy || printing || !homed || !p.saved;
-  bc.disabled = !ok || busy || printing || !homed;
-  const why = !homed ? "Home all axes (G28) first" : printing ? "Printer is printing" : busy ? "Measurement running" : "";
+  bv.disabled = !!why || !p.saved;
+  bc.disabled = !!why;
   bv.title = why || (!p.saved ? "Calibrate first" : "Measure vibration with phase correction on vs off");
   bc.title = why || "Calibrate phase correction";
   // the primary button is the next step
@@ -930,7 +959,7 @@ function buttons() {
   bv.classList.toggle("primary", !!p.saved && !verified && !Object.keys(p.profile_problems || {}).length);
   bl.title = why || "Live view: one motor at one speed, correction off/on in turns";
   const bw = document.getElementById("b-vib");
-  bw.disabled = !ok || busy || printing || !homed || !p.saved;
+  bw.disabled = !!why || !p.saved;
   bw.title = why || (!p.saved ? "Calibrate first" : "OFF/ON comparison with Shake&Tune or Wobblescope (about an hour)");
 }
 function render() {
@@ -952,6 +981,52 @@ function render() {
   else if (S.tab === "how") { if (document.getElementById("hiw")) fillHow(); }
   else if (S.tab !== "overview") fillReport(S.tab);
   else fillOverview();
+}
+
+// ---------------------------------------------------------------- readiness
+// What the panel can see before a calibration, live from the status.
+// "block" is exactly what keeps Calibrate greyed out (runState().why);
+// "warn" is worth a look, "info" a note. Klipper checks the rest itself
+// when the run starts (accelerometer data at standstill, every driver's
+// microstep position) and stops before the first stroke if it fails.
+const DOC = "https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/";
+function readiness() {
+  const r = runState(), p = r.p, ck = p.checks || {}, out = [];
+  const add = (lvl, t, d) => out.push({ lvl, t, d });
+  add(r.ok ? "ok" : "block", "Klipper and the plugin", r.ok ? `ready · phase_correction ${esc(p.version || "")}` : p.broken ? `plugin disabled: ${esc(p.broken)}` : "not ready");
+  add(r.busy || r.printing ? "block" : "ok", "Printer free", r.busy ? "a measurement is running" : r.printing ? "printing or paused: finish or cancel the job first" : "no print and no measurement running");
+  add(ck.numpy === false ? "block" : ck.numpy ? "ok" : "info", "numpy", ck.numpy === false ? `missing in Klipper's Python environment: install it (<a href="${DOC}installation.md" target="_blank" rel="noopener">installation</a>), then restart Klipper` : ck.numpy ? "installed in Klipper's Python environment" : "not reported by this plugin version");
+  if (ck.accelerometer === false) add("block", "Accelerometer", "none in the configuration (adxl345, lis2dw, beacon, …): the calibration measures with one");
+  else for (const [n, a] of Object.entries(ck.accel || {})) {
+    const order = /, also (possible|present):/.test(a.source || ""), lost = a.chip && !a.found;
+    add(lost || order || !a.chip ? "warn" : "ok", `Accelerometer · ${esc(glabel(p, n))}`, `<b>${esc(a.chip || "none")}</b> <span class="muted">(${esc(a.source || "?")})</span>${lost ? " · not among the accelerometers Klipper has loaded" : ""}${order ? " · chosen by the config order: make sure it is on the part this motor moves" : ""}`);
+  }
+  const ha = (S.status.toolhead || {}).homed_axes || "", miss = ["x", "y", "z"].filter(a => !ha.includes(a));
+  add(r.homed ? "ok" : "block", "Axes homed", r.homed ? "X, Y and Z" : `not homed: ${miss.join(", ").toUpperCase()} · <i>Home all axes…</i> sends G28`);
+  const L = leaders(p), gn = p.group_notes || [];
+  add(gn.length ? "warn" : "ok", "Motors", (L.map(n => esc(glabel(p, n))).join(" · ") || "none") + (Object.keys(p.groups || {}).length ? " · a motor group is measured as one" : "") + gn.map(x => `<br>${esc(x)}`).join(""));
+  const kin = (p.speeds || {}).kinematics;
+  if (kin) add(/^(corexy|hybrid_corexy)$/.test(kin) ? "ok" : "info", "Kinematics", /^(corexy|hybrid_corexy)$/.test(kin) ? `${esc(kin)} · tested` : `${esc(kin)} · see <a href="${DOC}hardware.md#kinematics" target="_blank" rel="noopener">what is tested</a>`);
+  const bad = Object.entries(p.capabilities || {}).filter(([, c]) => c && c.phase_ref === false).map(([n]) => n);
+  if (bad.length) add("warn", "Driver phase", `${esc(bad.join(", "))}: the driver's microstep counter did not match at startup; checked again when the run starts`);
+  if (p.profile_error) add("warn", "Saved profile", `not loaded: ${esc(p.profile_error)} · a calibration writes a new one`);
+  else if (p.saved) add("info", "Saved profile", `from ${esc(p.saved)}: a calibration replaces it, the current one is kept as the previous profile (<i>Restore</i> swaps back)`);
+  try { add("info", "Time", `about ${estMin("calibration")} min, then about ${estMin("verify")} min to verify`); } catch (e) {}
+  return out;
+}
+const READY_HAND = ["The whole bed is clear: no clips, scraper, dock or parked carriage in the way of fast strokes across the bed",
+  "Nothing loose on the toolhead; the accelerometer is screwed or clipped on firmly",
+  "Cables and the filament tube can follow the full travel",
+  "Heaters can stay off; for the closest result run it at about your usual chamber temperature"];
+function readyHtml(home) {
+  const items = readiness(), r = runState();
+  const IC = { ok: "✓", block: "✕", warn: "!", info: "i" }, NAME = { ok: "ok", block: "to fix", warn: "check", info: "note" };
+  const li = i => `<li class="${i.lvl}"><span class="ic" role="img" aria-label="${NAME[i.lvl]}">${IC[i.lvl]}</span><span><span class="t">${i.t}</span> · <span class="d">${i.d}</span></span></li>`;
+  return { nb: items.filter(i => i.lvl === "block").length, nw: items.filter(i => i.lvl === "warn").length,
+    html: `<ul class="ready">${items.map(li).join("")}</ul>
+      <div class="sub" style="margin:12px 0 0">Only you can check:</div>
+      <ul class="ready">${READY_HAND.map(t => `<li class="hand"><span class="ic" aria-hidden="true"></span><span>${esc(t)}</span></li>`).join("")}</ul>
+      <p class="hiw-txt">Klipper checks the rest when the run starts: the accelerometer must deliver data at standstill and every driver must report its microstep position, otherwise the run stops before the first stroke.</p>${home && r.ok && !r.busy && !r.printing && !r.homed ? `<div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn primary" id="b-home" title="G28: home all axes, as your printer's homing does">Home all axes…</button></div>` : ""}` };
 }
 
 // overview: live progress + current profile + latest results
@@ -988,7 +1063,14 @@ function viewOverview() {
   const probs = Object.entries(p.profile_problems || {});
   if (p.profile_error) h += `<div class="warnbox"><b>Profile not loaded:</b> ${esc(p.profile_error)}</div>`;
   if (probs.length) h += `<div class="warnbox"><b>Profile does not match the current driver setup</b> – ${p.forced ? "correction forced on (FORCE=1)" : "correction stays off"}.<br>${probs.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}<br>Run a new calibration, or restore the settings.</div>`;
+  const r = runState(), calNext = !p.saved || probs.length;
+  if (!p.saved && r.ok && !r.busy && !guideDone()) h += `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div><b>First time here?</b> A short guide (5 steps, about 2 minutes) shows what the correction does, what the calibration will do to your printer and how to read the result. It does not move the printer.</div><div class="row" style="gap:6px"><button class="btn" data-guide="no">Not now</button><button class="btn primary" data-guide="0">Start the guide</button></div></div></div>`;
   h += `<div id="ov-next">${nextStep()}</div>`;
+  if (calNext && r.ok && !r.busy) {
+    const rd = readyHtml(false);
+    h += `<details class="card" id="ov-ready"${rd.nb ? " open" : ""}><summary><b>Before calibrating</b> · ${rd.nb ? `<span style="color:var(--crit)">${rd.nb} to fix</span>` : "nothing blocks it"}${rd.nw ? ` · ${rd.nw} to check` : ""}</summary>${rd.html}
+      <div class="row" style="justify-content:flex-end;margin-top:6px"><a href="#" class="small" data-guide="0">Open the first calibration guide</a></div></details>`;
+  }
   h += `<div id="live">${liveHtml()}</div>`;
   h += `<div id="ov-latest"><div class="empty">Loading results…</div></div>`;
   h += `<div class="card"><h3>Profile</h3><div class="kv" style="margin-top:6px">
@@ -1552,6 +1634,7 @@ function bindEstop() {
 }
 function bindView() {
   bindEstop();
+  bindGuide();
   const rb = document.getElementById("b-restore");
   if (rb) rb.onclick = async () => {
     const p = pc();
@@ -2449,7 +2532,71 @@ const HIW = S.hiw = { load: null, profile: null, cfg: null, err: null, missing: 
   motor: null, dir: 1, v: null, pos: 0, zoom: null, measH: null, ver: new Map(), model: null, geo: null,
   play: !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) };
 const HIW_DOCS = "https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/how_it_works.md";
-function viewHow() { return `<div id="hiw"><div class="empty">Loading the profile…</div></div>`; }
+const HIW_EX = ` <span class="src edit" style="margin-left:6px">example</span>`;
+function viewHow() { return `<div id="hiw"><div class="empty">Loading the ${S.guide != null ? "guide" : "profile"}…</div></div>`; }
+// ---- first calibration guide: five steps in this tab. Steps with charts
+// draw the How it works views from an example profile and the verification
+// that measured exactly those tables (web/demo/, from the project's test
+// printer, labelled on every view); the others read the live status. It
+// sends nothing to the printer: the last step hands over to Calibrate…
+const GUIDE = [
+  { t: "Your motors are not perfectly even", charts: true, p: "A stepper motor should move evenly through each electrical cycle (4 full steps, 0.8 mm of belt on a typical printer). In reality it runs a little ahead and a little behind, the same way in every cycle. The printer turns that into vibration of the toolhead, one cause of fine vertical banding (VFA) on walls. Press <b>Play</b> to follow one cycle, slowed down." },
+  { t: "The fix: each step a little earlier or later", charts: true, p: "The plugin moves the moment of every STEP pulse by a few microseconds so that the error cancels. The motor makes the same steps as before; nothing is flashed and no driver setting changes. Each speed has its own correction, and above the calibrated speeds it fades out. Try the speed slider." },
+  { t: "What the calibration will do", charts: false },
+  { t: "Is your printer ready?", charts: false },
+  { t: "How to read the result", charts: true, p: "After the calibration, <b>Verify</b> runs the speeds again with the correction off and on, in random order, and measures the toolhead's vibration at each motor harmonic. Look at the speeds you print at. Weak harmonics may be skipped, that is normal. The correction removes the motor's own periodic error, not the frame's resonances, so the vibration as a whole changes less than the harmonics. This is the example printer's result; yours will differ." }];
+const guideDone = () => { try { return localStorage.getItem("ps-guide-done") === "1"; } catch (e) { return false; } };
+function guideOpen(k) { S.guide = k; window.scrollTo(0, 0); setTab("how"); }
+function guideClose() { S.guide = null; try { localStorage.setItem("ps-guide-done", "1"); } catch (e) {} render(); }
+function bindGuide() {
+  document.querySelectorAll("[data-guide]").forEach(b => b.onclick = e => {
+    e.preventDefault();
+    const a = b.dataset.guide;
+    if (a === "close" || a === "no") guideClose();
+    else if (a === "cal") { guideClose(); document.getElementById("b-cal").click(); }
+    else guideOpen(+a);
+  });
+}
+function guideHead() {
+  const k = S.guide, g = GUIDE[k], d = (HIW.demo && HIW.profile && HIW.profile.demo) || {};
+  return `<div class="card guide-head"><div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="muted small">First calibration guide · step ${k + 1} of ${GUIDE.length}</span><span class="guide-steps" aria-hidden="true">${GUIDE.map((x, i) => `<span class="${i <= k ? "on" : ""}"></span>`).join("")}</span><a href="#" class="small" data-guide="close">Close the guide</a></div>
+    <h3 style="margin-top:8px">${g.t}</h3>${g.p ? `<p class="small" style="margin:6px 0 0">${g.p}</p>` : ""}
+    ${g.charts ? `<div class="demo-note"><b>Example data, not your printer:</b> ${esc(d.printer || "the project's test printer")}${d.calibrated ? `, calibrated ${esc(d.calibrated)}` : ""}${d.verified ? `, verified ${esc(d.verified)}` : ""}. After your calibration the <i>How it works</i> tab shows your own motors.</div>` : ""}</div>`;
+}
+function guideNav() {
+  const k = S.guide, r = runState();
+  let next;
+  if (k < GUIDE.length - 1) next = `<button class="btn primary" data-guide="${k + 1}">Next</button>`;
+  else if (!r.why) next = `<button class="btn primary" data-guide="cal">Calibrate…</button>`;
+  else if (r.ok && !r.busy && !r.printing && !r.meas && !r.homed) next = `<span class="row" style="gap:8px"><span class="muted small">Calibrate needs homed axes</span><button class="btn primary" id="b-home" title="G28: home all axes, as your printer's homing does">Home all axes…</button></span>`;
+  else next = `<span class="muted small">${esc(r.why)}</span>`;
+  return `<div class="guide-nav">${k ? `<button class="btn" data-guide="${k - 1}">Back</button>` : `<a href="#" class="small" data-guide="close">Skip the guide</a>`}${next}</div>`;
+}
+// step 3: what the run will do on this printer, from the live status
+function guidePlan() {
+  const p = pc(), L = leaders(p), kin = (p.speeds || {}).kinematics || "";
+  const tiles = [];
+  let sec = 30;
+  try { tiles.push(tile("Calibration", `≈ ${estMin("calibration")} min`, `then ≈ ${estMin("verify")} min to verify`, false)); } catch (e) {}
+  tiles.push(tile("Motors", String(L.length), L.map(n => glabel(p, n)).join(" · ") || "–", false));
+  try {
+    const info = spInfo("calibration"), lim = spLimit({ max: info.max }, info); sec = info.sec;
+    const use = info.def.filter(v => info.un.some(u => v * u <= lim + 1e-9));
+    const top = Math.max(0, ...info.def.flatMap(v => info.un.map(u => v * u)).filter(x => x <= lim + 1e-9));
+    if (use.length) tiles.push(tile("Motor speeds", `${use[0]}–${use[use.length - 1]} mm/s`, `${use.length} speeds, both directions · toolhead up to ≈ ${fmt(top, 0)} mm/s`, false));
+  } catch (e) {}
+  const diag = kin === "corexy" || kin === "hybrid_corexy";
+  return `<div class="tiles" style="margin-bottom:12px">${tiles.join("")}</div>
+    <div class="card"><ul class="hiw-txt" style="margin:0;padding-left:18px;line-height:1.55;font-size:13px">
+      <li><b>Z moves to the calibration height</b> first, then the toolhead goes to the bed centre.</li>
+      <li><b>One motor${Object.keys(p.groups || {}).length ? " (or motor group)" : ""} at a time</b>, the toolhead runs fast strokes back and forth through the centre, as long as the bed allows, while the accelerometer records${diag ? `. On ${esc(kin)} one motor alone moves the toolhead ${kin === "corexy" ? "diagonally" : "along its own direction"}` : ""}.</li>
+      <li>It goes through the speeds above, about ${fmt(sec, 0)} s per speed and motor. It is loud at the top speeds; that is normal.</li>
+      <li>It can be stopped after the current point (<i>Stop</i> in the run card); the previous profile then stays. <i>Emergency stop</i> shuts Klipper down at once.</li>
+      <li>At the end the <b>profile is saved and the correction switched on</b>. The Calibrate dialog offers <i>Verify afterwards</i> in the same run.</li></ul>
+      <p class="hiw-txt">The dialog behind <b>Calibrate…</b> shows all of this again, with the speeds and the accelerometer to use, before anything moves.</p></div>`;
+}
+// the plugin status the views read; the guide's example brings its own
+const hiwP = () => HIW.demo ? { steppers: Object.keys((HIW.profile || {}).steppers || {}), harmonics: (HIW.profile || {}).harmonics, groups: {}, speeds: {} } : pc();
 const hiwFloor = x => { const m = 10 ** Math.floor(Math.log10(x)); return [5, 2, 1].map(k => k * m).find(s => s <= x * (1 + 1e-9)); };
 const hiwNice = x => { const m = 10 ** Math.floor(Math.log10(x)); return [1, 2, 2.5, 5, 10].map(k => k * m).find(s => s >= x * (1 - 1e-9)); };
 const hiwSig = (x, n = 3) => x == null || !isFinite(x) ? "–" : String(+Number(x).toPrecision(n));
@@ -2458,6 +2605,12 @@ const hiwWrap = (x, p) => ((x % p) + p) % p;
 async function fillHow() {
   const el = document.getElementById("hiw");
   if (!el) return;
+  if (S.guide != null && !GUIDE[S.guide].charts) {
+    HIW.model = null;
+    el.innerHTML = guideHead() + (S.guide === 2 ? guidePlan() : `<div class="card">${readyHtml(true).html}</div>`) + guideNav();
+    bindView(); return;
+  }
+  if (S.guide != null) return fillDemo(el);
   const p = pc(), dir = resultsDir();
   if (!dir) { el.innerHTML = `<div class="card empty">The results folder (results_dir) is outside Klipper's config directory, so the panel cannot read the profile from it.</div>`; return; }
   const file = String(p.profile || "").split("/").pop() || "profile.json";
@@ -2479,7 +2632,31 @@ async function fillHow() {
   const mine = HIW.load, out = await mine.done;
   if (HIW.load !== mine || S.tab !== "how" || !document.getElementById("hiw")) return;
   if (out.err) HIW.load = null;          // try again on the next render
-  Object.assign(HIW, out);
+  Object.assign(HIW, out, { demo: false, demoVerify: null });
+  hiwRender();
+}
+// the guide's example: served next to this page (web/demo/), no printer.cfg
+async function fillDemo(el) {
+  if (!HIW.load || HIW.load.key !== "demo") {
+    HIW.load = { key: "demo", done: (async () => {
+      const out = { profile: null, cfg: null, err: null, missing: false, file: "demo/profile.json", demoVerify: null };
+      try {
+        const [a, b] = await Promise.all(["demo/profile.json", "demo/verify.json"].map(u => fetch(u, { cache: "no-cache" })));
+        if (!a.ok) throw new Error(`HTTP ${a.status} for demo/profile.json`);
+        out.profile = await a.json();
+        if (b.ok) out.demoVerify = numbers(await b.json());
+      } catch (e) { out.err = String(e.message || e); }
+      return out;
+    })() };
+  }
+  const mine = HIW.load, out = await mine.done;
+  if (HIW.load !== mine || S.tab !== "how" || S.guide == null || !document.getElementById("hiw")) return;
+  if (out.err) {
+    HIW.load = null;
+    el.innerHTML = guideHead() + `<div class="errbox">The guide's example could not be loaded (${esc(out.err)}): the files in <code>web/demo/</code> may be missing. Update the plugin, or skip to the next step.</div>` + guideNav();
+    bindView(); return;
+  }
+  Object.assign(HIW, out, { demo: true });
   hiwRender();
 }
 // rotation_distance / (full steps x microsteps x gear ratio) and the
@@ -2503,10 +2680,10 @@ function hiwGeo(name, entry) {
       notes.push(`printer.cfg now gives a ${hiwSig(stepDist * 1000, 4)} µm microstep (${usteps} per full step); the profile was calibrated with ${hiwSig(fp.step_dist * 1000, 4)} µm (${fp.phases / 4} per full step). The plugin reports that as a profile mismatch; the views use printer.cfg.`);
   } else if (num(fp.step_dist) && num(fp.phases)) {
     stepDist = fp.step_dist; usteps = fp.phases / 4;
-    src = "the profile's fingerprint (step distance and microsteps recorded at calibration)";
-    if (!cfg) notes.push("printer.cfg could not be read through Moonraker: the microstep size comes from the profile's fingerprint, and speed_min / speed_full / fade_start / fade_end / blend_band are taken as the plugin's defaults.");
+    src = HIW.demo ? "the example profile's fingerprint (recorded at its calibration)" : "the profile's fingerprint (step distance and microsteps recorded at calibration)";
+    if (!cfg && !HIW.demo) notes.push("printer.cfg could not be read through Moonraker: the microstep size comes from the profile's fingerprint, and speed_min / speed_full / fade_start / fade_end / blend_band are taken as the plugin's defaults.");
   } else {
-    const per = num((((pc().speeds || {}).defaults || {})[name] || {}).period_mm) || 0.8;
+    const per = num((((hiwP().speeds || {}).defaults || {})[name] || {}).period_mm) || 0.8;
     usteps = 16; stepDist = per / 64; fallback = true;
     src = "assumed";
     notes.push(`Neither printer.cfg nor the profile says how fine this motor steps: ${hiwSig(per, 4)} mm per electrical cycle and 16 microsteps are assumed (a 1.8° motor with rotation_distance 40). The shifts in µm scale with the real period; the microstep fractions are a guess.`);
@@ -2522,11 +2699,12 @@ function hiwNoProfile() {
   return `<div class="card next"><h3>No profile yet</h3>
     <p class="small" style="margin:6px 0">This tab draws what the correction does to each motor: the shift over one electrical cycle, the STEP pulses it moves, and how both change with speed. All of it comes from the calibration profile (<code>${esc(HIW.file || "profile.json")}</code>), and there is none yet.</p>
     <p class="small" style="margin:6px 0"><b>To get one:</b> home the printer and press <b>Calibrate</b> (about ${estMin("calibration")} min, the toolhead runs fast strokes across the bed). The profile is saved when it finishes; then come back here.</p>
-    <div class="row" style="justify-content:space-between"><a class="small" href="${HIW_DOCS}" target="_blank" rel="noopener">How it works (docs)</a>${r.ok && !r.busy && !r.printing && r.homed ? `<button class="btn primary" data-click="b-cal">Calibrate…</button>` : ""}</div></div>`;
+    <p class="small" style="margin:6px 0">The <b>first calibration guide</b> shows all of these views on an example printer, then what the calibration will do to yours.</p>
+    <div class="row" style="justify-content:space-between"><a class="small" href="${HIW_DOCS}" target="_blank" rel="noopener">How it works (docs)</a><span class="row" style="gap:6px"><button class="btn${r.why ? " primary" : ""}" data-guide="0">Open the guide</button>${!r.why ? `<button class="btn primary" data-click="b-cal">Calibrate…</button>` : ""}</span></div></div>`;
 }
 // the motor's entries in the profile and what limits the view
 function hiwSetup() {
-  const prof = HIW.profile, p = pc(), notes = [];
+  const prof = HIW.profile, p = hiwP(), notes = [];
   if (!prof || typeof prof !== "object" || !prof.steppers || typeof prof.steppers !== "object" || prof.type)
     return { error: `${HIW.file} is not a phase correction profile${prof && prof.type ? ` (it is a ${String(prof.type)} report)` : ""}.` };
   const have = Object.keys(prof.steppers).filter(n => prof.steppers[n] && typeof prof.steppers[n] === "object");
@@ -2549,7 +2727,7 @@ function hiwSetup() {
 function hiwRender() {
   const el = document.getElementById("hiw");
   if (!el) return;
-  const p = pc();
+  const p = hiwP();
   HIW.model = null;
   if (HIW.err) { el.innerHTML = `<div class="errbox">Could not read the profile: ${esc(HIW.err)} <a href="#" id="hiw-retry">Retry</a></div>`; document.getElementById("hiw-retry").onclick = e => { e.preventDefault(); fillHow(); }; return; }
   if (HIW.missing || !HIW.profile) { el.innerHTML = hiwNoProfile(); bindView(); return; }
@@ -2562,8 +2740,8 @@ function hiwRender() {
   const g = entry.group && Array.isArray(entry.group.members) ? entry.group : null;
   const partners = g ? g.members.filter(x => x !== n).map(String) : ((p.groups || {})[n] || Object.values(p.groups || {}).find(x => x.includes(n)) || []).filter(x => x !== n);
   const leader = g && typeof g.leader === "string" ? g.leader : (Object.entries(p.groups || {}).find(([, m]) => m.includes(n)) || [n])[0];
-  let h = `<div class="sub" style="margin-bottom:10px">What the correction does to one motor, computed in this page from the saved profile with the same formula as the plugin's step generator. Read-only: nothing here moves the printer or changes a setting. <a href="${HIW_DOCS}" target="_blank" rel="noopener">Background</a></div>`;
-  h += `<div class="card hiw-bar"><div class="hiw-row"><span class="k">Motor</span><span class="chips">${names.map((x, i) => `<span class="chip ${x === n ? "active" : ""}" data-hiw="m" data-i="${i}">${esc(x)}</span>`).join("")}</span>
+  let h = S.guide != null ? "" : `<div class="sub" style="margin-bottom:10px">What the correction does to one motor, computed in this page from the saved profile with the same formula as the plugin's step generator. Read-only: nothing here moves the printer or changes a setting. <a href="${HIW_DOCS}" target="_blank" rel="noopener">Background</a> · <a href="#" data-guide="0">First calibration guide</a></div>`;
+  h += `<div class="card hiw-bar" data-gs="0 1 4"><div class="hiw-row"><span class="k">Motor</span><span class="chips">${names.map((x, i) => `<span class="chip ${x === n ? "active" : ""}" data-hiw="m" data-i="${i}">${esc(x)}</span>`).join("")}</span>
     <span class="k" style="min-width:0;margin-left:8px">Direction</span><span class="chips">${[[1, "+"], [-1, "−"]].map(([d, t]) => `<span class="chip ${d === HIW.dir ? "active" : ""}" data-hiw="d" data-i="${d}" title="the motor turning in its ${d > 0 ? "positive" : "negative"} direction (each direction has its own tables)">${t}</span>`).join("")}</span></div>`;
   if (!ps.vtop) {
     el.innerHTML = h + `</div>` + notes.map(x => `<div class="warnbox">${esc(x)}</div>`).join("") + `<div class="card empty">The profile has no correction tables for <b>${esc(n)}</b>${hs.length ? ` (harmonics ${esc(hs.map(x => "H" + x).join(" "))})` : ""}: nothing is added to this motor's steps. Calibrate it to get them.</div>`;
@@ -2589,20 +2767,20 @@ function hiwRender() {
       <span class="muted small" id="hiw-slow"></span></div>
     <div class="hiw-now small" id="hiw-now"></div></div>`;
   h += notes.map(x => `<div class="warnbox">${esc(x)}</div>`).join("");
-  h += `<div class="tiles" id="hiw-tiles" style="margin-bottom:12px"></div>`;
+  h += `<div class="tiles" id="hiw-tiles" style="margin-bottom:12px" data-gs="0 1 4"></div>`;
   const C = SERIES(), hleg = hs.map((x, i) => ({ label: "H" + x, color: C[i % C.length] }));
   h += `<div class="grid2">
-    <div class="card"><h3>1 · The motor is not perfect <span class="src" style="margin-left:6px">estimate</span></h3>
+    <div class="card" data-gs="0"><h3>1 · The motor is not perfect <span class="src" style="margin-left:6px">estimate</span></h3>
       <div class="sub">estimated periodic position error of ${esc(n)} over one electrical cycle = −correction</div>
       ${legend([{ label: "commanded", color: "var(--ink-2)", dash: true }, { label: "estimated actual, without correction", color: "var(--off)" }])}
       ${chart({ draw: hiwDrawDev, frame: hiwMarkDev, height: 250 })}
       <p class="hiw-txt">The dashed diagonal is where the motor is told to be; the orange line is where it is estimated to be, with the gap drawn larger so it shows (the factor is in the chart). <b>This is an estimate derived from the calibration, not a measurement</b>: the plugin never measures the rotor angle. It is the error that would explain the vibration the accelerometer saw, assuming the correction cancels it exactly. Measuring it directly would need an encoder on the motor shaft.</p></div>
-    <div class="card"><h3>2 · The correction <span class="src panel" style="margin-left:6px">exact</span></h3>
+    <div class="card" data-gs="1"><h3>2 · The correction <span class="src panel" style="margin-left:6px">exact</span></h3>
       <div class="sub">the shift the plugin adds to the commanded position, one electrical cycle (4 full steps)</div>
       ${legend([{ label: "sum = what is applied", color: "var(--on)" }].concat(hleg))}
       ${chart({ draw: hiwDrawCurve, frame: hiwMarkCurve, height: 250, snap: false, unit: "µm", tipDigits: 3 })}
       <p class="hiw-txt">Left axis: µm of belt travel; right axis: the same in microsteps of this motor. The thin lines are the harmonics of the electrical angle the profile holds, the thick line is their sum, exactly what the step generator adds at this speed and direction. Move the speed slider: the shape changes because every harmonic has its own size and phase per speed.</p></div></div>`;
-  h += `<div class="card" style="margin-bottom:12px"><div class="row" style="justify-content:space-between"><div><h3>3 · Cancel it with step timing</h3>
+  h += `<div class="card" style="margin-bottom:12px" data-gs="1"><div class="row" style="justify-content:space-between"><div><h3>3 · Cancel it with step timing</h3>
       <div class="sub" style="margin:0">motor position in microsteps against time; below: when each STEP pulse is sent</div></div>
       <span class="chips" role="group" aria-label="zoom">${zooms.map(z => `<span class="chip ${z === HIW.zoom ? "active" : ""}" data-hiw="z" data-i="${z}">${z === "all" ? "whole cycle" : z + " microsteps"}</span>`).join("")}</span></div>
       ${legend([{ label: "ideal (commanded)", color: "var(--ink-2)", dash: true }, { label: "stock steps", color: "var(--off)" }, { label: "corrected steps", color: "var(--on)" }])}
@@ -2610,13 +2788,21 @@ function hiwRender() {
       <p class="hiw-txt">A stepper can only stand on microsteps, so the smooth commanded motion (dashed) becomes a staircase. Stock firmware takes each step when the commanded position passes half-way to the next microstep (orange). The plugin takes it when the commanded position <i>plus the shift</i> gets there (blue): the same steps, a little earlier or later. Time shift = shift / speed, so the same µm are fewer µs at a higher speed. The two rows of ticks are the STEP pulses; the grey links join each stock pulse to its corrected one.</p>
       <details id="hiw-seq" data-remember="ps-hiw-seq"><summary>Sample of the step sequence (table)</summary><div id="hiw-table"></div></details></div>`;
   h += `<div class="grid2">
-    <div class="card"><h3>4 · How it changes with speed</h3>
+    <div class="card" data-gs="4"><h3>4 · How it changes with speed</h3>
       <div class="sub">applied amplitude per harmonic and direction · dot = calibrated speed, between the dots interpolated</div>
       ${chart(hiwHeatSpec())}<div id="hiw-heatleg"></div>
       <p class="hiw-txt">Each row is one harmonic in one direction, each column a motor speed (log scale); the colour is the amplitude of the shift actually applied there. Hatched: where the correction <b>ramps in</b> from standstill and where it <b>fades out</b> above the fastest calibrated speed; outside of them it is off. The line is the speed chosen above.</p></div>
-    <div class="card" id="hiw-meas"><h3>5 · Measured: vibration off vs on <span class="src cfg" style="margin-left:6px">measured</span></h3><div class="empty">Looking for a verification…</div></div></div>`;
-  h += `<div class="card"><h3>Where the numbers come from</h3><div class="kv" style="margin-top:6px">${hiwFacts(ps, geo, entry, partners, g)}</div></div>`;
-  el.innerHTML = h;
+    <div class="card" id="hiw-meas" data-gs="4"><h3>5 · Measured: vibration off vs on <span class="src cfg" style="margin-left:6px">measured</span></h3><div class="empty">Looking for a verification…</div></div></div>`;
+  h += `<div class="card" data-gs=""><h3>Where the numbers come from</h3><div class="kv" style="margin-top:6px">${hiwFacts(ps, geo, entry, partners, g)}</div></div>`;
+  if (S.guide != null) {
+    // only this step's views; each says it is the example
+    el.innerHTML = guideHead() + h + guideNav();
+    el.querySelectorAll("[data-gs]").forEach(x => { if (!x.dataset.gs.split(" ").includes(String(S.guide))) x.remove(); });
+    el.querySelectorAll(".grid2").forEach(x => { if (!x.children.length) x.remove(); });
+    el.querySelectorAll(".card:not(.guide-head) h3").forEach(x => x.insertAdjacentHTML("beforeend", HIW_EX));
+    el.querySelectorAll(".warnbox").forEach(x => x.remove());
+    bindGuide();
+  } else el.innerHTML = h;
   hiwBind(names);
   hiwUpdate();
   hiwMeasured();
@@ -2644,7 +2830,7 @@ function hiwPeak(ps, vs) {
   return peak;
 }
 function hiwFacts(ps, geo, entry, partners, g) {
-  const p = pc(), prof = HIW.profile, s = ps.src, r = [];
+  const p = hiwP(), prof = HIW.profile, s = ps.src, r = [];
   const row = (k, v) => r.push(`<span class="k">${k}</span><span>${v}</span>`);
   const from = on => on ? `<span class="src cfg">printer.cfg</span>` : `<span class="src">default</span>`;
   row("Electrical period", `<b>${hiwSig(geo.period, 4)} mm</b> of travel = 4 full steps = ${geo.n} microsteps`);
@@ -2936,23 +3122,27 @@ function hiwHeatSpec() {
 async function hiwMeasured() {
   const box = document.getElementById("hiw-meas"), key = HIW.leader, mkey = HIW.mkey;
   if (!box) return;
-  const files = S.files.filter(f => f.filename.startsWith("verify-"));
-  const ck = key + "|" + files.map(f => f.filename).join(",");
-  if (!HIW.ver.has(ck)) HIW.ver.set(ck, (async () => {
-    for (const f of files.slice(0, 8)) {
-      let d; try { d = await loadReport(f.filename); } catch (e) { continue; }
-      if (d && d.type === "verify" && Array.isArray(d.rows) && d.rows.some(r => r && r.stepper === key && r.disp_h && typeof r.disp_h === "object")) return { file: f.filename, data: d };
-    }
-    return null;
-  })());
-  const v = await HIW.ver.get(ck);
+  let v;
+  if (HIW.demo) v = HIW.demoVerify ? { file: String((HIW.demoVerify.demo || {}).report || "verify.json"), data: HIW.demoVerify } : null;
+  else {
+    const files = S.files.filter(f => f.filename.startsWith("verify-"));
+    const ck = key + "|" + files.map(f => f.filename).join(",");
+    if (!HIW.ver.has(ck)) HIW.ver.set(ck, (async () => {
+      for (const f of files.slice(0, 8)) {
+        let d; try { d = await loadReport(f.filename); } catch (e) { continue; }
+        if (d && d.type === "verify" && Array.isArray(d.rows) && d.rows.some(r => r && r.stepper === key && r.disp_h && typeof r.disp_h === "object")) return { file: f.filename, data: d };
+      }
+      return null;
+    })());
+    v = await HIW.ver.get(ck);
+  }
   if (!document.body.contains(box) || HIW.mkey !== mkey) return;
-  const head = `<h3>5 · Measured: vibration off vs on <span class="src cfg" style="margin-left:6px">measured</span></h3>`;
+  const head = `<h3>5 · Measured: vibration off vs on <span class="src cfg" style="margin-left:6px">measured</span>${HIW.demo ? HIW_EX : ""}</h3>`;
   const enc = `<p class="hiw-txt">This is the only measured part of the tab, and it is the <b>toolhead</b> the accelerometer measures, through the belts and the frame. The rotor angle itself is never measured: that would need an encoder on the motor shaft.</p>`;
   HIW.measSpec = null;
   if (!v) {
     const r = runState();
-    box.innerHTML = head + `<div class="empty">No verification report for <b>${esc(key)}</b> yet.<br>Verify measures the vibration at each motor harmonic with the correction off and on.${r.ok && !r.busy && !r.printing && r.homed && r.p.saved ? `<br><button class="btn" data-click="b-verify" style="margin-top:8px">Verify…</button>` : ""}</div>` + enc;
+    box.innerHTML = head + `<div class="empty">No verification report for <b>${esc(key)}</b> yet.<br>Verify measures the vibration at each motor harmonic with the correction off and on.${!HIW.demo && !r.why && r.p.saved ? `<br><button class="btn" data-click="b-verify" style="margin-top:8px">Verify…</button>` : ""}</div>` + enc;
     bindView(); return;
   }
   const d = v.data, arms = Array.isArray(d.arms) && d.arms.length > 1 ? [String(d.arms[0]), String(d.arms[1])] : ["off", "on"];
@@ -2979,13 +3169,13 @@ async function hiwMeasured() {
   const reps = uniq(rows.map(r => r.rep)).length;
   const notes = [];
   if (d.schema !== 3) notes.push(`older report format (${esc(String(Number(d.schema) || "?"))}), read as far as possible`);
-  if (fits(d, key) === false) notes.push("<b>measured other tables than the ones in use</b>");
+  if (!HIW.demo && fits(d, key) === false) notes.push("<b>measured other tables than the ones in use</b>");
   if (key !== HIW.motor) notes.push(`measured as the group of ${esc(key)}`);
   const x0 = speeds[0], x1 = speeds[speeds.length - 1];
   HIW.measSpec = series.length && speeds.length ? { series, xlog: speeds.length > 1, xTicks: speeds.length > 1 ? speeds : null, xFmt: x => String(x), xLabel: "motor speed [mm/s]", yLabel: "vibration [µm]", unit: "µm", xUnit: "mm/s", height: 240, tipDigits: 3,
     xDomain: speeds.length > 1 ? [x0 / 1.08, x1 * 1.08] : null } : null;
   if (HIW.measSpec) HIW.measSpec.markers = hiwMeasMark(HIW.measSpec);
-  box.innerHTML = head + `<div class="sub">toolhead vibration at each motor harmonic · verification ${esc(reportDate(v.file))} · ${dirTxt}, mean of ${reps} repeat${reps === 1 ? "" : "s"}${notes.length ? " · " + notes.join(" · ") : ""}${readable(d) ? ` · <a href="#" data-goto="verify" data-file="${esc(v.file)}" data-st="${esc(key)}">details</a>` : ""}</div>
+  box.innerHTML = head + `<div class="sub">toolhead vibration at each motor harmonic · verification ${esc(reportDate(v.file))} · ${dirTxt}, mean of ${reps} repeat${reps === 1 ? "" : "s"}${notes.length ? " · " + notes.join(" · ") : ""}${!HIW.demo && readable(d) ? ` · <a href="#" data-goto="verify" data-file="${esc(v.file)}" data-st="${esc(key)}">details</a>` : ""}</div>
     ${hs.length > 1 ? `<div class="hiw-row" style="margin:4px 0 2px"><span class="k">Harmonic</span><span class="chips" role="group" aria-label="harmonic">${hs.concat(["all"]).map(x => `<span class="chip ${x === HIW.measH ? "active" : ""}" data-hmh="${x}">${x === "all" ? "All" : "H" + x}</span>`).join("")}</span></div>` : ""}
     ${legend(shown.map(x => ({ label: "H" + x, color: C[HIW.model.h.indexOf(x) % C.length] })).concat([{ label: `${arms[0]} (dashed)`, color: "var(--ink-2)", dash: true }, { label: arms[1], color: "var(--ink-2)" }]))}
     ${HIW.measSpec ? chart(HIW.measSpec) : `<div class="empty">no harmonic amplitudes in this report</div>`}

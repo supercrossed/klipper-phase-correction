@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+* **Panel: first calibration guide and readiness list.** Until the printer
+  has a profile the Overview offers a five-step guide (motor error, step
+  timing, what the calibration will do on this printer, readiness, how to
+  read the result). The chart steps draw the *How it works* views from an
+  example shipped with the panel - a real profile of the test printer and
+  the verification that measured exactly its tables (`web/demo/`) -
+  labelled as an example everywhere. The guide moves nothing; its last
+  step opens the usual Calibrate dialog. *Before calibrating* on the
+  Overview lists numpy, the accelerometer per motor, homing, motors,
+  kinematics and more, live, plus what only you can check.
+* Panel: Calibrate, Verify, Live and the vibration test are greyed out when
+  numpy is missing or no accelerometer is configured, as the next-step
+  card already said (the buttons were active and the run failed at once).
 * **Panel: new tab *How it works*** (#20): the README picture, live for
   your printer. Per motor, direction and speed it draws the estimated
   motor error against the diagonal, the exact correction over one
