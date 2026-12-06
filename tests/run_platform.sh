@@ -23,6 +23,9 @@
 #   every step of all eight runs: several GB for "is", too much for a Pi)
 #   MEM_MB: memory limit of the decoder (default 60 % of the RAM), so that
 #   a too large test fails instead of making the host swap
+#   HP=1: high_precision_step_compress on X/Y (Kalico bleeding-edge, both
+#   trees, e.g. A=B=the same checkout) with DICT= the data dictionary of a
+#   firmware built with high-precision stepping
 #
 # Both trees need the plugin linked (klippy/plugins or klippy/extras).
 # Kalico and Klipper differ slightly in their own step timing, so the
@@ -33,7 +36,7 @@ B=${B:-$HOME/klipper-mainline}
 PY=${PY:-$HOME/klippy-env/bin/python}
 T=$(cd "$(dirname "$0")" && pwd)
 W=${W:-/tmp/pc-platform}
-D=$T/h723.dict
+D=${DICT:-$T/h723.dict}
 mkdir -p $W
 if [ -n "${USTEPS:-}" ]; then
   # X/Y only: the [stepper_*] and [tmc5160 stepper_*] sections of X and Y
@@ -42,6 +45,10 @@ if [ -n "${USTEPS:-}" ]; then
       ${BATCH_CFG:-$T/batch.cfg} > $W/stock.cfg
 else
   cat ${BATCH_CFG:-$T/batch.cfg} > $W/stock.cfg
+fi
+if [ "${HP:-0}" = 1 ]; then
+  awk '{print} /^\[stepper_[xy]\]/ {print "high_precision_step_compress: True"}' \
+      $W/stock.cfg > $W/stock_hp.cfg && mv $W/stock_hp.cfg $W/stock.cfg
 fi
 cp $W/stock.cfg $W/plug.cfg
 cat >> $W/plug.cfg <<CFG
@@ -157,6 +164,12 @@ for t in tests:
         da = [(x - y) * us for x, y in zip(aon, aoff)]
         db = [(x - y) * us for x, y in zip(bon, boff)]
         rms = lambda d: math.sqrt(sum(x * x for x in d) / max(1, len(d)))
+        for n in ("a_on", "b_on"):
+            lo, lo_same = steps.min_intervals(full[n][pin])
+            if lo is not None and lo <= 0:
+                print("FAIL %s %s %s: steps out of order (interval %d "
+                      "ticks)" % (t, n, pin, lo))
+                bad += 1
         ra, rb = rms(da), rms(db)
         print("%-5s %s delta rms A %.3f us, B %.3f us; max A %.1f, B %.1f us"
               % (t, pin, ra, rb, max(map(abs, da), default=0),

@@ -58,6 +58,18 @@ CoreXY batch-mode config without hardware) are included.
 A=~/kalico-pc-test B=~/klipper-mainline tests/run_platform.sh [tests...]
 ```
 
+`HP=1` adds `high_precision_step_compress: True` to X and Y (Kalico
+bleeding-edge only, so both trees are the same checkout) and needs the data
+dictionary of a firmware built with high-precision stepping:
+
+```bash
+HP=1 DICT=~/hp.dict A=~/kalico-be B=~/kalico-be tests/run_platform.sh
+```
+
+`steps.py` decodes `queue_step_hp` with the MCU's arithmetic (32-bit path of
+`src/stepper.c`: `shift` fractional bits, `add2`). It also checks that the
+corrected steps stay in order (`min_intervals`).
+
 Klipper's batch mode occasionally exits before a large serial output file is
 completely written; the dense step stream of the corrected steppers (~85k
 messages) makes this more likely. The run then misses its last moves, which
