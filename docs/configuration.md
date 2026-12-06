@@ -28,10 +28,15 @@ steppers: stepper_x, stepper_y
 #   Accelerometer for one motor (accel_chip_<stepper>), e.g.
 #   "adxl345 bed" for a bed slinger's Y motor; before accel_chip.
 
-#harmonics: 1, 2, 4, 8
+#harmonics: 1, 2, 4
 #   Harmonics of the electrical period to correct (H4 = 4 cycles per
 #   electrical period = one per full step), at most 8 distinct values,
 #   each 1..16. On the tested hardware 3 and 6 gave nothing measurable.
+#   8 was in the default until 0.13.0-beta.8: it removed 0-1 % of the
+#   motor vibration on both test printers but made the corrected step
+#   stream about a quarter denser (more step commands for the MCU, see
+#   hardware.md). Add it (1, 2, 4, 8) when your verification shows H8. A
+#   profile with H8 tables still loads; without 8 here they are ignored.
 
 #auto_enable: True
 #   Enable at startup when a profile exists. Motors whose fingerprint does

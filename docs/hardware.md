@@ -335,19 +335,39 @@ but the plugin moves steps and goes through that path.
   start-up with an error from `phase_correction`; remove the section to get
   the printer back. The plugin never generates steps on a step generator it
   does not recognise.
-* **MCU load:** the corrected steppers use a 2 µs step compression
-  tolerance instead of 25 µs. The host then sends about 10× more step data
-  for them (8–9.5 kB instead of 0.6–1 kB per 1 s test move on the test
-  printer, independent of the microstep setting). Tested up to about
-  90 kHz step rate per motor (280 mm/s at 64 microsteps) on an STM32H723
-  connected as USB-CAN bridge, without problems. Slow MCUs (STM32F103,
-  RP2040 at high microsteps) should watch `klippy.log` for `Timer too close`
-  and raise `compression_error`.
+* **MCU load:** the corrected step train varies its intervals within
+  each electrical period, which the step compression cannot cover with
+  long commands. A corrected motor therefore needs more step commands
+  than stock: about 1.5× at print speeds of several hundred mm/s and up
+  to about 10× at 50–100 mm/s (simulated, CoreXY, 32 microsteps; with H8
+  about a third more again, the reason it is no longer in the default
+  `harmonics`). The step compression tolerance (2 µs instead of 25 µs)
+  adds to that with the standard compression and hardly matters with
+  Kalico's `high_precision_step_compress`, which limits its error to 1/64
+  of the step interval anyway.
+  * Tested up to about 90 kHz step rate per motor (280 mm/s at 64
+    microsteps) on an STM32H723 connected as USB-CAN bridge, without
+    problems.
+  * The MCU queues at most 1024 step commands for all its steppers
+    together (`Configured MCU 'mcu' (1024 moves)` in `klippy.log`). Dense
+    commands make that queue cover less time ahead, so a short stall of
+    the host or the link can end in `Timer too close`. It shows first
+    with many corrected motors on one MCU (AWD), very high speeds and
+    accelerations, and a slow host. A VZbot with four corrected motors,
+    a Pi 4 and `high_precision_step_compress` hit it; `compression_error:
+    0.000005` and dropping H8 are the levers today.
+  * Prefer USB to CAN for an MCU with corrected motors: CAN carries far
+    fewer messages per second.
+  * Slow MCUs (STM32F103, RP2040 at high microsteps) should watch
+    `klippy.log` for `Timer too close`.
 * **High microstep counts (256):** up to 0.13.0-beta.5 the correction
   could make Klipper shut down with `stepcompress … Invalid sequence` at
   move junctions (issue #9; `TEST_RESONANCES`, prints with an input
   shaper). Fixed in the next release; on those versions disable the
   correction (`PHASE_CORRECTION_DISABLE`) at 256 microsteps.
-* **Host CPU:** step generation for the corrected steppers costs more host
-  CPU than stock (finer compression); on the test printer's CM4 it stayed
-  far from the limit.
+* **Host CPU:** step generation for a corrected stepper costs about 2–2.5×
+  the host CPU of stock (the wrapper evaluates the motion twice per
+  position, and the solver needs more iterations per step); on the test
+  printer's CM4 it stayed far from the limit. Recent Klipper and Kalico
+  generate each stepper's steps in its own thread, so several corrected
+  motors spread over the host's cores.

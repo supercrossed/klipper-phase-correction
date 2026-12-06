@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+* **Default `harmonics` is now 1, 2, 4** (was 1, 2, 4, 8). On both test
+  printers H8 removed 0-1 % of the motor vibration, but it makes the
+  corrected step stream about a quarter denser: in a simulated CoreXY job
+  the peak step commands per second dropped by 24-25 % without it. Dense
+  step commands are what a VZbot with four corrected motors, a Pi 4 and
+  `high_precision_step_compress` ran into (`Timer too close`). A profile
+  with H8 tables still loads (H8 ignored, noted in `klippy.log`); a config
+  that lists `harmonics:` explicitly is unchanged. Add 8 back when your
+  verification shows it.
+* docs/hardware.md: what the correction costs the MCU and the host (step
+  commands, the MCU's 1024-command queue, USB rather than CAN for corrected
+  motors, `compression_error` with `high_precision_step_compress`).
+* Less host CPU: the sine lookup no longer calls libm's `floor` (a call on
+  x86-64 and 32-bit ARM). The step stream is bit-identical.
+* Tests: `tests/steps.py` decodes Kalico's `queue_step_hp`;
+  `run_platform.sh HP=1` runs the platform test with
+  `high_precision_step_compress`.
 * A driver whose microstep counter runs against the steps is now named
   as such (#4). The `[tmc]` section then reads another driver than its
   `[stepper]` drives, most often `cs_pin` / `uart_pin` swapped between

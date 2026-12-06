@@ -67,9 +67,12 @@ Differences from Prusa:
 * **Speed tables.** Driving through the driver's own current loop
   (STEP/DIR) has speed-dependent lag, so mag and pha are tables over speed,
   up to 16 points per direction and harmonic, linearly interpolated.
-* **More harmonics.** The default is 1, 2, 4, 8. H1 and H2 dominate on the
-  tested Trident, each where it crosses the ~50 Hz frame resonance (H1 at
-  40 mm/s, H2 at 20 mm/s).
+* **More harmonics.** The default is 1, 2, 4 (8 optional). H1 and H2
+  dominate on the tested Trident, each where it crosses the ~50 Hz frame
+  resonance (H1 at 40 mm/s, H2 at 20 mm/s). H8 measured 0-1 % of the
+  vibration on both test printers and costs the most step commands: its
+  0.1 mm period makes the step intervals vary every 16 microsteps, which
+  the step compression cannot follow with long commands.
 * **Influence-coefficient calibration** instead of a 1D search. Four runs
   per speed and direction identify every harmonic at once, with SNR
   gating; one to four more measure and refine the result. It is faster

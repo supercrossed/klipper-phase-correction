@@ -61,7 +61,7 @@ class PhaseCorrection:
         self.kin_rows = {}
         try:
             self.harmonics = [int(h) for h in
-                              config.get("harmonics", "1, 2, 4, 8").split(",")
+                              config.get("harmonics", "1, 2, 4").split(",")
                               if h.strip()]
         except ValueError:
             raise config.error("phase_correction: harmonics must be integers")
