@@ -142,3 +142,21 @@ class Guide(unittest.TestCase):
         self.assertFalse(home(NO_NUMPY, 3) or home(NO_NUMPY, 4))
         self.assertIn("action:prompt_text Not ready to calibrate: "
                       "numpy missing", prompt.guide_messages(4, PLAN, NO_NUMPY))
+
+    def test_long_text_is_split_not_cut(self):
+        long = ("First sentence that is fairly long and keeps going for a "
+                "while. " * 6).strip()
+        lines = prompt._lines(long)
+        self.assertGreater(len(lines), 1)
+        self.assertTrue(all(len(x) <= 200 for x in lines))
+        self.assertEqual(" ".join(lines), long)
+        self.assertTrue(all(x.endswith(".") for x in lines))
+        self.assertEqual(prompt._lines("a|b"), ["a/b"])
+        word = "x" * 450
+        self.assertEqual("".join(prompt._lines(word)), word)
+        # every guide text arrives whole
+        m = prompt.guide_messages(4, PLAN, READY)
+        self.assertIn("frame resonances, so the vibration as a whole changes "
+                      "less than the motor harmonics.",
+                      " ".join(x[len("action:prompt_text "):] for x in m
+                               if x.startswith("action:prompt_text ")))

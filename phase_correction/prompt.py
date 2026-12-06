@@ -67,6 +67,30 @@ WEB = ("With animations: the Phase correction page next to Mainsail or "
 LEVEL = {"ok": "OK", "block": "FIX", "warn": "CHECK", "info": "NOTE"}
 
 
+def _lines(text, limit=200):
+    """One text as prompt_text lines of at most limit characters, split
+    after a sentence (or else a word) instead of cut off like _clean."""
+    words = " ".join(str(text).replace("|", "/").split()).split(" ")
+    out, cur = [], ""
+    for w in words:
+        if cur and len(cur) + 1 + len(w) > limit:
+            # back to the last sentence end in this line, if there is one
+            cut = cur.rfind(". ")
+            if cut > limit // 3:
+                out.append(cur[:cut + 1])
+                cur = cur[cut + 2:]
+            else:
+                out.append(cur)
+                cur = ""
+        cur = (cur + " " + w).strip()
+        while len(cur) > limit:          # one word longer than a line
+            out.append(cur[:limit])
+            cur = cur[limit:]
+    if cur:
+        out.append(cur)
+    return out
+
+
 def _minutes(m):
     return "about %d min" % max(1, int(round(m)))
 
@@ -146,7 +170,7 @@ def guide_messages(step, plan, ready):
         else:
             text.append("Not ready to calibrate: %s" % blocks[0])
     out = ["action:prompt_begin " + _clean(title)]
-    out += ["action:prompt_text " + _clean(t) for t in text if t]
+    out += ["action:prompt_text " + x for t in text if t for x in _lines(t)]
     out += buttons
     if step:
         out.append("action:prompt_footer_button Back|%s STEP=%d|secondary"
@@ -179,7 +203,7 @@ def guide_confirm(action, back):
                 "The new profile is saved and enabled when it finishes."]
         yes = "Start calibration|%s ACTION=calibrate|primary" % GUIDE
     out = ["action:prompt_begin " + _clean(title)]
-    out += ["action:prompt_text " + _clean(t) for t in text]
+    out += ["action:prompt_text " + x for t in text for x in _lines(t)]
     out.append("action:prompt_footer_button Back|%s STEP=%d|secondary"
                % (GUIDE, back))
     out.append("action:prompt_footer_button " + yes)
