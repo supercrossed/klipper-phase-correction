@@ -2907,8 +2907,9 @@ function hiwUpdate(from) {
   hiwNow(from);
   hiwTable();
 }
-// animation speed: one electrical cycle in about 6-15 s
-function hiwSlow() { return Math.max(1, hiwNice(6 * HIW.v / HIW.geo.period)); }
+// animation speed: one electrical cycle in about 12-30 s (half the speed
+// of a 6-15 s cycle, which was too fast to follow one step)
+function hiwSlow() { return 2 * Math.max(1, hiwNice(6 * HIW.v / HIW.geo.period)); }
 // the line under the sliders: where the point is and what happens there
 function hiwNow(from) {
   const el = document.getElementById("hiw-now"), ps = HIW.model, geo = HIW.geo;
