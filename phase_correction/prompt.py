@@ -7,9 +7,9 @@ TITLES = {"calibration": "Phase correction calibration",
 COMMAND = "PHASE_CORRECTION_PROMPT"
 
 
-def _clean(text):
+def _clean(text, limit=200):
     # one line per prompt_text; '|' separates button fields
-    return " ".join(str(text).replace("|", "/").split())[:200]
+    return " ".join(str(text).replace("|", "/").split())[:limit]
 
 
 def messages(run, lines, enabled):
@@ -29,20 +29,27 @@ def messages(run, lines, enabled):
         title += " failed"
     else:
         title += " finished"
+    # KlipperScreen shows only the last prompt_text of a dialog (and no
+    # title): the result - or the error - goes last, in one line
     text = []
-    if not run.get("ok") and run.get("error"):
-        text.append(str(run["error"]).strip().splitlines()[0])
-    text += lines
-    if done and not lines:
-        text.append("Done - the details are in the console.")
+    if run.get("report"):
+        text.append("Report: %s" % run["report"])
     if run.get("warnings"):
         n = len(run["warnings"])
         text.append("%d warning%s - see the console." % (n, "" if n == 1
                                                          else "s"))
-    if run.get("report"):
-        text.append("Report: %s" % run["report"])
+    lines = [_clean(x) for x in lines if _clean(x)]
+    if not run.get("ok") and run.get("error"):
+        text += lines
+        main = str(run["error"]).strip().splitlines()[0]
+    elif lines:
+        main = "; ".join(lines)
+    else:
+        main = "Done - the details are in the console." if done else ""
     out = ["action:prompt_begin " + _clean(title)]
     out += ["action:prompt_text " + _clean(t) for t in text if t]
+    if main:
+        out.append("action:prompt_text " + _clean(main, 600))
     if done and enabled:
         if run["mode"] == "calibration":
             out.append("action:prompt_button Verify: measure on vs off"
@@ -89,6 +96,17 @@ def _lines(text, limit=200):
     if cur:
         out.append(cur)
     return out
+
+
+# one prompt_text per dialog: KlipperScreen shows only the last one
+ONE_TEXT = 1500
+
+
+def _text(parts, sep=" "):
+    """The parts as the dialog's one prompt_text line (Mainsail and Fluidd
+    would show several, KlipperScreen only the last)."""
+    return ["action:prompt_text " + x
+            for x in _lines(sep.join(p for p in parts if p), ONE_TEXT)]
 
 
 def _minutes(m):
@@ -142,7 +160,7 @@ def guide_messages(step, plan, ready):
                 "switched on."]
     elif step == 3:
         title += "ready?"
-        text = ["%s: %s" % (LEVEL[lvl], t) for lvl, t in ready]
+        text = ["%s: %s." % (LEVEL[lvl], t.rstrip(".")) for lvl, t in ready]
         text.append("Only you can check: the whole bed is clear (no clips, "
                     "dock or parked carriage in the way), nothing loose on "
                     "the toolhead, the accelerometer firmly mounted, cables "
@@ -171,7 +189,7 @@ def guide_messages(step, plan, ready):
         else:
             text.append("Not ready to calibrate: %s" % blocks[0])
     out = ["action:prompt_begin " + _clean(title)]
-    out += ["action:prompt_text " + x for t in text if t for x in _lines(t)]
+    out += _text(text)
     out += buttons
     if step:
         out.append("action:prompt_footer_button Back|%s STEP=%d|secondary"
@@ -204,7 +222,7 @@ def guide_confirm(action, back):
                 "The new profile is saved and enabled when it finishes."]
         yes = "Start calibration|%s ACTION=calibrate|primary" % GUIDE
     out = ["action:prompt_begin " + _clean(title)]
-    out += ["action:prompt_text " + x for t in text for x in _lines(t)]
+    out += _text(text)
     out.append("action:prompt_footer_button Back|%s STEP=%d|secondary"
                % (GUIDE, back))
     out.append("action:prompt_footer_button " + yes)

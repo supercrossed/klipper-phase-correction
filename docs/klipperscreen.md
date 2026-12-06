@@ -46,3 +46,10 @@ step (*Verify* after a calibration, *Disable correction* after a
 verification). Mainsail, Fluidd and KlipperScreen show it; other front ends
 ignore it. `end_prompt: False` in `[phase_correction]` turns it off
 (console messages only).
+
+KlipperScreen (checked up to its December 2026 version) shows only the
+last text line of such a dialog and no title. The plugin therefore sends
+each dialog's text as one block: in the result pop-up the results of all
+motors (or the error) come last, after the report name; each step of the
+first calibration guide is one paragraph. Mainsail and Fluidd show the
+same text.

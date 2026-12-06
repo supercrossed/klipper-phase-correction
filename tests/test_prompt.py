@@ -17,6 +17,10 @@ class Prompt(unittest.TestCase):
                          "calibration finished")
         self.assertIn("action:prompt_text stepper_x: motor vibration -87%", m)
         self.assertIn("action:prompt_text Report: calibration-1.json", m)
+        # the result is the last text: KlipperScreen shows only that one
+        texts = [x for x in m if x.startswith("action:prompt_text ")]
+        self.assertEqual(texts[-1], "action:prompt_text stepper_x: motor "
+                         "vibration -87%")
         self.assertTrue(any(x.startswith("action:prompt_button Verify")
                             and x.endswith("|PHASE_CORRECTION_PROMPT "
                                            "ACTION=verify|primary")
@@ -41,6 +45,24 @@ class Prompt(unittest.TestCase):
         m = prompt.messages(run(stopped=True), [], True)
         self.assertTrue(m[0].endswith("stopped"))
         self.assertFalse(any("prompt_button " in x for x in m))
+
+    def test_all_motors_in_the_last_line(self):
+        lines = ["stepper %s%d: motor vibration -9%d%%, all vibration -4%d%%"
+                 % (a, i, i, i) for a in "aby" for i in (0, 1)]
+        m = prompt.messages(run(mode="verification", warnings=["w"]), lines,
+                            True)
+        texts = [x for x in m if x.startswith("action:prompt_text ")]
+        self.assertEqual(texts[-1], "action:prompt_text " + "; ".join(lines))
+        self.assertIn("action:prompt_text Report: calibration-1.json", texts)
+        self.assertIn("action:prompt_text 1 warning - see the console.",
+                      texts)
+        # a failure: the error is the last line, partial results before it
+        m = prompt.messages(run(ok=False, error="Timer too close\ntrace"),
+                            ["stepper_x: motor vibration -80%"], True)
+        texts = [x for x in m if x.startswith("action:prompt_text ")]
+        self.assertEqual(texts[-1], "action:prompt_text Timer too close")
+        self.assertIn("action:prompt_text stepper_x: motor vibration -80%",
+                      texts)
 
     def test_text_is_one_safe_line(self):
         m = prompt.messages(run(), ["a|b\nc  d", ""], True)
@@ -93,7 +115,10 @@ class Guide(unittest.TestCase):
                     self.assertIn(style, ("primary", "secondary"))
                 else:
                     self.assertNotIn("|", x)
-                    self.assertLessEqual(len(x), 230)
+            # one text per dialog: KlipperScreen shows only the last
+            texts = [x for x in m if x.startswith("action:prompt_text ")]
+            self.assertEqual(len(texts), 1, k)
+            self.assertLessEqual(len(texts[0]), prompt.ONE_TEXT + 20)
 
     def test_navigation(self):
         m = self.steps(READY)
@@ -108,12 +133,18 @@ class Guide(unittest.TestCase):
         # out-of-range steps are clamped
         self.assertEqual(prompt.guide_messages(9, PLAN, READY), m[4])
 
+    def text(self, m):
+        return " ".join(x[len("action:prompt_text "):] for x in m
+                        if x.startswith("action:prompt_text "))
+
     def test_plan_and_readiness_shown(self):
         m = self.steps(READY)
-        self.assertIn("action:prompt_text about 12 min for 2 motors "
-                      "(stepper_x, stepper_y), then about 7 min to verify.",
-                      m[2])
-        self.assertIn("action:prompt_text OK: Axes homed", m[3])
+        self.assertIn("about 12 min for 2 motors (stepper_x, stepper_y), "
+                      "then about 7 min to verify.", self.text(m[2]))
+        t = self.text(m[3])
+        for item in ("OK: numpy installed.", "OK: stepper_x: accelerometer "
+                     "adxl345.", "OK: Axes homed.", "Only you can check"):
+            self.assertIn(item, t)
 
     def test_moves_only_after_a_second_question(self):
         # nothing in the steps runs G28 or CALIBRATE itself
@@ -141,8 +172,8 @@ class Guide(unittest.TestCase):
         self.assertTrue(home(UNHOMED, 3) and home(UNHOMED, 4))
         # homing would not help: no Home button, the reason instead
         self.assertFalse(home(NO_NUMPY, 3) or home(NO_NUMPY, 4))
-        self.assertIn("action:prompt_text Not ready to calibrate: "
-                      "numpy missing", prompt.guide_messages(4, PLAN, NO_NUMPY))
+        self.assertIn("Not ready to calibrate: numpy missing",
+                      self.text(prompt.guide_messages(4, PLAN, NO_NUMPY)))
 
     def test_long_text_is_split_not_cut(self):
         long = ("First sentence that is fairly long and keeps going for a "
