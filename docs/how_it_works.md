@@ -77,13 +77,13 @@ Differences from Prusa:
   per speed and direction identify every harmonic at once, with SNR
   gating; one to four more measure and refine the result. It is faster
   and self-checking.
-* **Zero at low speed.** The correction fades in from 2 to 10 mm/s
-  (2.5–12.5 Hz electrical). At standstill the shift is exactly zero, so
+* **Zero at low speed.** The correction fades in from 0.5 to 2.4 mm/s
+  (0.625–3 Hz electrical at a 0.8 mm period; 2–10 mm/s before 0.13.1). At standstill the shift is exactly zero, so
   `SET_KINEMATIC_POSITION` and enable/disable never cause a position jump,
   and slow probing is unaffected. Homing and probing moves are muted at
   any speed (since 0.12.0): the wrapper stays attached with a shift of
   zero, so endstop and probe triggers are not moved.
-  Direction tables are blended within ±10 mm/s.
+  Direction tables are blended within ±2.4 mm/s.
 
 ### Compared with phase stepping
 

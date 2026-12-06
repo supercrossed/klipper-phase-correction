@@ -35,8 +35,12 @@ WAVE_DEFAULT = dict(mslut.DEFAULT, offset_sin90=0)
 TMC_DRIVERS = ("tmc5160", "tmc5262", "tmc2240", "tmc2130", "tmc2209",
                "tmc2208", "tmc2660")
 # Speed-dependent defaults expressed as electrical frequency (Hz), converted
-# with the motor's electrical period (4 full steps of travel).
-F_MIN, F_FULL, F_BAND = 2.5, 12.5, 12.5
+# with the motor's electrical period (4 full steps of travel). Full
+# correction from 3 Hz (2.4 mm/s at 0.8 mm): on black2 (0.13.1, two
+# accelerometers) it removed 60-80 % of H2/H8 at 5-6 mm/s where the old
+# 2.5-12.5 Hz ramp removed 20-40 %, and changed nothing from 10 mm/s up;
+# the simulation showed no step timing problems at reversals.
+F_MIN, F_FULL, F_BAND = 0.625, 3.0, 3.0
 # standstill MSCNT reads that count against the steps before a driver is
 # reported as counting the other way (one could be a lost-step accident)
 OPPOSITE_CONFIRM = 2

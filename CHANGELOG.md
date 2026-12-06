@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **Full correction from 2.4 mm/s instead of 10 mm/s.** The fade-in at
+  low speed now runs from 0.625 to 3 Hz electrical (0.5 to 2.4 mm/s at a
+  0.8 mm period, was 2.5 to 12.5 Hz), and the direction tables blend
+  within 3 Hz (was 12.5 Hz). On black2, measured with both accelerometers,
+  the correction removed 60-80 % of H2 and H8 at 5-6 mm/s instead of
+  20-40 %, with no change from 10 mm/s up; a simulation of slow moves and
+  reversals in Klipper and Kalico found no step timing problems.
+  `speed_min`, `speed_full` and `blend_band` still override it.
 * **Report from the panel.** *Past tests* has a tick per test and a
   *Report* button (also *Report a problem* without tests, and *save this
   result as one ZIP* in the verification view): one ZIP built in the

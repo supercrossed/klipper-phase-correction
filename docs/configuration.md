@@ -110,11 +110,12 @@ steppers: stepper_x, stepper_y
 #   speed_min it is exactly zero (standstill, slow probing). speed_full
 #   must be above speed_min. Homing and probing moves are never corrected
 #   (since 0.12.0), at any speed.
-#   Default: 2.5 Hz and 12.5 Hz electrical (2 and 10 mm/s at a 0.8 mm
-#   electrical period).
+#   Default: 0.625 Hz and 3 Hz electrical (0.5 and 2.4 mm/s at a 0.8 mm
+#   electrical period; 2.5 and 12.5 Hz before 0.13.1).
 #blend_band:
 #   Speed band (mm/s) around zero where the positive and negative direction
-#   tables are blended. Default: 12.5 Hz electrical (10 mm/s).
+#   tables are blended. Default: 3 Hz electrical (2.4 mm/s; 12.5 Hz before
+#   0.13.1).
 #fade_start:
 #fade_end:
 #   The correction fades out between these motor speeds. Default: 1.05x

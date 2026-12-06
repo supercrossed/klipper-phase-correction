@@ -2947,7 +2947,7 @@ function hiwModel(tables, hs, period, sign, cfg) {
       for (const p of pts) vtop = Math.max(vtop, p[0]);
     }
   const c = cfg || {}, num = x => typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : null;
-  const F_MIN = 2.5, F_FULL = 12.5, F_BAND = 12.5;   // Hz electrical (stepper.py)
+  const F_MIN = 0.625, F_FULL = 3, F_BAND = 3;   // Hz electrical (stepper.py)
   const src = {};
   const pick = (key, def) => { const x = num(c[key]); src[key] = x !== null; return x !== null ? x : def; };
   const vmin = pick("speed_min", F_MIN * period), vfull = pick("speed_full", F_FULL * period);
@@ -3269,7 +3269,7 @@ function hiwFacts(ps, geo, entry, partners, g) {
   row("Electrical period", `<b>${hiwSig(geo.period, 4)} mm</b> of travel = 4 full steps = ${geo.n} microsteps`);
   row("Microstep", `<b>${hiwSig(geo.stepDist * 1000, 4)} µm</b> (1/${hiwSig(geo.usteps, 4)} step) · <span class="muted">${esc(geo.src)}</span>`);
   row("Harmonics", `${esc(ps.h.map(x => "H" + x).join(" "))} of the electrical angle <span class="muted">(${Array.isArray(p.harmonics) && p.harmonics.length ? "[phase_correction] harmonics" : "from the profile"})</span>`);
-  row("Ramps in", `${hiwSig(ps.vmin)} → ${hiwSig(ps.vfull)} mm/s ${from(s.speed_min || s.speed_full)} <span class="muted">${s.speed_min && s.speed_full ? "speed_min, speed_full" : "default: 2.5 → 12.5 Hz electrical (speed_min, speed_full)"}</span>`);
+  row("Ramps in", `${hiwSig(ps.vmin)} → ${hiwSig(ps.vfull)} mm/s ${from(s.speed_min || s.speed_full)} <span class="muted">${s.speed_min && s.speed_full ? "speed_min, speed_full" : "default: 0.625 → 3 Hz electrical (speed_min, speed_full)"}</span>`);
   row("Fades out", ps.vfade1 > ps.vfade0 ? `${hiwSig(ps.vfade0)} → ${hiwSig(ps.vfade1)} mm/s ${from(s.fade)} <span class="muted">${s.fade ? "fade_start, fade_end" : `default: 1.05 → 1.25 × the fastest calibrated speed (${hiwSig(ps.vtop)} mm/s)`}</span>` : `never ${from(s.fade)} <span class="muted">fade_start = fade_end = 0</span>`);
   row("Direction blend", `±${hiwSig(ps.vband)} mm/s around standstill ${from(s.blend_band)} <span class="muted">${s.blend_band ? "blend_band" : "default: 12.5 Hz electrical"}; outside it only the table of the direction of travel counts</span>`);
   row("Between speeds", `magnitude and phase interpolated linearly between the calibrated speeds, held beyond the first and the last`);
