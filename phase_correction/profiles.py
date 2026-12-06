@@ -86,6 +86,27 @@ def continuous(pts):
     return out
 
 
+LOW_HOLD = (1, 2)       # = models.LOW_HOLD_HARMONICS
+
+
+def zero_low_end(tables, harmonics):
+    """[(h, speed)]: H1/H2 tables that ramp in from zero below their
+    first non-zero point (speed), as tables were built before 0.13.  H1/H2
+    hold their lowest value now (models.LOW_HOLD_HARMONICS): the old ramp
+    leaves the motor's largest error at low speed uncorrected."""
+    out = {}
+    for d in (0, 1):
+        for h in harmonics:
+            if h not in LOW_HOLD:
+                continue
+            pts = tables[d].get(h) or []
+            if len(pts) > 1 and pts[0][1] == 0.0:
+                nz = [p[0] for p in pts if p[1] > 0.0]
+                if nz:
+                    out[h] = max(out.get(h, 0.0), nz[0])
+    return sorted(out.items())
+
+
 def check_limits(tables, harmonics, where=""):
     """Aggregate bounds of one stepper's tables {d: {h: [...]}}."""
     for d in (0, 1):

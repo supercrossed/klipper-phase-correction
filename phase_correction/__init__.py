@@ -867,10 +867,27 @@ class PhaseCorrection:
             d += gp
             if d:
                 problems[n] = d
+            gn = gn + self._stale_note(n)
             if gn:
                 notes[n] = gn
         self.profile_problems = problems
         self.profile_notes = notes
+
+    def _stale_note(self, n):
+        """[note] when n's H1/H2 tables start at zero (built before 0.13)."""
+        low = profiles.zero_low_end(self.store.tables[n], self.harmonics)
+        if not low:
+            return []
+        what = ", ".join("H%d below %g mm/s" % hv for hv in low)
+        src = (self.store.provenance[n] or {}).get("source")
+        report = "calibration-%s.json" % src if src else None
+        if report and os.path.exists(os.path.join(self.results_dir, report)):
+            fix = ("PHASE_CORRECTION_REFIT REPORT=%s MODEL=table, then "
+                   "PHASE_CORRECTION_SAVE (or recalibrate)" % report)
+        else:
+            fix = "recalibrate"
+        return ["no correction for %s (tables from before 0.13): %s"
+                % (what, fix)]
 
     def _group_problems(self, n):
         """Does the stepper's calibration fit its motor group?

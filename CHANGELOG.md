@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Note on profiles from before 0.13 with H1/H2 starting at zero.** Such
+  tables leave the largest motor error uncorrected below 30-40 mm/s (0.13
+  holds the lowest value instead). The note says which harmonics and from
+  which speed, with the `PHASE_CORRECTION_REFIT REPORT=... MODEL=table`
+  command for the original calibration report, or "recalibrate".
 * **Panel: fine sweep from the Verify dialog.** A *Fine sweep* switch runs
   `PHASE_CORRECTION_VERIFY SWEEP=1` (or `SWEEP=FROM:TO:STEP` with a motor
   speed range and step) with the speed count and estimated time; until now

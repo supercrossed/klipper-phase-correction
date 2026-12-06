@@ -275,6 +275,22 @@ class SpeedSlope(unittest.TestCase):
         self.assertEqual(profiles.speed_slope([(20.0, 0.01, 0.0)]), 0.0)
 
 
+class ZeroLowEnd(unittest.TestCase):
+    def test_old_ramp_found(self):
+        # a 0.12 table (a tester, 3. 12.): H1/H2 zero at 20, first value at 30
+        old = [(20.0, 0.0, 1.0), (30.0, 0.015, 1.0), (40.0, 0.02, 1.1)]
+        t = {0: {1: old, 2: old, 4: old}, 1: {1: [], 2: old[1:], 4: old}}
+        self.assertEqual(profiles.zero_low_end(t, [1, 2, 4]),
+                         [(1, 30.0), (2, 30.0)])
+        # H4 ramps in from zero by design; H1 left out of the config
+        self.assertEqual(profiles.zero_low_end(t, [2, 4]), [(2, 30.0)])
+
+    def test_held_and_tapered_tables_pass(self):
+        held = [(20.0, 0.015, 1.0), (40.0, 0.02, 1.1), (46.0, 0.0, 1.1)]
+        t = {0: {1: held, 2: [(20.0, 0.0, 0.0)]}, 1: {1: held, 2: []}}
+        self.assertEqual(profiles.zero_low_end(t, [1, 2]), [])
+
+
 class KeepLeftOut(unittest.TestCase):
     def test_save_keeps_h8_of_unchanged_motors(self):
         t8 = {d: {1: [(20.0, 0.01, 0.5)], 2: [], 4: [],
