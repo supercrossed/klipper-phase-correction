@@ -81,6 +81,10 @@ steppers: stepper_x, stepper_y
 #   How measured points become tables: table (one point per speed) or
 #   static (H1/H2 constant per direction, H4/H8 tables). On the test
 #   printer static was slightly worse. See calibration.md.
+#end_prompt: True
+#   After a calibration or verification, show the result as a pop-up
+#   (Klipper's action:prompt: Mainsail, Fluidd and KlipperScreen) with a
+#   Verify / Disable button. False: console messages only.
 #keep_raw: False
 #   Keep the raw accelerometer data of every measurement (RAW=1 on each
 #   command) as raw-<type>-<session>.npz next to the report, for a later

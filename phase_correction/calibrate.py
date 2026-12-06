@@ -748,8 +748,14 @@ class Calibration(Runner):
             if n in kept:
                 lines.append("%s: no usable point - previous calibration "
                              "kept" % label)
+                pc.prompt_lines.append("%s: no usable point, previous "
+                                       "calibration kept" % label)
             elif ok_pts:
                 k = metrics.calibration_summary(r["report"])
+                pc.prompt_lines.append(
+                    "%s: motor vibration %+.0f%% estimated during the run "
+                    "(%d/%d points)" % (label, 100.0 * k["change"], k["ok"],
+                                        k["n"]))
                 lines.append("%s: %d/%d points corrected (%d refined)\n"
                              "  in-run estimate %+.0f%% (%g-%g mm/s, %.2f -> "
                              "%.2f um, skipped points unchanged), weakest "

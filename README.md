@@ -276,6 +276,9 @@ buttons, as its own item in the Mainsail sidebar (or at `http://<printer>/phase-
 installed by `install.sh`. A Mainsail build with a native
 dashboard panel is available as an **experimental** extra. [Web panel](docs/web_panel.md)
 
+On a touch screen: a [KlipperScreen menu](docs/klipperscreen.md), and the result of a calibration
+or verification pops up in Mainsail, Fluidd and KlipperScreen.
+
 ## Help test it
 
 1. Install, calibrate and run `PHASE_CORRECTION_VERIFY`. A result without improvement, or
@@ -398,6 +401,7 @@ correction stays off for that motor and the plugin says why; recalibrate it.
 [Calibration and verification](docs/calibration.md) ·
 [Status reference](docs/status.md) ·
 [Web panel](docs/web_panel.md) ·
+[KlipperScreen](docs/klipperscreen.md) ·
 [How it works](docs/how_it_works.md) ·
 [Troubleshooting](docs/troubleshooting.md) ·
 [Offline tools](docs/tools.md) ·

@@ -533,6 +533,11 @@ class Verification(Runner):
                            pct(bst["change"]), w["speed"],
                            pct(res["disp_harm"]["overall"]),
                            pct(tb["change"])))
+                    if arms == ["off", "on"]:
+                        pc.prompt_lines.append(
+                            "%s: motor vibration %s, all vibration %s"
+                            % (self.motors[name].label, pct(th["change"]),
+                               pct(tb["change"])))
                 else:
                     lines.append("%sno valid pairs" % head)
                 for c in ([] if self.sweep else res["disp_harm"]["cells"]):
@@ -571,6 +576,11 @@ class Verification(Runner):
                             " and %d more speeds" % (len(cs) - 4)
                             if len(cs) > 4 else "")
                         for h, cs in sorted(byh.items())), ref))
+                pc.prompt_lines.append(
+                    "WARNING %s: the correction makes %s worse at some "
+                    "speeds - see the console" % (
+                        self.motors[name].label,
+                        ", ".join("H%d" % h for h in sorted(byh))))
         sweep = {}
         if self.sweep:
             for name in self.leaders:

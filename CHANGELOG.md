@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+* **Result pop-up** after a calibration or verification (Klipper's
+  `action:prompt`, shown by Mainsail, Fluidd and KlipperScreen): the change
+  per motor, warnings, the report name and a *Verify* / *Disable
+  correction* button. `end_prompt: False` turns it off;
+  `PHASE_CORRECTION_PROMPT` is the command behind its buttons.
+* **KlipperScreen menu** (More → Phase correction):
+  `klipperscreen/phase_correction.conf`, one include line in
+  `KlipperScreen.conf` - home, verify, calibrate, stop, console, status,
+  correction on/off. See docs/klipperscreen.md.
+* `tools/audio_ab.py` (experimental): acoustic ON/OFF test with a
+  measurement microphone - dB(A) change per speed with a 95 % interval,
+  the change at each motor harmonic and the spectra.
+
 ## 0.13.0-beta.6 (2026-12-06)
 
 * **Fix: Klipper shut down with `stepcompress … Invalid sequence`** (#9) at

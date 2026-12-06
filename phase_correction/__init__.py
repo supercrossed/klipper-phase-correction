@@ -22,8 +22,8 @@ import logging
 import os
 import time
 
-from . import (accel, core, groups, models, plots, profiles, settings,
-               speeds, tables)
+from . import (accel, core, groups, models, plots, profiles, prompt,
+               settings, speeds, tables)
 from .actuators import capabilities
 from .plain import plain
 from .webhook import safe_webhook
@@ -106,6 +106,10 @@ class PhaseCorrection:
         self.results_root = (None, None) if rel.startswith("..") \
             else ("config", rel)
         self.debug = config.getboolean("debug", False)
+        # pop-up with the result after a calibration / verification
+        # (action:prompt: Mainsail, Fluidd, KlipperScreen)
+        self.end_prompt = config.getboolean("end_prompt", True)
+        self.prompt_lines = []        # short result lines for that pop-up
 
         def floats(name, count=None):
             v = config.get(name, None)
@@ -237,7 +241,8 @@ class PhaseCorrection:
         gcode = self.printer.lookup_object("gcode")
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
                 "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE",
-                "SHAKETUNE", "WOBBLESCOPE", "VIBRATION_TEST", "STOP", "PLOT"]
+                "SHAKETUNE", "WOBBLESCOPE", "VIBRATION_TEST", "STOP", "PLOT",
+                "PROMPT"]
         if self.debug:
             # tests and research: change the live state without calibration
             cmds += ["SET", "TABLE", "REF", "DIRECT_TEST"]
@@ -1076,6 +1081,7 @@ class PhaseCorrection:
         before = self.last_report
         self._not_in_background(gcmd)
         self.run_warnings = []
+        self.prompt_lines = []
         self.stop_request = False
         error = None
         try:
@@ -1102,6 +1108,30 @@ class PhaseCorrection:
                        warnings=list(self.run_warnings))
             self.stop_request = False
             self.last_run = run
+            self._end_prompt(run)
+
+    def _end_prompt(self, run):
+        if not self.end_prompt:
+            return
+        try:
+            msgs = prompt.messages(run, self.prompt_lines, self.enabled)
+            gcode = self.printer.lookup_object("gcode")
+            for m in msgs:
+                gcode.respond_raw("// " + m)
+        except Exception:
+            logging.exception("phase_correction: end-of-run prompt")
+
+    cmd_PROMPT_help = ("Close the result pop-up; ACTION=verify|disable runs "
+                       "that next (the pop-up's buttons)")
+
+    def cmd_PROMPT(self, gcmd):
+        action = gcmd.get("ACTION", "close").lower()
+        if action not in ("close", "verify", "disable"):
+            raise gcmd.error("ACTION must be close, verify or disable")
+        gcmd.respond_raw("// action:prompt_end")
+        if action != "close":
+            self.printer.lookup_object("gcode").run_script_from_command(
+                "PHASE_CORRECTION_" + action.upper())
 
     cmd_CALIBRATE_help = ("Calibrate phase correction (moves the printer): "
                           "[STEPPER=] [SPEEDS=mm/s,..] [HARMONICS=1,2,..]")
