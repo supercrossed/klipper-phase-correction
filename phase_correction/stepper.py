@@ -332,8 +332,9 @@ class CorrectedStepper:
                 == flib.itersolve_get_commanded_pos(inner)
                 and flib.itersolve_get_gen_steps_pre_active(w)
                 == flib.itersolve_get_gen_steps_pre_active(inner)
-                and flib.itersolve_get_gen_steps_post_active(w)
-                == flib.itersolve_get_gen_steps_post_active(inner))
+                and abs(flib.itersolve_get_gen_steps_post_active(w)
+                        - flib.itersolve_get_gen_steps_post_active(inner)
+                        - self.plib.phase_sk_lookback()) < 1e-9)
 
     def presync_only(self):
         if self.attached:

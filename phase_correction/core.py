@@ -26,6 +26,7 @@ DEFS = """
     struct stepper_kinematics *phase_sk_alloc(void);
     void phase_sk_free(struct stepper_kinematics *sk);
     void phase_sk_limits(int *maxh, int *nspd);
+    double phase_sk_lookback(void);
     int phase_sk_presync(struct stepper_kinematics *sk);
     void phase_sk_attach(struct stepper_kinematics *sk
         , struct stepper_kinematics *inner);

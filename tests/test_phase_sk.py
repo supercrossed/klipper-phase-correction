@@ -37,6 +37,13 @@ def build():
                                        ctypes.POINTER(d)]
     lib.harness_pos.argtypes = [ctypes.c_void_p] + [d] * 5
     lib.harness_pos.restype = d
+    lib.harness_queue.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                  ctypes.POINTER(d), ctypes.POINTER(d),
+                                  ctypes.POINTER(d), d, ctypes.c_int, d]
+    lib.harness_queue.restype = d
+    lib.phase_sk_lookback.restype = d
+    lib.phase_sk_presync.argtypes = [ctypes.c_void_p]
+    lib.phase_sk_presync.restype = ctypes.c_int
     return lib
 
 
@@ -110,6 +117,116 @@ class PhaseSk(unittest.TestCase):
         self.assertEqual(self.pos(1.0, 0.1, 0.0, 0.0, 0.05), 1.0)
         self.assertEqual(self.pos(1.0, 0.1, 0.5, 0.0, 0.05), 1.0 + 0.025)
 
+
+
+USTEP256 = 0.04 / 256.0        # mm: a 256-microstep step on a 0.8 mm period
+
+
+@unittest.skipIf(CC is None, "no C compiler")
+class QueuedMoves(unittest.TestCase):
+    """Issue #9: moves linked in a queue like Klipper's trapq.  The velocity
+    window must be the same on both sides of every junction, and a cruise
+    piece of a few femtoseconds must keep its shift; else the position
+    jumps by microsteps and two steps land on one clock tick
+    (stepcompress "Invalid sequence")."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = lib = build()
+        sk = lib.phase_sk_alloc()
+        lib.phase_sk_attach(sk, lib.harness_inner())
+        # speed dependent tables, different per direction, a direction band:
+        # a different velocity estimate gives a different shift
+        lib.phase_sk_set_params(sk, 0.0, 0.0, K, 1.0, 5.0, 0.0, 0.0, 2.0)
+        hs = (ctypes.c_int * 2)(1, 2)
+        lib.phase_sk_set_harmonics(sk, 2, hs)
+        arr = ctypes.c_double * 3
+        v = arr(10.0, 80.0, 250.0)
+        for d, sign in ((0, 1.0), (1, -1.0)):
+            lib.phase_sk_set_table(sk, d, 0, 3, v, arr(0.004, 0.012, 0.002),
+                                   arr(0.3 * sign, 1.4, -2.0))
+            lib.phase_sk_set_table(sk, d, 1, 3, v, arr(0.001, 0.003, 0.006),
+                                   arr(-0.7, 0.2 * sign, 2.5))
+        cls.sk = sk
+
+    def q(self, moves, idx, t, start=5.0):
+        n = len(moves)
+        d = ctypes.c_double * n
+        return self.lib.harness_queue(
+            self.sk, n, d(*[m[0] for m in moves]), d(*[m[1] for m in moves]),
+            d(*[m[2] for m in moves]), start, idx, t)
+
+    def junctions(self, moves):
+        """|corrected end of move i - corrected start of move i+1|"""
+        return [abs(self.q(moves, i, moves[i][0])
+                    - self.q(moves, i + 1, 0.0))
+                for i in range(len(moves) - 1)]
+
+    def test_accel_into_cruise(self):
+        # 0.05 s at 3000 mm/s^2 from 20 mm/s, then cruise at 170 mm/s
+        moves = [(0.05, 20.0, 3000.0), (0.2, 170.0, 0.0)]
+        for jump in self.junctions(moves):
+            self.assertLess(jump, 1e-9)
+
+    def test_femtosecond_cruise_piece(self):
+        # the reporter's case: a 5 fs cruise piece between accel and cruise,
+        # and a negative-duration piece as Klipper also makes them
+        for tiny in (5e-15, 1e-18, -1e-18):
+            moves = [(0.04, 30.0, 2500.0), (tiny, 130.0, 0.0),
+                     (0.1, 130.0, 0.0)]
+            for jump in self.junctions(moves):
+                self.assertLess(jump, 1e-9, msg=tiny)
+            mid = self.q(moves, 1, max(tiny, 0.0) / 2)
+            self.assertAlmostEqual(mid, self.q(moves, 2, 0.0), delta=1e-9)
+
+    def test_corner_velocity_kink(self):
+        # a corner: the motor speed drops from 150 to 60 mm/s at the
+        # junction (as a CoreXY motor does), then a short shaper-like piece
+        moves = [(0.03, 150.0, 0.0), (0.000005, 60.0, 0.0),
+                 (0.03, 60.0, 0.0)]
+        for jump in self.junctions(moves):
+            self.assertLess(jump, 1e-9)
+
+    def test_direction_reversal(self):
+        moves = [(0.02, 40.0, -4000.0), (0.02, -40.0, 0.0)]
+        for jump in self.junctions(moves):
+            self.assertLess(jump, 1e-9)
+
+    def test_no_jump_inside_a_move(self):
+        # the old code switched from a forward to a backward window 20 us
+        # into every move
+        moves = [(0.01, 150.0, 0.0), (0.05, 150.0, 2000.0)]
+        lb = self.lib.phase_sk_lookback()
+        a = self.q(moves, 1, lb - 1e-9)
+        b = self.q(moves, 1, lb + 1e-9)
+        self.assertLess(abs(a - b), 0.01 * USTEP256)
+
+    def test_cruise_shift_matches_standalone(self):
+        # in a steady cruise the queued and the stand-alone paths agree:
+        # existing calibrations stay valid
+        moves = [(0.05, 120.0, 0.0), (0.05, 120.0, 0.0)]
+        for t in (0.0, 0.00001, 0.003):
+            queued = self.q(moves, 1, t)
+            alone = self.lib.harness_pos(self.sk, 5.0 + 120.0 * 0.05, 0.05,
+                                         120.0, 0.0, t)
+            self.assertAlmostEqual(queued, alone, delta=1e-9)
+
+    def test_first_move_after_head(self):
+        # nothing before the first move: clamped at the head sentinel, no
+        # read outside the queue, finite result
+        moves = [(0.02, 0.0, 3000.0)]
+        for t in (0.0, 0.000005, 0.0001):
+            self.assertTrue(math.isfinite(self.q(moves, 0, t)))
+
+    def test_presync_extends_post_active(self):
+        lib, d = self.lib, ctypes.c_double
+        tq, pos, pre, post = ctypes.c_void_p(), d(), d(), d()
+        lib.phase_sk_peek.argtypes = [ctypes.c_void_p] + [ctypes.c_void_p] * 4
+        lib.phase_sk_peek(self.sk, ctypes.byref(tq), ctypes.byref(pos),
+                          ctypes.byref(pre), ctypes.byref(post))
+        self.assertAlmostEqual(post.value, 0.5 + lib.phase_sk_lookback())
+        self.assertEqual(pre.value, 0.25)
+        self.assertEqual(lib.phase_sk_presync(self.sk), 0)   # no creep
 
 if __name__ == "__main__":
     unittest.main()

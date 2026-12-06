@@ -21,6 +21,12 @@
 #define PS_MAXH 8            // harmonic slots  (Python: stepper.MAXH)
 #define PS_NSPD 16           // speed points per table (Python: profiles.NSPD)
 #define PS_2PI 6.283185307179586
+// Motor velocity window: a backward finite difference over this time on the
+// inner (shaped) trajectory, across move boundaries.  Short against the
+// correction's own period (>= 1 ms at the highest speeds), long against the
+// solver's time resolution.  The wrapper's post-active window is the inner
+// one plus this, so the queue keeps the history the difference reads.
+#define PS_VELOCITY_DT .000020
 // sine table, linear interpolation: error < (2pi/4096)^2/8 = 3e-7 of the
 // amplitude, far below a microstep; cheaper than sin() several times per
 // step, per harmonic and direction
@@ -143,6 +149,23 @@ ps_shift(struct phase_sk *ps, double pos, double v)
     return gain * shift;
 }
 
+// Inner position 't' seconds from the start of 'm' with t < 0: walk back
+// over the queued moves (the inner kinematics, an input shaper included,
+// evaluates each one itself).  Stops at the list head and its sentinel.
+static double
+ps_position_before(struct stepper_kinematics *in, struct move *m, double t)
+{
+    const struct list_node *head = &in->tq->moves.root;
+    while (t < 0. && m->node.prev != head) {
+        struct move *prev = list_prev_entry(m, node);
+        if (prev->node.prev == head && prev->move_t <= 0.)
+            break;                   // head sentinel
+        m = prev;
+        t += fmax(0., m->move_t);
+    }
+    return in->calc_position_cb(in, m, fmax(0., t));
+}
+
 static double
 ps_calc_position(struct stepper_kinematics *sk, struct move *m
                  , double move_time)
@@ -152,31 +175,32 @@ ps_calc_position(struct stepper_kinematics *sk, struct move *m
     double pos = in->calc_position_cb(in, m, move_time);
     if (ps->mute)
         return pos;
-    // Motor velocity by a 20us finite difference inside the same move: short
-    // against the correction's own period (>= 1 ms at the highest speeds),
-    // long against the solver's time resolution.  Near the move start the
-    // second sample lies after the time.  A move shorter than 40us (a
-    // junction piece, an input shaper fragment) uses its mean velocity:
-    // returning the bare position there made a step burst out and back
-    // whenever the shift exceeded half a microstep.
-    double dt = .00002;
-    double t0, t1;
-    if (m->move_t < 2. * dt) {
+    // Motor velocity: always the same backward window on the queued motion,
+    // so both sides of a move junction see the same two instants (issue #9:
+    // switching between a forward and a backward sample at a junction, or
+    // dropping the shift on a cruise piece of a few femtoseconds, made the
+    // position jump by microsteps and two steps land on one clock tick).
+    double back = move_time - PS_VELOCITY_DT;
+    if (back >= 0.) {
+        double prev = in->calc_position_cb(in, m, back);
+        return pos + ps_shift(ps, pos, (pos - prev) / PS_VELOCITY_DT);
+    }
+    if (in->tq && m->node.prev && m->node.next) {
+        double prev = ps_position_before(in, m, back);
+        return pos + ps_shift(ps, pos, (pos - prev) / PS_VELOCITY_DT);
+    }
+    // A stand-alone move (no queue links: coordinate queries): its own
+    // forward window, the whole move when it is short
+    double t0 = move_time, t1 = move_time + PS_VELOCITY_DT;
+    if (m->move_t < 2. * PS_VELOCITY_DT) {
         t0 = 0.;
         t1 = m->move_t;
-    } else if (move_time >= dt) {
-        t0 = move_time - dt;
-        t1 = move_time;
-    } else {
-        t0 = move_time;
-        t1 = move_time + dt;
     }
     if (t1 - t0 < 1.e-12)
         return pos;                  // a move of no duration: no speed
     double p0 = t0 == move_time ? pos : in->calc_position_cb(in, m, t0);
     double p1 = t1 == move_time ? pos : in->calc_position_cb(in, m, t1);
-    double v = (p1 - p0) / (t1 - t0);
-    return pos + ps_shift(ps, pos, v);
+    return pos + ps_shift(ps, pos, (p1 - p0) / (t1 - t0));
 }
 
 // Forward commanded position to the inner kinematics (like kin_shaper.c)
@@ -221,6 +245,13 @@ phase_sk_limits(int *maxh, int *nspd)
     *nspd = PS_NSPD;
 }
 
+// Extra post-active time the wrapper adds to the inner one (layout check)
+double __visible
+phase_sk_lookback(void)
+{
+    return PS_VELOCITY_DT;
+}
+
 // Mirror the inner fields that Python may have changed since the last
 // step generation (set_position, set_trapq, input shaper windows).
 // Returns 1 if the step generation scan windows changed.
@@ -231,8 +262,11 @@ phase_sk_presync(struct stepper_kinematics *sk)
     struct stepper_kinematics *in = ps->inner;
     if (!in)
         return 0;
+    // the velocity window reads PS_VELOCITY_DT further back: keep that much
+    // more motion queued after the last active move
+    double post_active = in->gen_steps_post_active + PS_VELOCITY_DT;
     int changed = (sk->gen_steps_pre_active != in->gen_steps_pre_active
-                   || sk->gen_steps_post_active != in->gen_steps_post_active);
+                   || sk->gen_steps_post_active != post_active);
     sk->step_dist = in->step_dist;
     sk->commanded_pos = in->commanded_pos;
 #ifdef PS_SK_HAS_SC
@@ -241,7 +275,7 @@ phase_sk_presync(struct stepper_kinematics *sk)
     sk->tq = in->tq;
     sk->active_flags = in->active_flags;
     sk->gen_steps_pre_active = in->gen_steps_pre_active;
-    sk->gen_steps_post_active = in->gen_steps_post_active;
+    sk->gen_steps_post_active = post_active;
     // The wrapper owns step generation progress; keep the inner in step so
     // that Python (itersolve_check_active) and a later detach see it.
     in->last_flush_time = sk->last_flush_time;

@@ -305,6 +305,11 @@ are equal, so the default top point (280 mm/s) is skipped unless you raise
   connected as USB-CAN bridge, without problems. Slow MCUs (STM32F103,
   RP2040 at high microsteps) should watch `klippy.log` for `Timer too close`
   and raise `compression_error`.
+* **High microstep counts (256):** up to 0.13.0-beta.5 the correction
+  could make Klipper shut down with `stepcompress … Invalid sequence` at
+  move junctions (issue #9; `TEST_RESONANCES`, prints with an input
+  shaper). Fixed in the next release; on those versions disable the
+  correction (`PHASE_CORRECTION_DISABLE`) at 256 microsteps.
 * **Host CPU:** step generation for the corrected steppers costs more host
   CPU than stock (finer compression); on the test printer's CM4 it stayed
   far from the limit.

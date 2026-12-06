@@ -15,7 +15,14 @@
 # compared with "zero", which flushes at the same points.)
 #
 #   A=~/kalico-pc-test B=~/klipper-mainline tests/run_platform.sh [tests...]
-#   tests: stock skp is dis home (default), fm (FORCE_MOVE)
+#   tests: stock skp is dis home (default), fm (FORCE_MOVE), res
+#   (TEST_RESONANCES-like back-and-forth; only the step generation check
+#   applies: the correction adds step pairs at its many reversals, and off
+#   and stock differ in their flush points, so the step comparisons fail)
+#   USTEPS=256: the same with 256 microsteps on X/Y (the decoder keeps
+#   every step of all eight runs: several GB for "is", too much for a Pi)
+#   MEM_MB: memory limit of the decoder (default 60 % of the RAM), so that
+#   a too large test fails instead of making the host swap
 #
 # Both trees need the plugin linked (klippy/plugins or klippy/extras).
 # Kalico and Klipper differ slightly in their own step timing, so the
@@ -28,7 +35,14 @@ T=$(cd "$(dirname "$0")" && pwd)
 W=${W:-/tmp/pc-platform}
 D=$T/h723.dict
 mkdir -p $W
-cat ${BATCH_CFG:-$T/batch.cfg} > $W/stock.cfg
+if [ -n "${USTEPS:-}" ]; then
+  # X/Y only: the [stepper_*] and [tmc5160 stepper_*] sections of X and Y
+  awk -v u="$USTEPS" '/^\[/ {xy = ($0 ~ /stepper_[xy]\]/)}
+       xy && /^microsteps:/ {$0 = "microsteps: " u} {print}' \
+      ${BATCH_CFG:-$T/batch.cfg} > $W/stock.cfg
+else
+  cat ${BATCH_CFG:-$T/batch.cfg} > $W/stock.cfg
+fi
 cp $W/stock.cfg $W/plug.cfg
 cat >> $W/plug.cfg <<CFG
 [phase_correction]
@@ -54,6 +68,13 @@ run() { # klippy_dir gcode out [cfg]
   for try in 1 2 3; do
     ( cd $1 && $PY klippy/klippy.py $cfg -i $2 -o $W/$3.serial -d $D -l $W/$3.log >/dev/null 2>&1 )
     local rc=$?; [ $rc -ne 0 ] && { echo "FAIL $3 rc=$rc"; tail -20 $W/$3.log; FAILED=1; return; }
+    # a step compression error (issue #9) shuts klippy down without a
+    # non-zero exit in batch mode
+    if grep -qE "Invalid sequence|stepcompress o=|Internal error" $W/$3.log; then
+      echo "FAIL $3: step generation error"
+      grep -m3 -E "Invalid sequence|stepcompress o=|Internal error" $W/$3.log
+      FAILED=1; return
+    fi
     complete $W/$3.serial && return
     echo "note: $3 output truncated by batch mode, retry $try"
   done
@@ -75,7 +96,11 @@ for t in $tests; do
   run $A $W/${t}_stock.gcode ${t}_a_stock $W/stock.cfg
   run $B $W/${t}_stock.gcode ${t}_b_stock $W/stock.cfg
 done
-# decode with whichever tree ships parsedump as a module (Kalico)
+# decode with whichever tree ships parsedump as a module (Kalico); limited
+# in memory: a test with too many steps fails instead of making the host
+# swap (a 256-microstep run of the long tests took a CM4 down)
+MEM_MB=${MEM_MB:-$(awk '/^MemTotal:/ {print int($2 * 0.6 / 1024)}' /proc/meminfo 2>/dev/null)}
+( [ -n "$MEM_MB" ] && ulimit -v $(( MEM_MB * 1024 )) 2>/dev/null
 TESTS_DIR=$T $PY - "$A" "$D" "$W" $tests <<'PYEOF'
 import math, os, subprocess, sys
 kdir, dct, wdir = sys.argv[1:4]
@@ -155,6 +180,7 @@ for t in tests:
 print("RESULT", "FAIL" if bad else "OK")
 sys.exit(1 if bad else 0)
 PYEOF
+)
 [ $? -ne 0 ] && FAILED=1
 [ $FAILED -ne 0 ] && echo "RESULT FAIL (see above)"
 exit $FAILED
