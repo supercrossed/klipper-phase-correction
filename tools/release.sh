@@ -104,7 +104,7 @@ else
         $0 ~ "^## " v " " {on = 1; next}
         on && /^## / {exit}
         on {print}' CHANGELOG.md > "$NOTES_FILE"
-    printf '\n**Update:** Moonraker'"'"'s update manager (Mainsail/Fluidd), then restart Klipper while the printer is idle; reload the panel page (Ctrl+F5).\n\nFull list: [CHANGELOG.md](https://github.com/tetsu97/klipper-phase-correction/blob/main/CHANGELOG.md).\n' >> "$NOTES_FILE"
+    printf '\n**Update:** Moonraker'"'"'s update manager (Mainsail/Fluidd), then restart the Klipper service while the printer is idle (Mainsail: Power menu → Service Control → Klipper → Restart; a plain RESTART may not load the new code); reload the panel page (Ctrl+F5).\n\nFull list: [CHANGELOG.md](https://github.com/tetsu97/klipper-phase-correction/blob/main/CHANGELOG.md).\n' >> "$NOTES_FILE"
 fi
 [ -s "$NOTES_FILE" ] || die "empty release notes"
 echo "== release notes"; cat "$NOTES_FILE"; echo "=="
