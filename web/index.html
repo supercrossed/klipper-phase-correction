@@ -258,6 +258,20 @@ dialog#gal { max-width: none; width: min(96vw, 1700px); height: 94vh; padding: 0
 .toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 pre.cfg { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--plane);
   border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 6px 0 0; overflow: auto; }
+/* how it works tab */
+.hiw-bar { position: sticky; top: 0; z-index: 5; box-shadow: 0 6px 16px rgba(0,0,0,.22); }
+/* on a phone the controls would cover a third of the screen: they scroll away */
+@media (max-width: 600px), (max-height: 560px) { .hiw-bar { position: static; box-shadow: none; } }
+.hiw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.hiw-row + .hiw-row { margin-top: 8px; }
+.hiw-row .k { color: var(--ink-2); font-size: 12px; min-width: 76px; }
+.hiw-row input[type=range] { flex: 1 1 140px; min-width: 110px; height: 24px; margin: 0; accent-color: var(--accent); }
+.hiw-row input[type=number] { width: 72px; background: var(--surface-2); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font: inherit; }
+.hiw-now { margin-top: 8px; color: var(--ink-2); font-variant-numeric: tabular-nums; min-height: 2.8em; }
+.hiw-now b { color: var(--ink); }
+.hiw-txt { color: var(--ink-2); font-size: 12px; margin: 8px 0 0; }
+.hiw-txt b { color: var(--ink); font-weight: 600; }
 @media (max-width: 560px) { .fld { grid-template-columns: 1fr auto; } .fld .ctl { grid-column: 1 / 3; grid-row: 2; } .fld .hint { grid-column: 1 / 3; } }
 @media (max-width: 520px) {
   body { padding: 10px 12px 20px; }
@@ -288,6 +302,7 @@ pre.cfg { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; backg
   <button class="tab" data-tab="verify">Verification</button>
   <button class="tab" data-tab="settings">Settings</button>
   <button class="tab" data-tab="history">Past tests</button>
+  <button class="tab" data-tab="how">How it works</button>
 </div>
 <div id="view"></div>
 <div class="foot small muted">phase_correction <span id="ver"></span> · <a href="https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/web_panel.md" target="_blank" rel="noopener">Docs</a> · <a href="https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/troubleshooting.md" target="_blank" rel="noopener">Troubleshooting</a></div>
@@ -356,7 +371,7 @@ const S = {
 };
 try { S.tab = localStorage.getItem("ps-tab") || "overview"; } catch (e) {}
 try { if (localStorage.getItem("pc-hist-view") === "grid") S.histView = "grid"; } catch (e) {}
-{ const q = new URLSearchParams(location.search), t = q.get("tab"); if (["overview", "calibration", "verify", "settings", "history"].includes(t)) S.tab = t;
+{ const q = new URLSearchParams(location.search), t = q.get("tab"); if (["overview", "calibration", "verify", "settings", "history", "how"].includes(t)) S.tab = t;
   // ?calibration=<file>.json / ?verify=<file>.json open that report (links)
   S.pin = {};
   for (const k of ["calibration", "verify"]) { const f = q.get(k); if (f && /^[\w.-]+\.json$/.test(f)) S.sel[k] = S.pin[k] = f; } }
@@ -613,11 +628,13 @@ function drawAll() {
     if (!el) { CHARTS.delete(id); continue; }
     const w = el.clientWidth;
     if (!w) continue;
-    el.innerHTML = (spec.type === "heat" ? drawHeat : spec.type === "bars" ? drawBars : drawLines)(spec, w, spec.height || 220, id);
+    // spec.draw: a chart of its own (How it works); spec.frame places its moving point
+    el.innerHTML = spec.draw ? spec.draw(w, spec.height || 220, id) : (spec.type === "heat" ? drawHeat : spec.type === "bars" ? drawBars : drawLines)(spec, w, spec.height || 220, id);
+    if (spec.frame) spec.frame(el, w, spec.height || 220, id);
   }
 }
 // chips are clickable spans: make them reachable and usable by keyboard
-new MutationObserver(() => document.querySelectorAll(".chip[data-stepper], .chip[data-spec], .chip[data-preset], .chip[data-v]").forEach(c => {
+new MutationObserver(() => document.querySelectorAll(".chip[data-stepper], .chip[data-spec], .chip[data-preset], .chip[data-v], .chip[data-hiw]").forEach(c => {
   if (c.tabIndex !== 0) { c.tabIndex = 0; c.setAttribute("role", "button"); }
   c.setAttribute("aria-pressed", c.classList.contains("active") ? "true" : "false");
 })).observe(document.body, { childList: true, subtree: true });
@@ -763,7 +780,7 @@ function drawBars(spec, w, h, id) {
 }
 function drawHeat(spec, w, h) {
   // rows x cols matrix; spec.cols labels, spec.rows labels, spec.cell(r, c) -> {fill, tip, mark}
-  const m = { l: spec.left || 50, r: 8, t: 6, b: spec.xLabel ? 38 : 22 };
+  const m = { l: spec.left || 50, r: 8, t: spec.top || 6, b: spec.xLabel ? 38 : 22 };
   const nr = spec.rows.length, nc = spec.cols.length;
   const cw = (w - m.l - m.r) / nc, ch = (h - m.t - m.b) / nr, H = h - m.t - m.b;
   // spec.yEdges (nr + 1 values, top to bottom): rows on a log axis of
@@ -800,6 +817,8 @@ function drawHeat(spec, w, h) {
     g += `<text x="${m.l + cw * (i + 0.5)}" y="${h - m.b + 14}" text-anchor="middle">${esc(c)}</text>`;
   });
   if (spec.xLabel) g += `<text x="${(m.l + w - m.r) / 2}" y="${h - 4}" text-anchor="middle">${esc(spec.xLabel)}</text>`;
+  // spec.over(m, w, h): marks on top of the cells (bands, a cursor, an axis)
+  if (spec.over) g += spec.over(m, w, h);
   return `<svg width="${w}" height="${h}">${g}</svg>`;
 }
 function legend(items) {
@@ -924,12 +943,13 @@ function render() {
   if (!S.connected) html = `<div class="empty">Connecting to Moonraker…</div>`;
   else if (S.error) html = `<div class="errbox">${esc(S.error)}</div>`;
   else if (!S.klippyReady) html = `<div class="empty">Waiting for Klipper…</div>`;
-  else html = S.tab === "overview" ? viewOverview() : S.tab === "settings" ? viewSettings() : S.tab === "history" ? viewHistory() : S.tab === "calibration" ? viewReportTab("calibration") : viewReportTab("verify");
+  else html = S.tab === "overview" ? viewOverview() : S.tab === "settings" ? viewSettings() : S.tab === "history" ? viewHistory() : S.tab === "how" ? viewHow() : S.tab === "calibration" ? viewReportTab("calibration") : viewReportTab("verify");
   v.innerHTML = html;
   bindView();
   drawAll();
   if (S.tab === "settings") { if (document.getElementById("set-save")) bindSettings(); }
   else if (S.tab === "history") bindHistory();
+  else if (S.tab === "how") { if (document.getElementById("hiw")) fillHow(); }
   else if (S.tab !== "overview") fillReport(S.tab);
   else fillOverview();
 }
@@ -2294,6 +2314,699 @@ document.getElementById("b-vib").onclick = async () => {
   S.log = []; S.stopping = false; setTab("overview");
   gcode(`PHASE_CORRECTION_VIBRATION_TEST TOOL=${t}${r.pairs !== 2 ? ` PAIRS=${r.pairs}` : ""}${r.warm ? "" : " WARMUP=0"}${t === "wobblescope" && r.dir !== "0" ? ` ANGULAR_STEP=${r.dir}` : ""}`);
 };
+// ---------------------------------------------------------------- how it works tab
+// (#20) What the correction does to one motor, drawn from the saved profile:
+// nothing here sends G-code or moves the printer. The profile is read through
+// Moonraker's file API, the step geometry and the speed limits from
+// configfile.settings, the measured part from the newest verification.
+//
+// >>> phase_sk port
+// phase_correction/phase_sk.c ps_shift() and what stepper.py / profiles.py
+// do to a profile before it gets there, line by line. tests/test_web_shift.py
+// runs this block in node against the compiled C helper: change both or
+// neither.
+const PS_LUT_SIZE = 4096, PS_2PI = 6.283185307179586;
+// float table like the C one (single precision entries, linear interpolation)
+const PS_SIN_LUT = (() => {
+  const t = new Float32Array(PS_LUT_SIZE + 1);
+  for (let i = 0; i <= PS_LUT_SIZE; i++) t[i] = Math.sin(PS_2PI * i / PS_LUT_SIZE);
+  return t;
+})();
+function psSin(x) {
+  if (!Number.isFinite(x)) return 0;
+  const u = x * (PS_LUT_SIZE / PS_2PI), f = Math.floor(u);
+  const i = f - PS_LUT_SIZE * Math.floor(f / PS_LUT_SIZE);
+  // C subtracts the two floats in single precision
+  return PS_SIN_LUT[i] + (u - f) * Math.fround(PS_SIN_LUT[i + 1] - PS_SIN_LUT[i]);
+}
+function psSmoothstep(u) { return u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u); }
+// polar interpolation of a speed table, end values held: out = [mag, pha]
+function psLookup(t, av, out) {
+  const n = t.n;
+  if (n <= 0) { out[0] = 0; out[1] = 0; return; }
+  if (n === 1 || av <= t.v[0]) { out[0] = t.mag[0]; out[1] = t.pha[0]; return; }
+  if (av >= t.v[n - 1]) { out[0] = t.mag[n - 1]; out[1] = t.pha[n - 1]; return; }
+  let j = 1;
+  while (j < n - 1 && av > t.v[j]) j++;
+  const u = (av - t.v[j - 1]) / (t.v[j] - t.v[j - 1]);
+  out[0] = t.mag[j - 1] + u * (t.mag[j] - t.mag[j - 1]);
+  out[1] = t.pha[j - 1] + u * (t.pha[j] - t.pha[j - 1]);
+}
+// 0 at standstill and below vmin; ramp vmin -> vfull, fade vfade0 -> vfade1
+function psGain(ps, av) {
+  if (!(av > ps.vmin) || !Number.isFinite(av)) return 0;
+  let gain = 1;
+  if (ps.vfull > ps.vmin) gain = psSmoothstep((av - ps.vmin) / (ps.vfull - ps.vmin));
+  if (ps.vfade1 > ps.vfade0) gain *= 1 - psSmoothstep((av - ps.vfade0) / (ps.vfade1 - ps.vfade0));
+  return gain;
+}
+// weight of the + direction table (the − one gets 1 − w)
+function psWeight(ps, v) {
+  let w = v > 0 ? 1 : 0;
+  if (ps.vband > 0) w = psSmoothstep((v + ps.vband) / (2 * ps.vband));
+  return w;
+}
+const PS_OUT = [0, 0];
+// shift [mm] for a motor position [mm] and a signed velocity [mm/s];
+// parts (optional, length nh) receives each harmonic's share
+function psShift(ps, pos, v, parts) {
+  const av = Math.abs(v);
+  if (parts) parts.fill(0);
+  const gain = psGain(ps, av);
+  if (gain <= 0) return 0;
+  const w = psWeight(ps, v);
+  const angle = ps.angle0 + ps.k * (pos - ps.origin);
+  let shift = 0;
+  for (let i = 0; i < ps.nh; i++) {
+    const ha = ps.h[i] * angle;
+    for (let d = 0; d < 2; d++) {
+      const wd = d ? w : 1 - w;
+      if (wd <= 0) continue;
+      psLookup(ps.t[d][i], av, PS_OUT);
+      if (PS_OUT[0] !== 0) {
+        const term = wd * PS_OUT[0] * psSin(ha + PS_OUT[1]);
+        shift += term;
+        if (parts) parts[i] += gain * term;
+      }
+    }
+  }
+  return gain * shift;
+}
+// Python's round(): halves to even
+function psRound(x) { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 ? r - 1 : r; }
+// profiles.validate_points() + continuous(): [speed, mag rad, phase rad]
+// points as the plugin loads them (phases made continuous, so the linear
+// interpolation turns the short way round). bad = what the plugin refuses.
+function hiwPoints(raw, bad) {
+  const out = [];
+  let prev = null, pp = null;
+  if (!Array.isArray(raw)) { if (raw != null) bad.push("a table is not a list"); return out; }
+  if (raw.length > 16) bad.push(`${raw.length} speed points in a table (the plugin takes 16)`);
+  for (const p of raw.slice(0, 16)) {
+    if (!Array.isArray(p) || p.length !== 3 || !p.every(x => typeof x === "number" && Number.isFinite(x))
+        || p[0] < 0 || p[1] < 0 || (prev !== null && p[0] <= prev) || Math.abs(p[2]) > 1000) { bad.push("a table point is not [speed, magnitude, phase] with ascending speeds"); continue; }
+    let pha = p[2];
+    if (pp !== null) pha += 2.0 * Math.PI * psRound((pp - pha) / (2.0 * Math.PI));
+    out.push([p[0], p[1], pha]);
+    prev = p[0]; pp = pha;
+  }
+  return out;
+}
+// The helper's state for one motor, as stepper.py pushes it:
+//   tables   profile.json steppers.<name>.tables {pos|neg: {h: points}}
+//   hs       [phase_correction] harmonics (one slot each)
+//   period   electrical period in mm = phases * step_dist (4 full steps)
+//   sign     dir_sign: +1 with an inverted dir pin, else −1
+//   cfg      {speed_min, speed_full, blend_band, fade_start, fade_end}, a
+//            missing one = the plugin's default (stepper.speed_params)
+// origin and angle0 are 0: position 0 is electrical angle 0 here (the
+// plugin anchors them to the driver's MSCNT after homing).
+function hiwModel(tables, hs, period, sign, cfg) {
+  const k = 2.0 * Math.PI / period, t = [[], []], bad = [];
+  let vtop = 0;
+  for (const [dn, d] of [["neg", 0], ["pos", 1]])
+    for (const h of hs) {
+      const pts = hiwPoints(((tables || {})[dn] || {})[String(h)], bad);
+      // magnitudes rad -> mm with |k| (push_tables)
+      t[d].push({ n: pts.length, v: pts.map(p => p[0]), mag: pts.map(p => p[1] / k), pha: pts.map(p => p[2]), rad: pts.map(p => p[1]) });
+      for (const p of pts) vtop = Math.max(vtop, p[0]);
+    }
+  const c = cfg || {}, num = x => typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : null;
+  const F_MIN = 2.5, F_FULL = 12.5, F_BAND = 12.5;   // Hz electrical (stepper.py)
+  const src = {};
+  const pick = (key, def) => { const x = num(c[key]); src[key] = x !== null; return x !== null ? x : def; };
+  const vmin = pick("speed_min", F_MIN * period), vfull = pick("speed_full", F_FULL * period);
+  const vband = pick("blend_band", F_BAND * period);
+  let vfade0 = 1.05 * vtop, vfade1 = 1.25 * vtop;
+  src.fade = num(c.fade_start) !== null && num(c.fade_end) !== null;
+  if (src.fade) { vfade0 = c.fade_start; vfade1 = c.fade_end; }
+  return { nh: hs.length, h: hs.slice(), origin: 0, angle0: 0, k: sign * k,
+    vmin, vfull, vfade0, vfade1, vband, t, vtop, period, src, bad: [...new Set(bad)] };
+}
+// <<< phase_sk port
+
+const HIW = S.hiw = { load: null, profile: null, cfg: null, err: null, missing: false,
+  motor: null, dir: 1, v: null, pos: 0, zoom: null, ver: new Map(), model: null, geo: null,
+  play: !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) };
+const HIW_DOCS = "https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/how_it_works.md";
+function viewHow() { return `<div id="hiw"><div class="empty">Loading the profile…</div></div>`; }
+const hiwFloor = x => { const m = 10 ** Math.floor(Math.log10(x)); return [5, 2, 1].map(k => k * m).find(s => s <= x * (1 + 1e-9)); };
+const hiwNice = x => { const m = 10 ** Math.floor(Math.log10(x)); return [1, 2, 2.5, 5, 10].map(k => k * m).find(s => s >= x * (1 - 1e-9)); };
+const hiwSig = (x, n = 3) => x == null || !isFinite(x) ? "–" : String(+Number(x).toPrecision(n));
+const hiwSigned = (x, d = 2) => (x < 0 ? "−" : "+") + Math.abs(x).toFixed(d);
+const hiwWrap = (x, p) => ((x % p) + p) % p;
+async function fillHow() {
+  const el = document.getElementById("hiw");
+  if (!el) return;
+  const p = pc(), dir = resultsDir();
+  if (!dir) { el.innerHTML = `<div class="card empty">The results folder (results_dir) is outside Klipper's config directory, so the panel cannot read the profile from it.</div>`; return; }
+  const file = String(p.profile || "").split("/").pop() || "profile.json";
+  const key = [dir, file, p.saved, ((S.allFiles || []).find(f => f.filename === file) || {}).modified].join("|");
+  if (!HIW.load || HIW.load.key !== key) {
+    HIW.load = { key, done: (async () => {
+      const out = { profile: null, cfg: null, err: null, missing: false, file };
+      try {
+        const r = await fetch(fileHref(file), { cache: "no-store" });
+        if (r.status === 404) out.missing = true;
+        else if (!r.ok) throw new Error(`HTTP ${r.status} for ${file}`);
+        else out.profile = await r.json();
+      } catch (e) { out.err = String(e.message || e); }
+      // the step geometry and the speed limits as Klipper parsed them
+      try { out.cfg = (await rpc("printer.objects.query", { objects: { configfile: ["settings"] } })).status.configfile.settings || null; } catch (e) {}
+      return out;
+    })() };
+  }
+  const mine = HIW.load, out = await mine.done;
+  if (HIW.load !== mine || S.tab !== "how" || !document.getElementById("hiw")) return;
+  if (out.err) HIW.load = null;          // try again on the next render
+  Object.assign(HIW, out);
+  hiwRender();
+}
+// rotation_distance / (full steps x microsteps x gear ratio) and the
+// electrical period (phases = 4 x microsteps) of a motor; where from
+function hiwGeo(name, entry) {
+  const cfg = HIW.cfg, fp = (entry && entry.fingerprint) || {}, notes = [];
+  const num = x => { const n = typeof x === "string" ? parseFloat(x) : x; return typeof n === "number" && isFinite(n) && n > 0 ? n : null; };
+  let sec = null;
+  if (cfg && typeof cfg === "object") sec = cfg[name] || cfg[Object.keys(cfg).find(k => k.toLowerCase() === name.toLowerCase())] || null;
+  let stepDist = null, usteps = null, src, fallback = false;
+  if (sec && num(sec.rotation_distance) && num(sec.microsteps)) {
+    const fs = num(sec.full_steps_per_rotation) || 200;
+    let gear = 1;
+    const gr = sec.gear_ratio;
+    if (Array.isArray(gr)) { for (const g of gr) if (Array.isArray(g) && num(g[0]) && num(g[1])) gear *= num(g[0]) / num(g[1]); }
+    else if (typeof gr === "string") for (const part of gr.split(",")) { const [a, b] = part.split(":").map(parseFloat); if (a > 0 && b > 0) gear *= a / b; }
+    usteps = num(sec.microsteps);
+    stepDist = num(sec.rotation_distance) / (fs * usteps * gear);
+    src = `printer.cfg: rotation_distance ${hiwSig(num(sec.rotation_distance), 6)} mm / (${fs} full steps × ${usteps} microsteps${gear !== 1 ? ` × gear ratio ${hiwSig(gear, 4)}` : ""})`;
+    if (num(fp.step_dist) && num(fp.phases) && (Math.abs(fp.step_dist - stepDist) > 1e-4 * stepDist || fp.phases !== 4 * usteps))
+      notes.push(`printer.cfg now gives a ${hiwSig(stepDist * 1000, 4)} µm microstep (${usteps} per full step); the profile was calibrated with ${hiwSig(fp.step_dist * 1000, 4)} µm (${fp.phases / 4} per full step). The plugin reports that as a profile mismatch; the views use printer.cfg.`);
+  } else if (num(fp.step_dist) && num(fp.phases)) {
+    stepDist = fp.step_dist; usteps = fp.phases / 4;
+    src = "the profile's fingerprint (step distance and microsteps recorded at calibration)";
+    if (!cfg) notes.push("printer.cfg could not be read through Moonraker: the microstep size comes from the profile's fingerprint, and speed_min / speed_full / fade_start / fade_end / blend_band are taken as the plugin's defaults.");
+  } else {
+    const per = num((((pc().speeds || {}).defaults || {})[name] || {}).period_mm) || 0.8;
+    usteps = 16; stepDist = per / 64; fallback = true;
+    src = "assumed";
+    notes.push(`Neither printer.cfg nor the profile says how fine this motor steps: ${hiwSig(per, 4)} mm per electrical cycle and 16 microsteps are assumed (a 1.8° motor with rotation_distance 40). The shifts in µm scale with the real period; the microstep fractions are a guess.`);
+  }
+  let sign = 1;
+  if (sec && typeof sec.dir_pin === "string") sign = sec.dir_pin.includes("!") ? 1 : -1;
+  else if (typeof fp.dir_inverted === "boolean") sign = fp.dir_inverted ? 1 : -1;
+  return { stepDist, usteps, n: Math.round(4 * usteps), period: 4 * usteps * stepDist, sign, src, notes, fallback };
+}
+function hiwNoProfile() {
+  const p = pc(), r = runState();
+  if (p.saved) return `<div class="card empty">A profile is loaded (saved ${esc(p.saved)}), but the panel cannot read its file <b>${esc(HIW.file)}</b> from ${esc(resultsDir())}: the <code>profile:</code> option points outside the results folder. This tab needs the file next to the reports.</div>`;
+  return `<div class="card next"><h3>No profile yet</h3>
+    <p class="small" style="margin:6px 0">This tab draws what the correction does to each motor: the shift over one electrical cycle, the STEP pulses it moves, and how both change with speed. All of it comes from the calibration profile (<code>${esc(HIW.file || "profile.json")}</code>), and there is none yet.</p>
+    <p class="small" style="margin:6px 0"><b>To get one:</b> home the printer and press <b>Calibrate</b> (about ${estMin("calibration")} min, the toolhead runs fast strokes across the bed). The profile is saved when it finishes; then come back here.</p>
+    <div class="row" style="justify-content:space-between"><a class="small" href="${HIW_DOCS}" target="_blank" rel="noopener">How it works (docs)</a>${r.ok && !r.busy && !r.printing && r.homed ? `<button class="btn primary" data-click="b-cal">Calibrate…</button>` : ""}</div></div>`;
+}
+// the motor's entries in the profile and what limits the view
+function hiwSetup() {
+  const prof = HIW.profile, p = pc(), notes = [];
+  if (!prof || typeof prof !== "object" || !prof.steppers || typeof prof.steppers !== "object" || prof.type)
+    return { error: `${HIW.file} is not a phase correction profile${prof && prof.type ? ` (it is a ${String(prof.type)} report)` : ""}.` };
+  const have = Object.keys(prof.steppers).filter(n => prof.steppers[n] && typeof prof.steppers[n] === "object");
+  const names = (p.steppers || []).filter(n => have.includes(n)).concat(have.filter(n => !(p.steppers || []).includes(n)));
+  if (!names.length) return { error: `${HIW.file} has no motors.` };
+  if (prof.version !== 2) notes.push(prof.version === 1 || prof.plugin === "phase_stepping"
+    ? `Old profile format (version ${Number(prof.version) || "?"}${prof.plugin ? `, written by “${String(prof.plugin)}”` : ""}): the plugin itself does not load it and asks for a new calibration. The tables have the same layout, so they are drawn as they are.`
+    : `Profile version ${String(prof.version)} is not the one this panel knows (2): drawn as far as it can be read.`);
+  for (const n of have.filter(n => (p.steppers || []).length && !p.steppers.includes(n))) notes.push(`${n} is in the profile but not in [phase_correction] steppers: the plugin ignores it.`);
+  if (!names.includes(HIW.motor)) HIW.motor = names[0];
+  const entry = prof.steppers[HIW.motor], tabs = (entry.tables && typeof entry.tables === "object") ? entry.tables : {};
+  const inTables = uniq(["pos", "neg"].flatMap(d => Object.keys(tabs[d] || {}).filter(h => Array.isArray(tabs[d][h]) && tabs[d][h].length))).map(Number);
+  const ok = h => Number.isInteger(h) && h >= 1 && h <= 16;
+  let hs = (Array.isArray(p.harmonics) && p.harmonics.length ? p.harmonics : Array.isArray(prof.harmonics) && prof.harmonics.length ? prof.harmonics : inTables.slice().sort((a, b) => a - b)).map(Number).filter(ok);
+  hs = uniq(hs).slice(0, 8);
+  const extra = inTables.filter(h => !hs.includes(h));
+  if (extra.length) notes.push(`${extra.map(h => "H" + h).join(", ")} in the profile ${extra.length > 1 ? "are" : "is"} not in [phase_correction] harmonics: ignored, as the plugin does.`);
+  return { names, entry, tabs, hs, notes };
+}
+function hiwRender() {
+  const el = document.getElementById("hiw");
+  if (!el) return;
+  const p = pc();
+  HIW.model = null;
+  if (HIW.err) { el.innerHTML = `<div class="errbox">Could not read the profile: ${esc(HIW.err)} <a href="#" id="hiw-retry">Retry</a></div>`; document.getElementById("hiw-retry").onclick = e => { e.preventDefault(); fillHow(); }; return; }
+  if (HIW.missing || !HIW.profile) { el.innerHTML = hiwNoProfile(); bindView(); return; }
+  const su = hiwSetup();
+  if (su.error) { el.innerHTML = `<div class="errbox">${esc(su.error)}</div>`; return; }
+  const { names, entry, hs } = su, n = HIW.motor;
+  const geo = HIW.geo = hiwGeo(n, entry), notes = su.notes.concat(geo.notes);
+  const ps = hiwModel(su.tabs, hs, geo.period, geo.sign, (HIW.cfg || {}).phase_correction);
+  for (const b of ps.bad) notes.push(`${n}: ${b}. The plugin refuses such a profile; the rest is drawn.`);
+  const g = entry.group && Array.isArray(entry.group.members) ? entry.group : null;
+  const partners = g ? g.members.filter(x => x !== n).map(String) : ((p.groups || {})[n] || Object.values(p.groups || {}).find(x => x.includes(n)) || []).filter(x => x !== n);
+  const leader = g && typeof g.leader === "string" ? g.leader : (Object.entries(p.groups || {}).find(([, m]) => m.includes(n)) || [n])[0];
+  let h = `<div class="sub" style="margin-bottom:10px">What the correction does to one motor, computed in this page from the saved profile with the same formula as the plugin's step generator. Read-only: nothing here moves the printer or changes a setting. <a href="${HIW_DOCS}" target="_blank" rel="noopener">Background</a></div>`;
+  h += `<div class="card hiw-bar"><div class="hiw-row"><span class="k">Motor</span><span class="chips">${names.map((x, i) => `<span class="chip ${x === n ? "active" : ""}" data-hiw="m" data-i="${i}">${esc(x)}</span>`).join("")}</span>
+    <span class="k" style="min-width:0;margin-left:8px">Direction</span><span class="chips">${[[1, "+"], [-1, "−"]].map(([d, t]) => `<span class="chip ${d === HIW.dir ? "active" : ""}" data-hiw="d" data-i="${d}" title="the motor turning in its ${d > 0 ? "positive" : "negative"} direction (each direction has its own tables)">${t}</span>`).join("")}</span></div>`;
+  if (!ps.vtop) {
+    el.innerHTML = h + `</div>` + notes.map(x => `<div class="warnbox">${esc(x)}</div>`).join("") + `<div class="card empty">The profile has no correction tables for <b>${esc(n)}</b>${hs.length ? ` (harmonics ${esc(hs.map(x => "H" + x).join(" "))})` : ""}: nothing is added to this motor's steps. Calibrate it to get them.</div>`;
+    hiwBind(names); return;
+  }
+  HIW.model = ps; HIW.leader = leader;
+  HIW.mkey = [HIW.load && HIW.load.key, n, geo.period, geo.sign, hs.join(",")].join("|");
+  const first = Math.min(...ps.t.flat().filter(t => t.n).map(t => t.v[0]));
+  HIW.vlo = Math.max(0.5, Math.min(ps.vmin || first, first) * 0.8);
+  HIW.vhi = Math.max(ps.vfade1, ps.vtop) * 1.12;
+  if (!(HIW.v >= HIW.vlo && HIW.v <= HIW.vhi) || HIW.vFor !== HIW.mkey) {
+    // opens where this motor is corrected most
+    let best = ps.vtop, top = -1;
+    for (const v of hiwSpeeds(ps)) { const a = hiwPeak(ps, v * HIW.dir); if (a > top) { top = a; best = v; } }
+    HIW.v = best; HIW.vFor = HIW.mkey;
+  }
+  const zooms = uniq([8, 16, 32, 64].filter(x => x < geo.n).concat(["all"]));
+  if (!zooms.includes(HIW.zoom) || HIW.zoomFor !== geo.n) { HIW.zoom = geo.n <= 64 ? "all" : 32; HIW.zoomFor = geo.n; }
+  HIW.pos = hiwWrap(HIW.pos, geo.period);
+  h += `<div class="hiw-row"><label class="k" for="hiw-v">Motor speed</label><input type="range" id="hiw-v" min="0" max="1000" step="1" aria-label="motor speed, log scale">
+      <input type="number" id="hiw-vn" min="${hiwSig(HIW.vlo, 2)}" max="${Math.ceil(HIW.vhi)}" step="1" aria-label="motor speed in mm/s"><span class="muted">mm/s</span></div>
+    <div class="hiw-row"><button class="btn" id="hiw-play" style="min-width:74px"></button><input type="range" id="hiw-pos" min="0" max="1000" step="1" aria-label="position in the electrical cycle">
+      <span class="muted small" id="hiw-slow"></span></div>
+    <div class="hiw-now small" id="hiw-now"></div></div>`;
+  h += notes.map(x => `<div class="warnbox">${esc(x)}</div>`).join("");
+  h += `<div class="tiles" id="hiw-tiles" style="margin-bottom:12px"></div>`;
+  const C = SERIES(), hleg = hs.map((x, i) => ({ label: "H" + x, color: C[i % C.length] }));
+  h += `<div class="grid2">
+    <div class="card"><h3>1 · The motor is not perfect <span class="src" style="margin-left:6px">estimate</span></h3>
+      <div class="sub">estimated periodic position error of ${esc(n)} over one electrical cycle = −correction</div>
+      ${legend([{ label: "commanded", color: "var(--ink-2)", dash: true }, { label: "estimated actual, without correction", color: "var(--off)" }])}
+      ${chart({ draw: hiwDrawDev, frame: hiwMarkDev, height: 250 })}
+      <p class="hiw-txt">The dashed diagonal is where the motor is told to be; the orange line is where it is estimated to be, with the gap drawn larger so it shows (the factor is in the chart). <b>This is an estimate derived from the calibration, not a measurement</b>: the plugin never measures the rotor angle. It is the error that would explain the vibration the accelerometer saw, assuming the correction cancels it exactly. Measuring it directly would need an encoder on the motor shaft.</p></div>
+    <div class="card"><h3>2 · The correction <span class="src panel" style="margin-left:6px">exact</span></h3>
+      <div class="sub">the shift the plugin adds to the commanded position, one electrical cycle (4 full steps)</div>
+      ${legend([{ label: "sum = what is applied", color: "var(--on)" }].concat(hleg))}
+      ${chart({ draw: hiwDrawCurve, frame: hiwMarkCurve, height: 250, snap: false, unit: "µm", tipDigits: 3 })}
+      <p class="hiw-txt">Left axis: µm of belt travel; right axis: the same in microsteps of this motor. The thin lines are the harmonics of the electrical angle the profile holds, the thick line is their sum, exactly what the step generator adds at this speed and direction. Move the speed slider: the shape changes because every harmonic has its own size and phase per speed.</p></div></div>`;
+  h += `<div class="card" style="margin-bottom:12px"><div class="row" style="justify-content:space-between"><div><h3>3 · Cancel it with step timing</h3>
+      <div class="sub" style="margin:0">motor position in microsteps against time; below: when each STEP pulse is sent</div></div>
+      <span class="chips" role="group" aria-label="zoom">${zooms.map(z => `<span class="chip ${z === HIW.zoom ? "active" : ""}" data-hiw="z" data-i="${z}">${z === "all" ? "whole cycle" : z + " microsteps"}</span>`).join("")}</span></div>
+      ${legend([{ label: "ideal (commanded)", color: "var(--ink-2)", dash: true }, { label: "stock steps", color: "var(--off)" }, { label: "corrected steps", color: "var(--on)" }])}
+      ${chart({ draw: hiwDrawStairs, redraw: true, height: 360 })}
+      <p class="hiw-txt">A stepper can only stand on microsteps, so the smooth commanded motion (dashed) becomes a staircase. Stock firmware takes each step when the commanded position passes half-way to the next microstep (orange). The plugin takes it when the commanded position <i>plus the shift</i> gets there (blue): the same steps, a little earlier or later. Time shift = shift / speed, so the same µm are fewer µs at a higher speed. The two rows of ticks are the STEP pulses; the grey links join each stock pulse to its corrected one.</p>
+      <details id="hiw-seq" data-remember="ps-hiw-seq"><summary>Sample of the step sequence (table)</summary><div id="hiw-table"></div></details></div>`;
+  h += `<div class="grid2">
+    <div class="card"><h3>4 · How it changes with speed</h3>
+      <div class="sub">applied amplitude per harmonic and direction · dot = calibrated speed, between the dots interpolated</div>
+      ${chart(hiwHeatSpec())}<div id="hiw-heatleg"></div>
+      <p class="hiw-txt">Each row is one harmonic in one direction, each column a motor speed (log scale); the colour is the amplitude of the shift actually applied there. Hatched: where the correction <b>ramps in</b> from standstill and where it <b>fades out</b> above the fastest calibrated speed; outside of them it is off. The line is the speed chosen above.</p></div>
+    <div class="card" id="hiw-meas"><h3>5 · Measured: vibration off vs on <span class="src cfg" style="margin-left:6px">measured</span></h3><div class="empty">Looking for a verification…</div></div></div>`;
+  h += `<div class="card"><h3>Where the numbers come from</h3><div class="kv" style="margin-top:6px">${hiwFacts(ps, geo, entry, partners, g)}</div></div>`;
+  el.innerHTML = h;
+  hiwBind(names);
+  hiwUpdate();
+  hiwMeasured();
+  hiwKick();
+}
+// all calibrated speeds of the motor (both directions)
+function hiwSpeeds(ps, d) { return uniq(ps.t.flatMap((td, i) => d == null || d === i ? td.flatMap(t => t.v) : [])).sort((a, b) => a - b); }
+// one electrical cycle sampled at a signed speed: positions, sum, harmonics
+function hiwCycle(ps, vs) {
+  const key = HIW.mkey + "|" + vs;
+  if (HIW.cyc && HIW.cyc.key === key) return HIW.cyc;
+  const N = 480, P = ps.period, x = new Float64Array(N + 1), sum = new Float64Array(N + 1);
+  const parts = ps.h.map(() => new Float64Array(N + 1)), tmp = new Float64Array(ps.nh);
+  let peak = 0;
+  for (let i = 0; i <= N; i++) {
+    x[i] = P * i / N; sum[i] = psShift(ps, x[i], vs, tmp);
+    for (let j = 0; j < ps.nh; j++) parts[j][i] = tmp[j];
+    peak = Math.max(peak, Math.abs(sum[i]));
+  }
+  return HIW.cyc = { key, x, sum, parts, peak, top: Math.max(peak, ...parts.map(a => Math.max(...a.map(Math.abs)))) };
+}
+function hiwPeak(ps, vs) {
+  let peak = 0;
+  for (let i = 0; i < 240; i++) peak = Math.max(peak, Math.abs(psShift(ps, ps.period * i / 240, vs)));
+  return peak;
+}
+function hiwFacts(ps, geo, entry, partners, g) {
+  const p = pc(), prof = HIW.profile, s = ps.src, r = [];
+  const row = (k, v) => r.push(`<span class="k">${k}</span><span>${v}</span>`);
+  const from = on => on ? `<span class="src cfg">printer.cfg</span>` : `<span class="src">default</span>`;
+  row("Electrical period", `<b>${hiwSig(geo.period, 4)} mm</b> of travel = 4 full steps = ${geo.n} microsteps`);
+  row("Microstep", `<b>${hiwSig(geo.stepDist * 1000, 4)} µm</b> (1/${hiwSig(geo.usteps, 4)} step) · <span class="muted">${esc(geo.src)}</span>`);
+  row("Harmonics", `${esc(ps.h.map(x => "H" + x).join(" "))} of the electrical angle <span class="muted">(${Array.isArray(p.harmonics) && p.harmonics.length ? "[phase_correction] harmonics" : "from the profile"})</span>`);
+  row("Ramps in", `${hiwSig(ps.vmin)} → ${hiwSig(ps.vfull)} mm/s ${from(s.speed_min || s.speed_full)} <span class="muted">${s.speed_min && s.speed_full ? "speed_min, speed_full" : "default: 2.5 → 12.5 Hz electrical (speed_min, speed_full)"}</span>`);
+  row("Fades out", ps.vfade1 > ps.vfade0 ? `${hiwSig(ps.vfade0)} → ${hiwSig(ps.vfade1)} mm/s ${from(s.fade)} <span class="muted">${s.fade ? "fade_start, fade_end" : `default: 1.05 → 1.25 × the fastest calibrated speed (${hiwSig(ps.vtop)} mm/s)`}</span>` : `never ${from(s.fade)} <span class="muted">fade_start = fade_end = 0</span>`);
+  row("Direction blend", `±${hiwSig(ps.vband)} mm/s around standstill ${from(s.blend_band)} <span class="muted">${s.blend_band ? "blend_band" : "default: 12.5 Hz electrical"}; outside it only the table of the direction of travel counts</span>`);
+  row("Between speeds", `magnitude and phase interpolated linearly between the calibrated speeds, held beyond the first and the last`);
+  if (partners.length) row("Motor group", `turns together with ${esc(partners.join(", "))}${g && g.frame ? ` (${g.frame === "joint" ? "own tables from a joint calibration" : g.frame === "leader" ? "the leader's tables rewritten for this motor" : "the group's table on its own angle"})` : ""}; the accelerometer sees the sum of the group, so the measured part below is the group's`);
+  row("Profile", `${esc(HIW.file)} · saved ${esc(String(prof.saved || "?"))}${entry.calibrated ? ` · calibrated ${esc(String(entry.calibrated))}` : ""}${entry.model ? ` · model ${esc(String(entry.model))}` : ""}${p.enabled === false ? " · <b>correction is switched off now</b>" : ""}`);
+  row("Not shown", `<span class="muted">the absolute phase: position 0 is electrical angle 0 here, the plugin anchors it to the driver's microstep counter (MSCNT) after homing. Tables changed but not saved (REFIT, SET) are not in the file.</span>`);
+  return r.join("");
+}
+function hiwBind(names) {
+  const el = document.getElementById("hiw");
+  el.querySelectorAll("[data-hiw]").forEach(c => c.onclick = () => {
+    const k = c.dataset.hiw, i = c.dataset.i;
+    if (k === "m") HIW.motor = names[+i];
+    else if (k === "d") HIW.dir = +i;
+    else if (k === "z") { HIW.zoom = i === "all" ? "all" : +i; HIW.zoomFor = (HIW.geo || {}).n; }
+    hiwRender();
+  });
+  const sv = document.getElementById("hiw-v"), vn = document.getElementById("hiw-vn"), sp = document.getElementById("hiw-pos"), pl = document.getElementById("hiw-play");
+  if (!sv) return;
+  const lo = Math.log(HIW.vlo), hi = Math.log(HIW.vhi);
+  sv.oninput = () => {
+    let v = Math.exp(lo + (hi - lo) * sv.value / 1000);
+    // calibrated speeds are easy to hit
+    const near = hiwSpeeds(HIW.model).find(c => Math.abs(Math.log(c / v)) < 0.012);
+    HIW.v = near || +v.toPrecision(3); hiwUpdate(sv);
+  };
+  vn.onchange = () => { const v = parseFloat(vn.value); if (isFinite(v)) { HIW.v = Math.min(HIW.vhi, Math.max(HIW.vlo, v)); hiwUpdate(); } };
+  sp.oninput = () => { HIW.pos = HIW.geo.period * sp.value / 1000; HIW.play = false; hiwUpdate(sp); };
+  pl.onclick = () => { HIW.play = !HIW.play; hiwUpdate(); hiwKick(); };
+  const det = document.getElementById("hiw-seq");
+  if (det) det.addEventListener("toggle", hiwTable);
+}
+function hiwGainText(ps, av) {
+  const g = psGain(ps, av);
+  const why = !(av > ps.vmin) ? `off below ${hiwSig(ps.vmin)} mm/s`
+    : av < ps.vfull ? `ramping in (${hiwSig(ps.vmin)} → ${hiwSig(ps.vfull)} mm/s)`
+    : ps.vfade1 > ps.vfade0 && av >= ps.vfade1 ? `faded out above ${hiwSig(ps.vfade1)} mm/s`
+    : ps.vfade1 > ps.vfade0 && av > ps.vfade0 ? `fading out (${hiwSig(ps.vfade0)} → ${hiwSig(ps.vfade1)} mm/s)` : "full strength";
+  return [g, why];
+}
+// everything that follows the speed, the direction or the position
+function hiwUpdate(from) {
+  const ps = HIW.model, geo = HIW.geo;
+  if (!ps || !document.getElementById("hiw-tiles")) return;
+  const av = HIW.v, vs = av * HIW.dir, cyc = hiwCycle(ps, vs), sd = geo.stepDist;
+  const sv = document.getElementById("hiw-v"), vn = document.getElementById("hiw-vn");
+  if (from !== sv) sv.value = Math.round(1000 * Math.log(av / HIW.vlo) / Math.log(HIW.vhi / HIW.vlo));
+  if (document.activeElement !== vn) vn.value = hiwSig(av, 4);
+  const cal = hiwSpeeds(ps, HIW.dir > 0 ? 1 : 0), at = cal.find(c => Math.abs(c - av) < 1e-6);
+  const lo = cal.filter(c => c < av).pop(), hi = cal.find(c => c > av);
+  const where = at != null ? "a calibrated speed" : lo == null ? `below the first calibrated speed (${hiwSig(hi)} mm/s): its values are held` : hi == null ? `above the last calibrated speed (${hiwSig(lo)} mm/s): its values are held` : `interpolated between ${hiwSig(lo)} and ${hiwSig(hi)} mm/s`;
+  const [g, why] = hiwGainText(ps, av), w = psWeight(ps, vs);
+  const um = cyc.peak * 1000, us = cyc.peak / av * 1e6, iv = sd / av * 1e6;
+  let t = tile("Largest shift in a cycle", `±${fmt(um, um < 1 ? 2 : 1)} µm`, `= ${hiwSig(cyc.peak / sd, 2)} microstep${cyc.peak / sd >= 1.5 ? "s" : ""} of ${hiwSig(sd * 1000, 4)} µm`, false);
+  t += tile("As step timing", `±${fmt(us, us < 10 ? 1 : 0)} µs`, `shift / speed · one microstep takes ${fmt(iv, iv < 10 ? 1 : 0)} µs at ${hiwSig(av, 4)} mm/s`, false);
+  t += tile("Correction strength", `${fmt(100 * g, 0)} %`, why, false);
+  t += tile("Tables used", g <= 0 ? "none" : w >= 1 ? "+ direction" : w <= 0 ? "− direction" : `${fmt(100 * w, 0)} % + / ${fmt(100 * (1 - w), 0)} % −`, `${w > 0 && w < 1 ? `inside the ±${hiwSig(ps.vband)} mm/s blend band · ` : ""}${where}`, false);
+  document.getElementById("hiw-tiles").innerHTML = t;
+  const pl = document.getElementById("hiw-play");
+  pl.textContent = HIW.play ? "Pause" : "Play";
+  pl.setAttribute("aria-pressed", HIW.play ? "true" : "false");
+  const slow = hiwSlow();
+  document.getElementById("hiw-slow").textContent = `slowed ${slow.toLocaleString("en-US").replace(/,/g, " ")}× · one cycle takes ${hiwSig(geo.period / av * 1000, 2)} ms on the printer`;
+  const hl = document.getElementById("hiw-heatleg");
+  if (hl) hl.innerHTML = seqLegend(hiwHeatMax(ps), "µm");
+  if (HIW.measSpec) HIW.measSpec.markers = hiwMeasMark(HIW.measSpec);
+  drawAll();
+  hiwNow(from);
+  hiwTable();
+}
+// animation speed: one electrical cycle in about 6-15 s
+function hiwSlow() { return Math.max(1, hiwNice(6 * HIW.v / HIW.geo.period)); }
+// the line under the sliders: where the point is and what happens there
+function hiwNow(from) {
+  const el = document.getElementById("hiw-now"), ps = HIW.model, geo = HIW.geo;
+  if (!el || !ps) return;
+  const sp = document.getElementById("hiw-pos");
+  if (sp && from !== sp) sp.value = Math.round(1000 * HIW.pos / geo.period);
+  const vs = HIW.v * HIW.dir, s = psShift(ps, HIW.pos, vs), sd = geo.stepDist;
+  const i = hiwWrap(Math.round(HIW.pos / sd), geo.n), deg = hiwWrap(geo.sign * 360 * HIW.pos / geo.period, 360);
+  const dt = -s / vs * 1e6;        // s along the travel > 0: the step comes earlier
+  el.innerHTML = `<b>At the point:</b> electrical angle ${fmt(deg, 0)}° · microstep ${i} of ${geo.n} (full step ${Math.floor(i / geo.usteps) + 1} of 4) · shift <b>${hiwSigned(s * 1000)} µm</b> = ${hiwSigned(s / sd)} microstep · `
+    + (s === 0 ? "the step is not moved" : `the step lands <b>${fmt(Math.abs(dt), Math.abs(dt) < 10 ? 1 : 0)} µs ${dt < 0 ? "earlier" : "later"}</b>`);
+}
+// crossings of the microstep thresholds along the travel q = dir * position:
+// stock at T = (n + 0.5) steps, corrected where q + shift(q) = T
+function hiwSteps(qa, qb, pad) {
+  const ps = HIW.model, sd = HIW.geo.stepDist, sg = HIW.dir, vs = sg * HIW.v, out = [];
+  for (let n = Math.floor(qa / sd) - pad - 1; n <= Math.ceil(qb / sd) + pad + 1; n++) {
+    const T = (n + 0.5) * sd;
+    let q = T;
+    // sum h * mag < 0.9 (profiles.MONOTONIC_LIMIT): a contraction
+    for (let i = 0; i < 60; i++) { const qn = T - sg * psShift(ps, sg * q, vs); if (Math.abs(qn - q) < 1e-11) { q = qn; break; } q = qn; }
+    out.push({ n, T, q });
+  }
+  return out;
+}
+function hiwTable() {
+  const box = document.getElementById("hiw-table"), det = document.getElementById("hiw-seq");
+  if (!box || !det) return;
+  try { if (!det.dataset.init) { det.dataset.init = "1"; det.open = localStorage.getItem("ps-hiw-seq") === "1"; } } catch (e) {}
+  if (!det.open) { box.innerHTML = ""; return; }
+  const geo = HIW.geo, sd = geo.stepDist, av = HIW.v, sg = HIW.dir, qc = sg * HIW.pos;
+  const pad = Math.ceil(hiwCycle(HIW.model, sg * av).peak / sd) + 1;
+  const st = hiwSteps(qc, qc + 14 * sd, pad).filter(s => s.T >= qc).slice(0, 12);
+  const us = x => fmt(x / av * 1e6, 1);
+  box.innerHTML = `<table class="data"><tr><th>microstep</th><th>stock pulse µs</th><th>corrected µs</th><th>moved µs</th><th></th><th>shift µm</th><th>microsteps</th></tr>${st.map(s => {
+    const d = (s.q - s.T) / av * 1e6, sh = sg * (s.T - s.q);
+    return `<tr><td>${hiwWrap(sg > 0 ? s.n + 1 : -s.n - 1, geo.n)}</td><td>${us(s.T - qc)}</td><td>${us(s.q - qc)}</td><td>${hiwSigned(d, 1)}</td><td>${Math.abs(d) < 0.05 ? "" : d < 0 ? "earlier" : "later"}</td><td>${hiwSigned(sh * 1000, 3)}</td><td>${hiwSigned(sh / sd, 2)}</td></tr>`; }).join("")}</table>
+    <div class="muted small" style="margin-top:4px">The next 12 steps from the point, ${hiwSig(av, 4)} mm/s, ${sg > 0 ? "+" : "−"} direction; times from the point. The microstep number is the one the motor steps onto. The table follows the point when it is paused or moved by hand.</div>`;
+}
+// ---- charts of the tab (drawn by drawAll through spec.draw; spec.frame
+// moves the point without redrawing the curves)
+function hiwAxes(w, h, m, P, yt, sy, yFmt, yLabel) {
+  const sx = scale("lin", 0, P, m.l, w - m.r);
+  let g = "";
+  for (let i = 1; i < 4; i++) g += `<line x1="${sx(P * i / 4)}" x2="${sx(P * i / 4)}" y1="${m.t}" y2="${h - m.b}" stroke="var(--grid)"/>`;
+  g += axes(sx, sy, [0, 1, 2, 3, 4].map(i => P * i / 4), yt, w, h, m, { xFmt: x => String(Math.round(4 * x / P)), yFmt, yLabel,
+    xLabel: `commanded position [full steps] · ${hiwSig(P, 4)} mm` });
+  return [sx, g];
+}
+function hiwDrawCurve(w, h, id) {
+  const ps = HIW.model, geo = HIW.geo, spec = CHARTS.get(id);
+  if (!ps) return "";
+  const cyc = hiwCycle(ps, HIW.v * HIW.dir), P = geo.period, C = SERIES();
+  const m = { l: 46, r: 46, t: 12, b: 38 };
+  const A = hiwNice(Math.max(cyc.top * 1000, 0.05) * 1.08), sy = scale("lin", -A, A, h - m.b, m.t);
+  const yt = [-A, -A / 2, 0, A / 2, A];
+  let [sx, g] = hiwAxes(w, h, m, P, yt, sy, v => tickFmt(v), "shift [µm]");
+  for (const y of yt) g += `<text x="${w - m.r + 6}" y="${sy(y) + 3.5}">${tickFmt(+(y / 1000 / geo.stepDist).toPrecision(2))}</text>`;
+  g += `<text transform="translate(${w - 4} ${(m.t + h - m.b) / 2}) rotate(-90)" text-anchor="middle">microsteps</text>`;
+  g += `<line x1="${m.l}" x2="${w - m.r}" y1="${sy(0)}" y2="${sy(0)}" stroke="var(--axis)"/>`;
+  const path = a => "M" + Array.from(cyc.x, (x, i) => `${sx(x).toFixed(1)},${sy(a[i] * 1000).toFixed(1)}`).join("L");
+  cyc.parts.forEach((a, i) => { g += `<path d="${path(a)}" fill="none" stroke="${C[i % C.length]}" stroke-width="1.2" opacity=".55"/>`; });
+  g += `<path d="${path(cyc.sum)}" fill="none" stroke="var(--on)" stroke-width="2.4" stroke-linejoin="round"/>`;
+  if (!cyc.peak) g += `<text class="lbl" x="${(m.l + w - m.r) / 2}" y="${sy(A * 0.55)}" text-anchor="middle">no correction at this speed: ${esc(hiwGainText(ps, HIW.v)[1])}</text>`;
+  g += `<line class="hiw-ml" y1="${m.t}" y2="${h - m.b}" stroke="var(--ink-2)" stroke-dasharray="2 3"/><circle class="hiw-md" r="5" fill="var(--on)" stroke="var(--surface)" stroke-width="2"/>`;
+  g += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${h - m.b}" stroke="var(--ink-2)" stroke-width="1" style="display:none"/>`;
+  g += `<rect x="${m.l}" y="${m.t}" width="${Math.max(0, w - m.l - m.r)}" height="${Math.max(0, h - m.t - m.b)}" fill="transparent" data-hover="${id}"/>`;
+  // the panel's crosshair tooltip reads these
+  const pts = a => Array.from(cyc.x, (x, i) => [x, a[i] * 1000]);
+  spec.series = [{ name: "sum", color: css("--on"), points: pts(cyc.sum) }].concat(cyc.parts.map((a, i) => ({ name: "H" + ps.h[i], color: C[i % C.length], points: pts(a) })));
+  spec._sx = sx; spec._sy = sy; spec._m = m;
+  spec.xTipFmt = x => `${fmt(4 * x / P, 2)} full steps · ${fmt(cyc.sum[Math.round(480 * x / P)] / geo.stepDist, 2)} microstep`;
+  return `<svg width="${w}" height="${h}" role="img" aria-label="correction over one electrical cycle">${g}</svg>`;
+}
+function hiwMarkCurve(el, w, h, id) {
+  const spec = CHARTS.get(id), ps = HIW.model, l = el.querySelector(".hiw-ml"), d = el.querySelector(".hiw-md");
+  if (!spec || !spec._sx || !ps || !l) return;
+  const x = spec._sx(HIW.pos);
+  l.setAttribute("x1", x); l.setAttribute("x2", x);
+  d.setAttribute("cx", x); d.setAttribute("cy", spec._sy(psShift(ps, HIW.pos, HIW.v * HIW.dir) * 1000));
+}
+// "divergence from the diagonal": estimated error = −correction, enlarged
+function hiwDrawDev(w, h, id) {
+  const ps = HIW.model, geo = HIW.geo, spec = CHARTS.get(id);
+  if (!ps) return "";
+  const cyc = hiwCycle(ps, HIW.v * HIW.dir), P = geo.period;
+  const m = { l: 46, r: 12, t: 12, b: 38 };
+  const G = cyc.peak ? Math.max(1, hiwFloor(0.07 * P / cyc.peak)) : 1;
+  const pad = 0.12 * P, sy = scale("lin", -pad, P + pad, h - m.b, m.t);
+  let [sx, g] = hiwAxes(w, h, m, P, [0, 1, 2, 3, 4].map(i => P * i / 4), sy, y => String(Math.round(4 * y / P)), "motor position [full steps]");
+  g += `<line x1="${sx(0)}" y1="${sy(0)}" x2="${sx(P)}" y2="${sy(P)}" stroke="var(--ink-2)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  g += `<path d="M${Array.from(cyc.x, (x, i) => `${sx(x).toFixed(1)},${sy(x - G * cyc.sum[i]).toFixed(1)}`).join("L")}" fill="none" stroke="var(--off)" stroke-width="2.4" stroke-linejoin="round"/>`;
+  g += `<text class="lbl" x="${m.l + 8}" y="${m.t + 12}">${cyc.peak ? `gap drawn ×${G} · largest ${fmt(cyc.peak * 1000, 2)} µm` : "no estimate at this speed (no correction)"}</text>`;
+  g += `<line class="hiw-ml" stroke="var(--off)" stroke-width="2"/><circle class="hiw-mi" r="3.5" fill="var(--surface)" stroke="var(--ink-2)" stroke-width="1.6"/><circle class="hiw-md" r="5" fill="var(--off)" stroke="var(--surface)" stroke-width="2"/>`;
+  g += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${h - m.b}" stroke="var(--ink-2)" stroke-width="1" style="display:none"/>`;
+  g += `<rect x="${m.l}" y="${m.t}" width="${Math.max(0, w - m.l - m.r)}" height="${Math.max(0, h - m.t - m.b)}" fill="transparent" data-hover="${id}"/>`;
+  spec.series = [{ name: "estimated error", color: css("--off"), points: Array.from(cyc.x, (x, i) => [x, -cyc.sum[i] * 1000]) }];
+  spec._sx = sx; spec._sy = sy; spec._m = m; spec._G = G; spec.snap = false; spec.unit = "µm"; spec.tipDigits = 3;
+  spec.xTipFmt = x => `${fmt(4 * x / P, 2)} full steps`;
+  return `<svg width="${w}" height="${h}" role="img" aria-label="estimated motor position against the commanded position">${g}</svg>`;
+}
+function hiwMarkDev(el, w, h, id) {
+  const spec = CHARTS.get(id), ps = HIW.model, l = el.querySelector(".hiw-ml"), d = el.querySelector(".hiw-md"), c = el.querySelector(".hiw-mi");
+  if (!spec || !spec._sx || !ps || !l) return;
+  const x = spec._sx(HIW.pos), y0 = spec._sy(HIW.pos), y1 = spec._sy(HIW.pos - spec._G * psShift(ps, HIW.pos, HIW.v * HIW.dir));
+  l.setAttribute("x1", x); l.setAttribute("x2", x); l.setAttribute("y1", y0); l.setAttribute("y2", y1);
+  c.setAttribute("cx", x); c.setAttribute("cy", y0); d.setAttribute("cx", x); d.setAttribute("cy", y1);
+}
+function hiwDrawStairs(w, h, id) {
+  const ps = HIW.model, geo = HIW.geo;
+  if (!ps) return "";
+  const sd = geo.stepDist, P = geo.period, N = geo.n, sg = HIW.dir, av = HIW.v, vs = sg * av;
+  const all = HIW.zoom === "all" || HIW.zoom >= N, Nw = all ? N : HIW.zoom;
+  const qc = sg * HIW.pos, qa = all ? (sg > 0 ? 0 : -P) : qc - Nw * sd / 2, qb = qa + Nw * sd;
+  const m = { l: 46, r: 12, t: 12, b: 38 }, yS = h - m.b - 90;     // stairs above, pulses below
+  const peak = hiwCycle(ps, vs).peak, pad = Math.ceil(peak / sd) + 1;
+  const sx = scale("lin", qa, qb, m.l, w - m.r), sy = scale("lin", qa / sd - pad, qb / sd + pad, yS, m.t);
+  const X = q => sx(q).toFixed(1), Y = v => sy(v).toFixed(1);
+  // the curves only change with the window: kept while the point moves over a whole cycle
+  const key = [w, h, HIW.mkey, vs, Nw, all ? "" : qa].join("|"), spec = CHARTS.get(id) || {};
+  if (spec._key !== key) {
+    const st = hiwSteps(qa, qb, pad), total = Nw * sd / av * 1e6;
+    let g = `<defs><clipPath id="${id}-c"><rect x="${m.l}" y="${m.t}" width="${Math.max(0, w - m.l - m.r)}" height="${Math.max(0, h - m.b - m.t)}"/></clipPath></defs>`;
+    const step = Math.max(1, hiwNice((qb - qa) / sd / 5));
+    for (let v = Math.ceil((qa / sd - pad) / step) * step; v <= qb / sd + pad; v += step) {
+      g += `<line x1="${m.l}" x2="${w - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l - 6}" y="${sy(v) + 3.5}" text-anchor="end">${hiwWrap(sg * Math.round(v), N)}</text>`;
+    }
+    const tt = niceTicks(0, total, Math.max(3, Math.floor(w / 90)));
+    for (const t of fitLabels(tt.map(t => ({ x: sx(qa + t * av / 1e6), text: tickFmt(t) })))) g += `<text x="${t.x}" y="${h - m.b + 15}" text-anchor="middle">${t.text}</text>`;
+    g += `<line x1="${m.l}" x2="${w - m.r}" y1="${h - m.b}" y2="${h - m.b}" stroke="var(--axis)"/><line x1="${m.l}" x2="${w - m.r}" y1="${yS}" y2="${yS}" stroke="var(--axis)"/>`;
+    g += `<text x="${(m.l + w - m.r) / 2}" y="${h - 4}" text-anchor="middle">time [µs] at ${hiwSig(av, 4)} mm/s, ${sg > 0 ? "+" : "−"} direction → · ${Nw} microsteps</text>`;
+    g += `<text transform="translate(11 ${(m.t + yS) / 2}) rotate(-90)" text-anchor="middle">position [microsteps]</text>`;
+    let c = `<line x1="${X(qa)}" y1="${Y(qa / sd)}" x2="${X(qb)}" y2="${Y(qb / sd)}" stroke="var(--ink-2)" stroke-width="1.3" stroke-dasharray="5 4"/>`;
+    const stairs = (key2, color, width) => {
+      const inw = st.filter(s => s[key2] > qa && s[key2] < qb);
+      let lvl = inw.length ? inw[0].n : Math.round(qa / sd), d = `M${X(qa)},${Y(lvl)}`;
+      for (const s of inw) { d += `H${X(s[key2])}V${Y(s.n + 1)}`; }
+      return `<path d="${d}H${X(qb)}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round"/>`;
+    };
+    const thin = Nw > 128;
+    c += stairs("T", "var(--off)", thin ? 1 : 1.6) + stairs("q", "var(--on)", thin ? 1.2 : 2.2);
+    // STEP pulses: stock on top, corrected below, linked
+    const y1 = yS + 22, y2 = y1 + 14, y3 = y2 + 16, y4 = y3 + 14;
+    let a = "", b = "", l = "";
+    for (const s of st) {
+      if (s.T >= qa && s.T <= qb) a += `M${X(s.T)},${y1}V${y2}`;
+      if (s.q >= qa && s.q <= qb) b += `M${X(s.q)},${y3}V${y4}`;
+      if (!thin && s.T >= qa && s.T <= qb) l += `M${X(s.T)},${y2}L${X(s.q)},${y3}`;
+    }
+    c += `<path d="${l}" stroke="var(--ink-2)" stroke-width="1" opacity=".55" fill="none"/><path d="${a}" stroke="var(--off)" stroke-width="${thin ? 0.6 : 1.6}"/><path d="${b}" stroke="var(--on)" stroke-width="${thin ? 0.6 : 1.8}"/>`;
+    g += `<g clip-path="url(#${id}-c)">${c}</g>`;
+    g += `<text class="lbl" x="${m.l + 6}" y="${y1 - 5}" style="font-size:10.5px">stock STEP pulses</text><text class="lbl" x="${m.l + 6}" y="${y4 + 13}" style="font-size:10.5px">corrected STEP pulses${peak ? "" : " (no correction at this speed)"}</text>`;
+    if (thin) g += `<text class="lbl" x="${w - m.r - 6}" y="${yS - 8}" text-anchor="end">${Nw} steps: too fine to see here, zoom in</text>`;
+    spec._key = key; spec._g = g; spec._st = st;
+  }
+  // the point: commanded position on the diagonal, the motor on its stair
+  const inw = spec._st.filter(s => s.q > qa && s.q < qb), done = spec._st.filter(s => s.q <= qc);
+  const lvl = done.length ? done[done.length - 1].n + 1 : inw.length ? inw[0].n : Math.round(qa / sd);
+  const mk = `<line x1="${X(qc)}" x2="${X(qc)}" y1="${m.t}" y2="${h - m.b}" stroke="var(--ink-2)" stroke-dasharray="2 3"/>
+    <circle cx="${X(qc)}" cy="${Y(qc / sd)}" r="3.5" fill="var(--surface)" stroke="var(--ink-2)" stroke-width="1.6"/><circle cx="${X(qc)}" cy="${Y(lvl)}" r="5" fill="var(--on)" stroke="var(--surface)" stroke-width="2"/>`;
+  return `<svg width="${w}" height="${h}" role="img" aria-label="stock and corrected microstep staircase and STEP pulses">${spec._g}${mk}</svg>`;
+}
+// amplitude actually applied per harmonic, direction and speed
+function hiwHeatMax(ps) {
+  let top = 1e-9;
+  for (const td of ps.t) for (const t of td) for (let j = 0; j < t.n; j++) top = Math.max(top, psGain(ps, t.v[j]) * t.mag[j] * 1000);
+  return top;
+}
+function hiwHeatSpec() {
+  const ps = HIW.model, e0 = HIW.vlo, e1 = HIW.vhi, NC = 60, out = [0, 0];
+  const edge = i => e0 * (e1 / e0) ** (i / NC), col = v => Math.min(NC - 1, Math.max(0, Math.floor(NC * Math.log(v / e0) / Math.log(e1 / e0))));
+  const vmax = hiwHeatMax(ps);
+  // column -> the calibrated speed that falls into it
+  const marks = ps.t.map(td => td.map(t => { const mk = new Map(); t.v.forEach(v => { if (v >= e0 && v <= e1) mk.set(col(v), v); }); return mk; }));
+  return { type: "heat", rows: ps.h.flatMap(x => [`H${x} +`, `H${x} −`]), cols: Array(NC).fill(""), height: 30 + ps.nh * 2 * 19 + 40, top: 20, left: 44,
+    xLabel: "motor speed [mm/s] (log)",
+    cell: (ri, ci) => {
+      const d = ri % 2 ? 0 : 1, t = ps.t[d][ri >> 1];
+      if (!t.n) return null;
+      const cal = marks[d][ri >> 1].get(ci), v = cal != null ? cal : Math.sqrt(edge(ci) * edge(ci + 1));
+      psLookup(t, v, out);
+      const g = psGain(ps, v), val = g * out[0] * 1000;
+      const lo = t.v.filter(x => x < v).pop(), hi = t.v.find(x => x > v);
+      const how = cal != null ? "calibrated speed" : lo == null ? `held from ${hiwSig(hi)} mm/s (first calibrated)` : hi == null ? `held from ${hiwSig(lo)} mm/s (last calibrated)` : `interpolated between ${hiwSig(lo)} and ${hiwSig(hi)} mm/s`;
+      return { fill: seqColor(val / vmax), mark: cal != null,
+        tip: `<b>H${ps.h[ri >> 1]} ${d ? "+" : "−"} · ${hiwSig(v)} mm/s</b><br>applied ${fmt(val, 3)} µm<br>table ${fmt(out[0] * 1000, 3)} µm × strength ${fmt(100 * g, 0)} %<br><i>${how}</i>` };
+    },
+    over: (m, w, h) => {
+      const W = w - m.l - m.r, x = v => m.l + W * Math.log(Math.min(e1, Math.max(e0, v)) / e0) / Math.log(e1 / e0), y0 = m.t, y1 = h - m.b;
+      let g = `<defs><pattern id="hiw-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--ink)" stroke-width="1.2" opacity=".45"/></pattern></defs>`;
+      const labels = [];
+      const band = (a, b, text, off) => {
+        if (!(b > a) || b <= e0 || a >= e1) return;
+        const xa = x(a), xb = x(b);
+        if (off) g += `<rect x="${xa}" y="${y0}" width="${xb - xa}" height="${y1 - y0}" fill="var(--surface)" opacity=".6" pointer-events="none"/>`;
+        else g += `<rect x="${xa}" y="${y0}" width="${xb - xa}" height="${y1 - y0}" fill="url(#hiw-hatch)" pointer-events="none"/>`;
+        g += `<line x1="${xa}" x2="${xb}" y1="${y0 - 3}" y2="${y0 - 3}" stroke="var(--ink-2)" stroke-width="${off ? 1 : 2.5}"/>`;
+        labels.push({ x: (xa + xb) / 2, text });
+      };
+      band(e0, ps.vmin, "off", true); band(ps.vmin, ps.vfull, "ramps in");
+      if (ps.vfade1 > ps.vfade0) { band(ps.vfade0, ps.vfade1, "fades out"); band(ps.vfade1, e1, "off", true); }
+      for (const t of fitLabels(labels)) g += `<text x="${Math.min(w - m.r - 22, Math.max(m.l + 12, t.x))}" y="${y0 - 7}" text-anchor="middle" style="font-size:10px">${t.text}</text>`;
+      for (const t of fitLabels(logTicks(e0, e1, [1, 2, 5]).map(v => ({ x: x(v), text: tickFmt(v) })))) g += `<line x1="${t.x}" x2="${t.x}" y1="${y1}" y2="${y1 + 3}" stroke="var(--axis)"/><text x="${t.x}" y="${y1 + 14}" text-anchor="middle">${t.text}</text>`;
+      const xc = x(HIW.v);
+      g += `<line x1="${xc}" x2="${xc}" y1="${y0 - 2}" y2="${y1}" stroke="var(--ink)" stroke-width="1.5" pointer-events="none"/><path d="M${xc - 4},${y0 - 7}h8l-4,6z" fill="var(--ink)"/>`;
+      return g;
+    } };
+}
+// the newest verification that measured this motor (its group's leader):
+// harmonic amplitudes per speed, correction off and on
+async function hiwMeasured() {
+  const box = document.getElementById("hiw-meas"), key = HIW.leader, mkey = HIW.mkey;
+  if (!box) return;
+  const files = S.files.filter(f => f.filename.startsWith("verify-"));
+  const ck = key + "|" + files.map(f => f.filename).join(",");
+  if (!HIW.ver.has(ck)) HIW.ver.set(ck, (async () => {
+    for (const f of files.slice(0, 8)) {
+      let d; try { d = await loadReport(f.filename); } catch (e) { continue; }
+      if (d && d.type === "verify" && Array.isArray(d.rows) && d.rows.some(r => r && r.stepper === key && r.disp_h && typeof r.disp_h === "object")) return { file: f.filename, data: d };
+    }
+    return null;
+  })());
+  const v = await HIW.ver.get(ck);
+  if (!document.body.contains(box) || HIW.mkey !== mkey) return;
+  const head = `<h3>5 · Measured: vibration off vs on <span class="src cfg" style="margin-left:6px">measured</span></h3>`;
+  const enc = `<p class="hiw-txt">This is the only measured part of the tab, and it is the <b>toolhead</b> the accelerometer measures, through the belts and the frame. The rotor angle itself is never measured: that would need an encoder on the motor shaft.</p>`;
+  HIW.measSpec = null;
+  if (!v) {
+    const r = runState();
+    box.innerHTML = head + `<div class="empty">No verification report for <b>${esc(key)}</b> yet.<br>Verify measures the vibration at each motor harmonic with the correction off and on.${r.ok && !r.busy && !r.printing && r.homed && r.p.saved ? `<br><button class="btn" data-click="b-verify" style="margin-top:8px">Verify…</button>` : ""}</div>` + enc;
+    bindView(); return;
+  }
+  const d = v.data, arms = Array.isArray(d.arms) && d.arms.length > 1 ? [String(d.arms[0]), String(d.arms[1])] : ["off", "on"];
+  const armOf = r => r.arm != null ? String(r.arm) : r.on ? "on" : "off";
+  let rows = d.rows.filter(r => r && r.stepper === key && r.disp_h && isFinite(r.speed));
+  const byDir = rows.filter(r => Number(r.dir) === HIW.dir);
+  const dirTxt = byDir.length ? `${HIW.dir > 0 ? "+" : "−"} direction` : "both directions";
+  if (byDir.length) rows = byDir;
+  const hs = HIW.model.h.filter(x => rows.some(r => r.disp_h[x] != null)), speeds = uniq(rows.map(r => r.speed)).sort((a, b) => a - b), C = SERIES();
+  // a harmonic above the accelerometer's band at a speed was not measured
+  const mean = (arm, hh, sp) => { const xs = rows.filter(r => r.speed === sp && armOf(r) === arm && !(Array.isArray(r.out_of_band) && r.out_of_band.map(Number).includes(hh))).map(r => Number(r.disp_h[hh])).filter(isFinite); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
+  const series = [];
+  HIW.model.h.forEach((hh, i) => {
+    if (!hs.includes(hh)) return;
+    series.push({ name: `H${hh} ${arms[0]}`, color: C[i % C.length], points: speeds.map(sp => [sp, mean(arms[0], hh, sp)]), dash: true, hollow: true, width: 1.5, opacity: .75 });
+    series.push({ name: `H${hh} ${arms[1]}`, color: C[i % C.length], points: speeds.map(sp => [sp, mean(arms[1], hh, sp)]) });
+  });
+  const reps = uniq(rows.map(r => r.rep)).length;
+  const notes = [];
+  if (d.schema !== 3) notes.push(`older report format (${esc(String(Number(d.schema) || "?"))}), read as far as possible`);
+  if (fits(d, key) === false) notes.push("<b>measured other tables than the ones in use</b>");
+  if (key !== HIW.motor) notes.push(`measured as the group of ${esc(key)}`);
+  const x0 = speeds[0], x1 = speeds[speeds.length - 1];
+  HIW.measSpec = series.length && speeds.length ? { series, xlog: speeds.length > 1, xTicks: speeds.length > 1 ? speeds : null, xFmt: x => String(x), xLabel: "motor speed [mm/s]", yLabel: "vibration [µm]", unit: "µm", xUnit: "mm/s", height: 240, tipDigits: 3,
+    xDomain: speeds.length > 1 ? [x0 / 1.08, x1 * 1.08] : null } : null;
+  if (HIW.measSpec) HIW.measSpec.markers = hiwMeasMark(HIW.measSpec);
+  box.innerHTML = head + `<div class="sub">toolhead vibration at each motor harmonic · verification ${esc(reportDate(v.file))} · ${dirTxt}, mean of ${reps} repeat${reps === 1 ? "" : "s"}${notes.length ? " · " + notes.join(" · ") : ""}${readable(d) ? ` · <a href="#" data-goto="verify" data-file="${esc(v.file)}" data-st="${esc(key)}">details</a>` : ""}</div>
+    ${legend(hs.map(x => ({ label: "H" + x, color: C[HIW.model.h.indexOf(x) % C.length] })).concat([{ label: `${arms[0]} (dashed)`, color: "var(--ink-2)", dash: true }, { label: arms[1], color: "var(--ink-2)" }]))}
+    ${HIW.measSpec ? chart(HIW.measSpec) : `<div class="empty">no harmonic amplitudes in this report</div>`}
+    <p class="hiw-txt">Amplitude of the toolhead's vibration at each motor harmonic (µm, peak), dashed with the correction ${esc(arms[0])}, solid with it ${esc(arms[1])}. The distance between the two lines is what the correction removed at that speed.</p>` + enc;
+  bindView(); drawAll();
+}
+const hiwMeasMark = spec => !spec.xDomain || (HIW.v >= spec.xDomain[0] && HIW.v <= spec.xDomain[1]) ? [{ x: HIW.v, label: "chosen speed" }] : [];
+// ---- animation: the point travels along the cycle, slowed down
+let hiwRaf = 0, hiwLast = 0;
+function hiwTick(ts) {
+  hiwRaf = 0;
+  // stops with the tab (the panel's or the browser's) and on Pause
+  if (S.tab !== "how" || !HIW.play || document.hidden || !HIW.model || !document.getElementById("hiw-now")) return;
+  if (hiwLast && ts - hiwLast < 32) { hiwRaf = requestAnimationFrame(hiwTick); return; }
+  const dt = hiwLast ? Math.min(0.1, (ts - hiwLast) / 1000) : 0;
+  hiwLast = ts;
+  HIW.pos = hiwWrap(HIW.pos + HIW.dir * HIW.v * dt / hiwSlow(), HIW.geo.period);
+  for (const [id, spec] of CHARTS) {
+    const el = (spec.frame || spec.redraw) && document.getElementById(id);
+    if (!el || !el.clientWidth) continue;
+    if (spec.frame) spec.frame(el, el.clientWidth, spec.height || 220, id);
+    else el.innerHTML = spec.draw(el.clientWidth, spec.height || 220, id);
+  }
+  hiwNow();
+  hiwRaf = requestAnimationFrame(hiwTick);
+}
+function hiwKick() { hiwLast = 0; if (!hiwRaf && HIW.play && S.tab === "how") hiwRaf = requestAnimationFrame(hiwTick); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) hiwKick(); });
 render();
 connect();
 </script>

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+* **Panel: new tab *How it works*** (#20): the README picture, live for
+  your printer. Per motor, direction and speed it draws the estimated
+  motor error against the diagonal, the exact correction over one
+  electrical cycle (µm and microsteps, harmonics behind the sum), the
+  stock and the corrected microstep staircase with their STEP pulses and
+  time shifts, the applied amplitude per harmonic over speed (ramp-in and
+  fade-out marked) and the measured off/on harmonics of the newest
+  verification. Read-only, computed in the page from the saved profile
+  with a JavaScript port of `ps_shift`; `tests/test_web_shift.py` checks
+  the port against the C helper (bit-identical where the compiler keeps
+  the operations as written). See [web_panel.md](docs/web_panel.md#how-it-works-tab).
 * **Result pop-up** after a calibration or verification (Klipper's
   `action:prompt`, shown by Mainsail, Fluidd and KlipperScreen): the change
   per motor, warnings, the report name and a *Verify* / *Disable

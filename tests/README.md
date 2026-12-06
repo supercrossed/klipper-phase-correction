@@ -6,7 +6,8 @@
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-No Klipper and no numpy needed. They cover the profile parser and limits,
+No Klipper and no numpy needed (`test_phase_sk.py` needs a C compiler,
+`test_web_shift.py` a C compiler and node; both skip without them). They cover the profile parser and limits,
 the report metrics, the calibration models, the microstep table encoder and
 the run-time table writer (with a mocked driver).
 

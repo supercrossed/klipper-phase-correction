@@ -63,3 +63,18 @@ harness_queue(struct stepper_kinematics *sk, int n, double *move_t
     inner.tq = saved;
     return r;
 }
+
+// tests/test_web_shift.py: the shift for a position and a signed velocity,
+// and the sine table it reads
+double __visible
+harness_shift(struct stepper_kinematics *sk, double pos, double v)
+{
+    return ps_shift(container_of(sk, struct phase_sk, sk), pos, v);
+}
+
+double __visible
+harness_lut(int i)
+{
+    ps_lut_init();
+    return ps_sin_lut[i];
+}

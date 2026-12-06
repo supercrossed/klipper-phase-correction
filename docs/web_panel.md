@@ -119,6 +119,63 @@ plugin versions) are not shown; run the command again.
 ![verification report](img/panel-verify.png)
 ![calibration report](img/panel-calibration.png)
 
+## How it works tab
+
+A live version of the README's "How it works" picture for your own
+printer. It is read-only: no G-code, no motion, no setting changes.
+Everything is computed in the page from the saved profile with a
+JavaScript port of the step generator's formula (`ps_shift` in
+`phase_correction/phase_sk.c`; `tests/test_web_shift.py` checks the port
+against the compiled C code).
+
+Controls: the **motor** (every motor of the profile, the members of an
+AWD group and `stepper a0`-style names included), the **direction** (each
+has its own tables), the **motor speed** (log slider over the profile's
+range, snapping to calibrated speeds, or type a value) and **Play / Pause**
+with a slider for the position in the electrical cycle. The moving point
+runs slowed down by the factor shown; it stops when the tab or the browser
+tab is hidden, and with `prefers-reduced-motion` it stands still until you
+press *Play*.
+
+1. **The motor is not perfect** (*estimate*): commanded position (the
+   diagonal) against the estimated actual one over one electrical cycle,
+   the gap enlarged by the factor in the chart. The estimate is
+   −correction: the error that would explain the vibration the
+   accelerometer saw. The rotor angle is never measured; that would need
+   an encoder on the motor shaft.
+2. **The correction** (*exact*): the shift added to the commanded
+   position over one electrical cycle at the chosen speed and direction,
+   in µm and in microsteps, the harmonics thin behind their sum.
+3. **Cancel it with step timing**: the ideal position, the stock
+   microstep staircase and the corrected one, and below them the STEP
+   pulses of both (zoom: 8 microsteps to the whole cycle). *Sample of the
+   step sequence* lists the next steps with their time shift in µs
+   (= shift / speed).
+4. **How it changes with speed**: the applied amplitude per harmonic and
+   direction over speed; dots are calibrated speeds (between them the
+   values are interpolated), hatched where the correction ramps in
+   (`speed_min` → `speed_full`) and fades out (`fade_start` → `fade_end`).
+5. **Measured: vibration off vs on**: the harmonic amplitudes of the
+   newest verification of that motor (for a group: of its leader), per
+   speed, correction off and on. This is the toolhead's vibration, the only
+   measured part of the tab.
+
+*Where the numbers come from* lists every parameter with its source. The
+microstep size and the electrical period come from `printer.cfg` as
+Klipper parsed it (`configfile.settings`: `rotation_distance`,
+`full_steps_per_rotation`, `microsteps`, `gear_ratio`), else from the
+profile's fingerprint, else a 0.8 mm period with 16 microsteps is assumed
+and said so. `speed_min`, `speed_full`, `fade_start`, `fade_end` and
+`blend_band` come from `[phase_correction]` or are the plugin's defaults.
+
+Limits: the tab shows the saved profile file (tables changed with REFIT
+or SET but not saved are not in it; a `profile:` outside `results_dir`
+cannot be read), and not the absolute phase: position 0 is electrical
+angle 0 there, while the plugin anchors the angle to the driver's
+microstep counter after homing. A profile of a pre-release format is
+drawn with a note (the plugin itself asks for a new calibration). Without
+a profile the tab says how to get one.
+
 ## Inside another page
 
 The panel also works in an iframe (e.g. a dashboard that embeds pages):
@@ -245,6 +302,8 @@ If the file exists, append the object to its array.
 * Reports (`calibration-*.json`, `verify-*.json`) are read from
   `results_dir` through Moonraker's file API. That works only when
   `results_dir` is inside the config directory (the default).
+* The *How it works* tab reads the profile (`profile.json`) the same way
+  and asks once for `configfile.settings` (`printer.objects.query`).
 
 The page does nothing on its own. It only moves the printer when you press
 Live, Verify, Vibration test or Calibrate and confirm. It connects to Moonraker without
