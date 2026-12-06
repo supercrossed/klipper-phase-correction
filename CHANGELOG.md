@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0-beta.8 (2026-12-06)
 
 * **Default `harmonics` is now 1, 2, 4** (was 1, 2, 4, 8). On both test
   printers H8 removed 0-1 % of the motor vibration, but it makes the
