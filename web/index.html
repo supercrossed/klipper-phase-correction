@@ -830,7 +830,10 @@ function drawHeat(spec, w, h) {
   // those values instead of equal heights (#19: speed rows)
   const ye = spec.yEdges, l0 = ye && Math.log(ye[0]), l1 = ye && Math.log(ye[nr]);
   const yAt = v => m.t + H * (Math.log(v) - l0) / (l1 - l0);
-  const rowY = r => ye ? [yAt(ye[r]), yAt(ye[r + 1])] : [m.t + r * ch, m.t + (r + 1) * ch];
+  // spec.yBands ([top, bottom] value per row, on the yEdges axis): rows
+  // only that high, nothing drawn between them (#27: measured speeds only)
+  const yb = spec.yBands;
+  const rowY = r => yb ? [yAt(yb[r][0]), yAt(yb[r][1])] : ye ? [yAt(ye[r]), yAt(ye[r + 1])] : [m.t + r * ch, m.t + (r + 1) * ch];
   let g = "";
   for (let r = 0; r < nr; r++) {
     const [ya, yb] = rowY(r), rh = yb - ya, gap = rh > 6 ? 1 : 0;
@@ -1471,6 +1474,26 @@ function axesWarn(data, n) {
   if (r.warn.includes("z")) w.push(`${fmt(r.z_ratio, 1)}× stronger in Z than along it`);
   return `<div class="warnbox"><b>Axes check:</b> the motor harmonics were ${esc(w.join(" and "))} (${esc(fmt(Number(r.points), 0))} strokes without correction). The accelerometer's <code>axes_map</code> may be wrong, so this measurement may have looked in the wrong direction. Check it (troubleshooting: axes check) and measure again.</div>`;
 }
+// disturbed strokes (left out of the statistics) and the host->MCU link
+// estimate of a verification report (0.13.1)
+function verNotes(data, n) {
+  let h = "";
+  const d = ((data && data.disturbed) || {})[n];
+  if (d && d.strokes && d.strokes.length) {
+    const arms = Object.entries(d.per_arm || {}).map(([a, k]) => `${a} ${k}`).join(", ");
+    const hs = [...new Set(d.strokes.map(x => "H" + x[4]))].join(", ");
+    h += `<div class="muted small" style="margin:-4px 0 10px">${d.strokes.length} stroke${d.strokes.length > 1 ? "s" : ""} disturbed (${esc(hs)} far above the other repeats while the other harmonics were normal: a bump or sway, not the motor; ${esc(arms)})${(d.kept_speeds || []).length < new Set(d.strokes.map(x => x[1])).size ? ", left out of the comparison with their pairs" : ""}${(d.kept_speeds || []).length ? `; kept at ${esc(d.kept_speeds.join(", "))} mm/s (too many there: run again)` : ""}.</div>`;
+    const ref = data.arms[0];
+    for (const [a, k] of Object.entries(d.per_arm || {}))
+      if (a !== ref && k >= 3 && k > 2 * (d.per_arm[ref] || 0))
+        h += `<div class="warnbox">More disturbed strokes with ${esc(a)} (${k}) than ${esc(ref)} (${d.per_arm[ref] || 0}): possibly the correction itself. Run the verification again.</div>`;
+  }
+  for (const [mcu, l] of Object.entries((data && data.link) || {})) {
+    if (l.warn_from == null) continue;
+    h += `<div class="warnbox"><b>Link to MCU '${esc(mcu)}' (${esc(l.kind)}):</b> from about ${esc(String(l.warn_from))} mm/s the corrected step data needs more than 60 % of what the link carries (about ${esc(String(l.budget_kBs))} KB/s${l.kind === "CAN" ? "; an MCU that is itself the USB-CAN bridge carries more" : ""}). Printing at those speeds can stop with <code>Timer too close</code>. Raise <code>compression_error</code> or lower <code>fade_start</code>/<code>fade_end</code> (<a href="${REPO}/blob/main/docs/hardware.md#link-budget" target="_blank" rel="noopener">link budget</a>).<div class="small muted">${l.speeds.map((v, i) => `${v} mm/s ${l.kBs[i]} KB/s`).join(" · ")}</div></div>`;
+  }
+  return h;
+}
 function metaLine(data) {
   const m = data.meta;
   if (!m) return "";
@@ -1575,7 +1598,7 @@ function viewVerify(data, n) {
   const s = verSummary(data)[n], an = armNames(data);
   let h = `<div class="tiles" style="margin-bottom:12px">`;
   const kh = verKpi(s.disp_harm), kb = verKpi(s.disp_band);
-  h = axesWarn(data, n) + h;
+  h = axesWarn(data, n) + verNotes(data, n) + h;
   if (kh) {
     const ci = kh.ci && kh.ci[0] != null ? ` · 95 % CI ${pct(kh.ci[0])} … ${pct(kh.ci[1])}` : "";
     h += tile("Motor vibration removed", pct(kh.change), `average over ${kh.lo}–${kh.hi} mm/s: ${fmt(kh.off_um)} → ${fmt(kh.on_um)} µm${ci}`, kh.change < 0);
@@ -1624,15 +1647,18 @@ function viewVerify(data, n) {
     for (let i = 0; i < nb; i += step) { idx.push(i); cols.push(fc[i] >= 1000 ? (fc[i] / 1000).toFixed(1) + "k" : fc[i].toFixed(0)); }
     const pool = (arr, i) => { const xs = arr.slice(i, i + step).filter(x => x != null); return xs.length ? rms(xs) : null; };
     const rowsL = sp.speeds.map(String).reverse();
-    // #19: rows on a log speed axis, edges at the geometric midpoints, so
-    // each harmonic guide is a straight line
+    // #19: rows on a log speed axis, so each harmonic guide is a straight
+    // line; #27: each row is a band of equal height around its measured
+    // speed with a gap to the next, nothing drawn between measurements
     const sv = sp.speeds, mids = sv.slice(1).map((x, i) => Math.sqrt(x * sv[i]));
     const yEdges = sv.length > 1 ? [sv[0] * sv[0] / mids[0], ...mids, sv[sv.length - 1] ** 2 / mids[mids.length - 1]].reverse()
       : [sv[0] * 1.2, sv[0] / 1.2];
+    const q = sv.length > 1 ? Math.min(...sv.slice(1).map((x, i) => x / sv[i])) ** 0.3 : 1.1;
+    const yBands = sv.map(v => [v * q, v / q]).reverse();
     const vlo = yEdges[yEdges.length - 1], vhi = yEdges[0];
     const guides = (sp.harmonics || []).map(hh => [[hh * vlo / per, vlo], [hh * vhi / per, vhi]]);
-    h += `<div class="card"><h3>On vs off by frequency</h3><div class="sub">change in dB per speed and frequency · blue = quieter with phase correction · grey = too small to matter</div>
-      ${chart({ type: "heat", rows: rowsL, cols, left: 44, xLabel: "frequency [Hz] (log) · lines = motor harmonics", height: 30 + rowsL.length * 24 + 38, yEdges, xRange: [edges[0], edges[edges.length - 1]], guides, cell: (ri, ci) => {
+    h += `<div class="card"><h3>On vs off by frequency</h3><div class="sub">change in dB per measured speed and frequency · blue = quieter with phase correction · grey = too small to matter · nothing is measured between the rows (a fine sweep: <i>Sweep</i>)</div>
+      ${chart({ type: "heat", rows: rowsL, cols, left: 44, xLabel: "frequency [Hz] (log) · lines = motor harmonics", height: 30 + rowsL.length * 24 + 38, yEdges, yBands, xRange: [edges[0], edges[edges.length - 1]], guides, cell: (ri, ci) => {
         const si = sp.speeds.length - 1 - ri, i = idx[ci];
         const a = pool(spOff[si], i), b = pool(spOn[si], i);
         if (a == null || b == null || a <= 0 || b <= 0) return null;

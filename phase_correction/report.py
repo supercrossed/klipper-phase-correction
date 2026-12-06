@@ -497,17 +497,21 @@ def plot_spectra(fig, gs, row, sp, cells, ref_l, arm_l):
         rowmax = np.nanmax(big, axis=1, keepdims=True)
         db[~(big >= 0.03 * rowmax)] = np.nan    # too small to matter
     lim = 10.0
-    # #19: rows on a log speed axis (edges at the geometric midpoints), so
-    # each harmonic f = h v / P is a straight line on the log/log plot
+    # #19: rows on a log speed axis, so each harmonic f = h v / P is a
+    # straight line on the log/log plot; #27: each row is a band of equal
+    # height around its measured speed, nothing drawn between measurements
     sv = np.asarray(speeds, dtype=float)
     mid = np.sqrt(sv[1:] * sv[:-1])
     first = sv[0] ** 2 / mid[0] if len(sv) > 1 else sv[0] / 1.2
     last = sv[-1] ** 2 / mid[-1] if len(sv) > 1 else sv[0] * 1.2
     yedges = np.concatenate([[first], mid, [last]])
-    im = ax.pcolormesh(edges, yedges,
-                       np.ma.masked_invalid(np.clip(db, -lim, lim)),
-                       cmap=cmap(DIV, "div"), vmin=-lim, vmax=lim,
-                       shading="flat")
+    q = float(np.min(sv[1:] / sv[:-1])) ** 0.3 if len(sv) > 1 else 1.1
+    dbm = np.ma.masked_invalid(np.clip(db, -lim, lim))
+    im = None
+    for i, v in enumerate(sv):
+        im = ax.pcolormesh(edges, [v / q, v * q], dbm[i:i + 1],
+                           cmap=cmap(DIV, "div"), vmin=-lim, vmax=lim,
+                           shading="flat")
     vv = np.array([yedges[0], yedges[-1]])
     for i, h in enumerate(sp.get("harmonics", [])):
         ax.plot(h * vv / per, vv, color=INK, lw=0.6, alpha=0.45)
@@ -520,7 +524,7 @@ def plot_spectra(fig, gs, row, sp, cells, ref_l, arm_l):
     ax.set_yticks(sv[::every], ["%g" % q for q in speeds[::every]])
     ax.set_xlabel("frequency [Hz]")
     ax.set_ylabel("motor speed [mm/s]")
-    ax.set_title("On vs off (blue = quieter, blank = tiny)")
+    ax.set_title("On vs off per speed (blue = quieter)")
     cb = fig.colorbar(im, ax=ax, fraction=0.05, pad=0.03,
                       ticks=[-10, -5, 0, 5, 10])
     cb.outline.set_visible(False)

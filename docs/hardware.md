@@ -358,7 +358,7 @@ but the plugin moves steps and goes through that path.
     a Pi 4 and `high_precision_step_compress` hit it; `compression_error:
     0.000005` and dropping H8 are the levers today.
   * Prefer USB to CAN for an MCU with corrected motors: CAN carries far
-    fewer messages per second.
+    fewer messages per second ([link budget](#link-budget)).
   * Slow MCUs (STM32F103, RP2040 at high microsteps) should watch
     `klippy.log` for `Timer too close`.
 * **High microstep counts (256):** up to 0.13.0-beta.5 the correction
@@ -372,3 +372,51 @@ but the plugin moves steps and goes through that path.
   printer's CM4 it stayed far from the limit. Recent Klipper and Kalico
   generate each stepper's steps in its own thread, so several corrected
   motors spread over the host's cores.
+
+## Link budget
+
+The corrected step data has to reach the MCU. Over USB that is rarely a
+limit. Over CAN, and through an SPI CAN HAT (MCP2515) in particular, it
+can be: a 1 Mbit/s CAN bus carries about 60 KB/s of messages at best, an
+MCP2515 HAT about 33 KB/s ([#26](https://github.com/tetsu97/klipper-phase-correction/issues/26)).
+When the step data needs more, the queue on the host grows until the MCU
+stops with `Timer too close`, typically a few seconds into a long move.
+It is a band of speeds, not "fast": below it the steps compress well
+enough, above `fade_start`/`fade_end` the correction is off.
+
+Host→MCU data of a CoreXY serpentine, both motors on one MCU (Klipper
+v0.14.0 batch mode; rotation_distance 40, 16 microsteps, harmonics 1, 2,
+4 with H4 = 0.042 rad, no fade-out; ≥: batch mode cut the output short,
+the real value is higher):
+
+| speed | correction off | `compression_error` 2 µs (default) | 5 µs | 10 µs | 25 µs |
+|---|---|---|---|---|---|
+| 100 mm/s | 0.2 KB/s | 34 KB/s | 26 | 17 | 13 |
+| 150 mm/s | 0.3 KB/s | ≥ 42 KB/s | 32 | 26 | 16 |
+| 200 mm/s | 0.4 KB/s | 51 KB/s | ≥ 33 | 30 | 17 |
+| 294 mm/s | 0.6 KB/s | ≥ 61 KB/s | 50 | 37 | 25 |
+
+Finer microsteps make more steps per mm and more data; a 1.8° motor with
+`rotation_distance` 40 at 16 microsteps is 80 steps/mm.
+
+**What a looser `compression_error` costs:** each step may land up to
+that time off, which is (tolerance × speed) in position. At 150 mm/s,
+10 µs allows 1.5 µm against a correction of a few µm; 25 µs (stock
+Klipper) removes most of the correction at that speed.
+
+**What the plugin tells you:** `PHASE_CORRECTION_VERIFY` measures the
+host→MCU bytes of each stroke, prints what the correction adds per speed
+for each MCU (`link to MCU ...`, all corrected motors on it turning) and
+warns when that passes 60 % of what the link carries (CAN: 30 KB/s
+assumed, USB 500, UART baud / 10). The panel shows the same warning in
+the verification view. An MCU that is itself the USB-CAN bridge carries
+more than the 30 KB/s assumed for CAN, so on such an MCU the warning is
+cautious.
+
+**What to do on a slow link**, in this order:
+
+1. USB instead of CAN for the MCU with the corrected motors, if you can.
+2. `fade_start`/`fade_end` below the speed where the warning starts (you
+   keep the full correction below it).
+3. `compression_error: 0.00001` (10 µs), then verify again: the correction
+   gets coarser at high speed, the data rate drops by about a third.

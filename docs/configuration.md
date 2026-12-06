@@ -67,7 +67,8 @@ steppers: stepper_x, stepper_y
 #   for 1.8 deg motors with rotation_distance 40).
 #verify_speeds:
 #   Same for PHASE_CORRECTION_VERIFY. Default: 12.5..350 Hz, 10 points
-#   (10, 14, 20, 30, 40, 64, 100, 140, 200, 280 mm/s).
+#   (10, 14.5, 21, 30.4, 44, 63.7, 92.2, 133.5, 193.4, 280 mm/s: a
+#   constant ratio of about 1.45).
 #calibration_max_speed: 250
 #   Toolhead speed limit (mm/s, above 10) of calibration and verification;
 #   faster speeds are skipped. The printer's max_velocity also applies. The

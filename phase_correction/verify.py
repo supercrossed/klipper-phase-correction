@@ -48,6 +48,23 @@ WORSE_MIN_UM = 0.2
 # lock-in noise between the harmonics (orders 1.5, 2.5, ...), as
 # displacement at the harmonic's frequency
 NOISE_SNR = 2.0
+# a disturbed stroke (a bump, the frame swaying, a fan): one harmonic above
+# DIST_FACTOR x the median of the other repeats of its speed, direction and
+# arm (and x its noise, and by DIST_MIN_UM), every other harmonic within
+# DIST_OTHERS x its median.  A motor whose error changed shows in every
+# repeat, not in one.  Left out of the comparison (the other arms' strokes
+# of that repeat, speed and direction too, so the pairs stay paired) unless
+# more than DIST_MAX_SHARE of a speed's strokes are hit.
+DIST_FACTOR = 4.0
+DIST_OTHERS = 2.0
+DIST_MIN_UM = 1.0
+DIST_MIN_REPEATS = 4
+DIST_MAX_SHARE = 1.0 / 3.0
+# host->MCU link: what the correction adds is compared with what the link
+# carries; a warning above LINK_WARN of it (Timer too close, issue #26)
+LINK_WARN = 0.6
+LINK_CAN_KBS = 30.0      # 1 Mbit/s CAN: about 60 KB/s at best, an SPI HAT ~33
+LINK_USB_KBS = 500.0     # USB full speed
 ZERO_MAG = 1e-5        # rad, "zero" arm: wrapper attached, no correction
 
 
@@ -316,6 +333,53 @@ class Verification(Runner):
         out.update(off_um=float(np.mean(offs)), on_um=float(np.mean(ons)))
         return out
 
+    def link_kind(self, mcu_name):
+        """(kind, KB/s the link carries) of an MCU from its config section:
+        CAN (canbus_uuid), USB (serial over USB), UART (baud / 10)."""
+        try:
+            st = self.printer.lookup_object("configfile").get_status()
+            sec = st["settings"].get("mcu" if mcu_name == "mcu"
+                                     else "mcu " + mcu_name, {})
+        except Exception:
+            sec = {}
+        return link_kind(sec)
+
+    def link_report(self, plans, rows):
+        """Host->MCU bytes per second that the correction adds, per MCU and
+        speed: the median tx_bytes of a stroke with it minus without it,
+        over the stroke's cruise time, summed over the measured motors on
+        that MCU.  {mcu: {kind, budget_kBs, speeds, kBs, warn_from}}"""
+        ref = self.arms[0]
+        per_mcu = {}
+        for name in self.leaders:
+            try:
+                mcu_name = self.motors[name].st.stepper.get_mcu().get_name()
+            except Exception:
+                continue
+            rates = {}
+            for v, delta in plans[name]:
+                tx = {}
+                for r in rows:
+                    if r["stepper"] == name and r["speed"] == v and \
+                            r.get("tx_bytes") is not None:
+                        tx.setdefault(r["arm"] == ref, []).append(
+                            r["tx_bytes"])
+                if True in tx and False in tx and delta > 0:
+                    extra = float(np.median(tx[False]) - np.median(tx[True]))
+                    rates[v] = max(0.0, extra) / (delta / v) / 1000.0
+            if rates:
+                per_mcu.setdefault(mcu_name, []).append(rates)
+        out = {}
+        for mcu_name, lst in per_mcu.items():
+            speeds = sorted(set.intersection(*[set(r) for r in lst]))
+            kbs = [round(sum(r[v] for r in lst), 1) for v in speeds]
+            kind, budget = self.link_kind(mcu_name)
+            warn = [v for v, k in zip(speeds, kbs) if k > LINK_WARN * budget]
+            out[mcu_name] = {"kind": kind, "budget_kBs": budget,
+                             "speeds": speeds, "kBs": kbs,
+                             "warn_from": warn[0] if warn else None}
+        return out
+
     def run(self):
         self.check_ready()
         if self.by_moves:
@@ -519,12 +583,50 @@ class Verification(Runner):
         def pct(x):
             return "%+.0f%%" % (100 * x) if x is not None else "n/a"
         lines = []
+        # disturbed strokes: marked in the report, left out of the statistics
+        dist_out, drop = {}, set()
+        for name in self.leaders:
+            dist = disturbed(rows, name, list(pc.harmonics))
+            if not dist:
+                continue
+            keys, kept = drop_keys(dist, self.repeats)
+            drop |= {(name,) + k for k in keys}
+            for r in rows:
+                for rep_, v, sgn, arm, h in dist:
+                    if r["stepper"] == name and (r["rep"], r["speed"], r["dir"],
+                                                 r["arm"]) == (rep_, v, sgn, arm):
+                        r["disturbed"] = h
+            count = {a: sum(1 for d in dist if d[3] == a) for a in arms}
+            dist_out[name] = {"strokes": [list(d) for d in dist],
+                              "kept_speeds": kept, "per_arm": count}
+            n_all = sum(1 for r in rows if r["stepper"] == name)
+            lines.append(
+                "%s: %d of %d strokes disturbed (%s far above the other "
+                "repeats, the other harmonics normal: a bump or sway, not the "
+                "motor; %s)%s" % (
+                    self.motors[name].label, len(dist), n_all,
+                    ", ".join(sorted({"H%d" % d[4] for d in dist})),
+                    ", ".join("%s %d" % (a, count[a]) for a in arms),
+                    "; left out of the comparison with their pairs"
+                    if keys else "") + (
+                    "; not left out at %s mm/s (too many there: run again)"
+                    % ", ".join("%g" % v for v in kept) if kept else ""))
+            for arm in arms[1:]:
+                if count[arm] >= 3 and count[arm] > 2 * count[ref]:
+                    lines.append(
+                        "WARNING %s: more disturbed strokes with %s (%d) "
+                        "than %s (%d): possibly the correction itself; run "
+                        "the verification again" % (
+                            self.motors[name].label, arm, count[arm], ref,
+                            count[ref]))
+        srows = [r for r in rows if (r["stepper"], r["rep"], r["speed"],
+                                     r["dir"]) not in drop]
         by_arm = {}       # every arm vs ref
         for name in self.leaders:
             speeds = [v for v, _ in plans[name]]
             for arm in arms[1:]:
-                res = {metric: self.compare(rows, name, speeds, metric, ref,
-                                            arm)
+                res = {metric: self.compare(srows, name, speeds, metric,
+                                            ref, arm)
                        for metric in ("disp_harm", "disp_band")}
                 by_arm.setdefault(arm, {})[name] = res
                 head = "%s: %s" % (self.motors[name].label,
@@ -561,7 +663,7 @@ class Verification(Runner):
         unread = {}
         for name in self.leaders:
             speeds = [v for v, _ in plans[name]]
-            u = unreadable(rows, name, speeds, list(pc.harmonics), ref)
+            u = unreadable(srows, name, speeds, list(pc.harmonics), ref)
             if not u:
                 continue
             unread[name] = u
@@ -578,8 +680,8 @@ class Verification(Runner):
         for name in self.leaders:
             speeds = [v for v, _ in plans[name]]
             for arm in arms[1:]:
-                w = worse_harmonics(rows, name, speeds, list(pc.harmonics),
-                                    ref, arm)
+                w = worse_harmonics(srows, name, speeds,
+                                    list(pc.harmonics), ref, arm)
                 if not w:
                     continue
                 worse.setdefault(arm, {})[name] = w
@@ -626,6 +728,30 @@ class Verification(Runner):
                                          "speeds %g and %g" % t["between"]
                                          if t["between"] else "")
                                      for t in top) or "none"))
+        link = self.link_report(plans, rows)
+        for mcu_name, lk in sorted(link.items()):
+            pts = ", ".join("%g KB/s at %g mm/s" % (k, v) for v, k in
+                            zip(lk["speeds"], lk["kBs"]) if k is not None)
+            if not pts:
+                continue
+            lines.append("link to MCU '%s' (%s, about %g KB/s): the correction "
+                         "adds %s (all its corrected motors turning)"
+                         % (mcu_name, lk["kind"], lk["budget_kBs"], pts))
+            if lk["warn_from"] is not None:
+                lines.append(
+                    "WARNING link to MCU '%s' (%s): from about %g mm/s the "
+                    "corrected step data needs more than %d%% of what the "
+                    "link carries%s. Printing at those speeds can stop with "
+                    "'Timer too close'. Raise compression_error or lower "
+                    "fade_start/fade_end: docs/hardware.md (link budget)"
+                    % (mcu_name, lk["kind"], lk["warn_from"],
+                       100 * LINK_WARN,
+                       " (an MCU that is itself the USB-CAN bridge carries "
+                       "more)" if lk["kind"] == "CAN" else ""))
+                pc.prompt_lines.append(
+                    "WARNING: the step data to MCU '%s' gets close to what "
+                    "its %s link carries from about %g mm/s - see the console"
+                    % (mcu_name, lk["kind"], lk["warn_from"]))
         spectra = {}
         for name in self.leaders:
             speeds = [v for v, _ in plans[name]]
@@ -654,6 +780,8 @@ class Verification(Runner):
                 "sweep": sweep or None,
                 "worse": worse or None,
                 "unreadable": unread or None,
+                "disturbed": dist_out or None,
+                "link": link or None,
                 "by_arm": by_arm})
             lines.append("report %s (+ .png)" % path)
         except self.printer.command_error as e:
@@ -685,6 +813,80 @@ def sweep_curves(rows, name, speeds, hs, arms):
                      for v in (acc.get((arm, h, s), []) for s in speeds)]
             for h in hs}
     return out
+
+
+def link_kind(sec):
+    """(kind, KB/s) of an MCU link from its [mcu] settings."""
+    if sec.get("canbus_uuid"):
+        return "CAN", LINK_CAN_KBS
+    serial = str(sec.get("serial", ""))
+    if "usb" in serial.lower() or "ttyACM" in serial:
+        return "USB", LINK_USB_KBS
+    try:
+        baud = float(sec.get("baud", 250000))
+    except (TypeError, ValueError):
+        baud = 250000.0
+    return "UART", round(baud / 10.0 / 1000.0 * 0.9, 1)
+
+
+def disturbed(rows, name, hs):
+    """Disturbed strokes of one motor (see DIST_FACTOR): [(rep, speed,
+    dir, arm, h)].  The same test for every arm."""
+    def val(r, key, h):
+        d = r.get(key) or {}
+        x = d.get(h, d.get(str(h)))
+        return None if x is None else float(x)
+    groups = {}
+    for r in rows:
+        if r["stepper"] == name:
+            groups.setdefault((r["speed"], r["dir"], r["arm"]), []).append(r)
+    out = []
+    for (v, sgn, arm), g in sorted(groups.items(), key=lambda kv: (
+            kv[0][0], kv[0][1], str(kv[0][2]))):
+        if len(g) < DIST_MIN_REPEATS:
+            continue
+        med = {}
+        for h in hs:
+            xs = [val(r, "disp_h", h) for r in g
+                  if h not in r.get("out_of_band", ())]
+            xs = [x for x in xs if x is not None]
+            if len(xs) >= DIST_MIN_REPEATS:
+                med[h] = float(np.median(xs))
+        for r in sorted(g, key=lambda r: r["rep"]):
+            hits = []
+            for h, m in med.items():
+                x = val(r, "disp_h", h)
+                nz = val(r, "noise_h", h) or 0.0
+                if x is not None and x > DIST_FACTOR * max(m, nz) and \
+                        x - m > DIST_MIN_UM:
+                    hits.append(h)
+            if len(hits) != 1:
+                continue
+            h = hits[0]
+            calm = True
+            for o, mo in med.items():
+                x = val(r, "disp_h", o)
+                if o != h and x is not None and \
+                        x > DIST_OTHERS * max(mo, val(r, "noise_h", o) or 0.0):
+                    calm = False
+            if calm:
+                out.append((r["rep"], v, sgn, arm, h))
+    return out
+
+
+def drop_keys(dist, repeats):
+    """(rep, speed, dir) keys to leave out, and the speeds where too many
+    strokes were disturbed to leave them out."""
+    by_v = {}
+    for rep, v, sgn, arm, h in dist:
+        by_v.setdefault(v, set()).add((rep, sgn))
+    keys, kept = set(), []
+    for v, ks in sorted(by_v.items()):
+        if len(ks) <= DIST_MAX_SHARE * 2 * repeats:
+            keys |= {(rep, v, sgn) for rep, sgn in ks}
+        else:
+            kept.append(v)
+    return keys, kept
 
 
 def table_knots(tables):

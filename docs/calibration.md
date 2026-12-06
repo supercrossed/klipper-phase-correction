@@ -362,7 +362,8 @@ order; no value from the calibration report is reused.
 
 * Every speed and direction runs with the correction ON and OFF.
 * `REPEATS` 2–10, default 3. `SPEEDS` default: 10 points over 12.5–350 Hz
-  (10, 14, 20, 30, 40, 64, 100, 140, 200, 280 mm/s at a 0.8 mm period).
+  (10, 14.5, 21, 30.4, 44, 63.7, 92.2, 133.5, 193.4, 280 mm/s at a 0.8 mm
+  period: evenly spaced on a log axis, each about 1.45x the one before).
   The two lowest are below the calibration speeds, where the correction
   uses held values. About 4–5 min per motor.
 * A harmonic whose reading (correction off) is below twice the
@@ -448,8 +449,25 @@ it, the lowest and median `CS_ACTUAL` during the cruise (`cs_actual`, the
 current scale CoolStep may lower; calibration and verification print a
 note when it drops below `IRUN`). The PNG shows the spectrum at
 the speed with the largest vibration, plus a map of the ON/OFF change in dB over
-speed and frequency. The [web panel](web_panel.md) shows the spectrum at any
-speed.
+speed and frequency (one band per measured speed: nothing between two speeds
+is measured; `SWEEP=1` measures a fine sweep). The [web panel](web_panel.md)
+shows the spectrum at any speed.
+
+**Disturbed strokes.** A stroke where one harmonic is more than 4× the
+median of the other repeats of its speed, direction and arm (and 4× its
+noise) while every other harmonic stays within 2× of its median is a bump or
+a sway during that stroke, not the motor: a changed motor error shows in
+every repeat. With 4 or more repeats such strokes are marked in the report
+(`disturbed`: rep, speed, direction, arm, harmonic) and left out of the
+comparison together with the other arms' strokes of the same repeat, speed
+and direction, so the pairs stay paired. The test is the same for every
+arm; if more than a third of a speed's strokes are hit they stay in (run
+again), and more disturbed strokes with the correction than without is a
+warning.
+
+**Link to the MCU.** From `tx_bytes` the verification prints what the
+correction adds to the host→MCU data per speed for each MCU and warns when
+that gets close to what its link carries ([link budget](hardware.md#link-budget)).
 
 ![verification example](img/verify-example.png)
 

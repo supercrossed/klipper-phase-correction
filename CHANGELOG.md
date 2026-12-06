@@ -10,6 +10,33 @@
   20-40 %, with no change from 10 mm/s up; a simulation of slow moves and
   reversals in Klipper and Kalico found no step timing problems.
   `speed_min`, `speed_full` and `blend_band` still override it.
+* **Verification: the host→MCU link.** `PHASE_CORRECTION_VERIFY` turns
+  the bytes it already measured per stroke into what the correction adds
+  per speed for each MCU (`link to MCU ...`, all corrected motors on it
+  turning) and warns when that passes 60 % of what the link carries (CAN
+  30 KB/s, USB 500, UART baud / 10): on a CAN link, an SPI CAN HAT in
+  particular, the corrected step data at 100-300 mm/s can exceed it and
+  stop the printer with `Timer too close` (#26). The panel shows the
+  warning; docs/hardware.md has a link budget section with simulated data
+  rates against speed and `compression_error`.
+* **Verification: disturbed strokes are left out.** A stroke where one
+  harmonic is more than 4× the median of the other repeats of its speed,
+  direction and arm (and 4× its noise), while every other harmonic stays
+  normal, is a bump or a sway of the frame during that stroke, not the
+  motor. It is marked in the report (`disturbed`) and left out of the
+  comparison together with its pairs (unless more than a third of a
+  speed's strokes are hit), the same test for every arm; more of them
+  with the correction than without is a warning. On black2, Y at 5 mm/s
+  (10 repeats): 4 of 40 strokes had H1 at 18-25 µm against about 2 µm,
+  two without and two with the correction; left out, the change went
+  from -32 % (95 % CI -55 … +3 %) to -39 % (-52 … -23 %).
+* **Verification speeds evenly spaced on a log axis** (#27): 12.5 to 350
+  Hz electrical with a constant ratio of about 1.45 (10, 14.5, 21, 30.4,
+  44, 63.7, 92.2, 133.5, 193.4, 280 mm/s at 0.8 mm; were 10, 14, 20, 30,
+  40, 64, 100, 140, 200, 280). The "On vs off by frequency" map in the
+  panel and the PNG draws each measured speed as a band of equal height
+  with a gap to the next, so nothing between two measured speeds looks
+  measured. Calibration speeds are unchanged.
 * **Report from the panel.** *Past tests* has a tick per test and a
   *Report* button (also *Report a problem* without tests, and *send this
   result* in the verification view): one ZIP built in the browser with

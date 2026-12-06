@@ -325,6 +325,13 @@ data coarser for the corrected motors at all speeds. Lowering `fade_start`
 and `fade_end` removes the correction at high speed but keeps the fine
 tolerance.
 
+**`Timer too close` a few seconds into long moves at medium speed (CAN)**
+The corrected step data needs more than the link to the MCU carries (an
+SPI CAN HAT: about 33 KB/s). `PHASE_CORRECTION_VERIFY` prints the data
+rate per speed and warns from which speed it gets close; set
+`fade_start`/`fade_end` below that speed, or `compression_error:
+0.00001`, or connect that MCU over USB: [link budget](hardware.md#link-budget).
+
 ## After an experimental command
 
 **After `PHASE_CORRECTION_DIRECT_TEST`** (`debug: True` only)
