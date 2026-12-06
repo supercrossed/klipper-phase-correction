@@ -500,11 +500,15 @@ class PhaseCorrection:
             else:
                 out.append(g)
         for leader, rest in partners.items():
-            notes.append("%s turn%s with %s but %s not in steppers: %s "
-                         "carries the correction for %s" % (
-                             ", ".join(rest), "s" if len(rest) == 1 else "",
-                             leader, "is" if len(rest) == 1 else "are",
-                             leader, "both" if len(rest) == 1 else "all"))
+            many = len(rest) > 1
+            notes.append("%s move%s with %s but %s not in steppers: only "
+                         "%s gets corrected pulses. Fine if %s drive%s no "
+                         "motor; on an AWD belt list %s too (else %s "
+                         "compensates the whole belt alone)" % (
+                             ", ".join(rest), "" if many else "s", leader,
+                             "are" if many else "is", leader,
+                             "they" if many else "it", "" if many else "s",
+                             "them" if many else "it", leader))
         self.groups, self.group_partners, self.group_notes = out, partners, \
             notes
         self.kin_rows = rows          # motor mm per toolhead mm (groups.py)

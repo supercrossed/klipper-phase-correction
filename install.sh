@@ -522,4 +522,6 @@ echo "[INSTALL] ${LINK} -> ${LINK_TARGET}"
 [ "${MOONRAKER_REG}" = 1 ] && [ -n "${VERSION}" ] && set_pin
 [ "${PANEL}" = 1 ] && panel
 echo "Next: add [phase_correction] to printer.cfg (see docs/configuration.md)," \
-     "then restart Klipper while the printer is idle."
+     "then restart the Klipper service while nothing is printing:" \
+     "sudo systemctl restart klipper (Mainsail: Service Control > Klipper)." \
+     "A plain RESTART may not load the new plugin."

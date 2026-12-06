@@ -23,8 +23,9 @@ below).
   is printing; they ask for confirmation first, and the state is checked
   again at *Start*. Enable/Disable acts at once (not while printing).
 * **Next step**: a card on the Overview with what to do now and why a
-  button is disabled: home the printer, calibrate, verify; the button of
-  the next step is the highlighted one. The Calibrate dialog can run the
+  button is disabled: home the printer (*Home all axes* sends `G28` after
+  a confirmation), calibrate, verify; the button of the next step is the
+  highlighted one. The Calibrate dialog can run the
   verification right after it (*Verify afterwards*, one script: the
   verification starts only if the calibration succeeded).
 * **Errors and stopping**: a failed command stays on the Overview (with

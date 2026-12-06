@@ -16,8 +16,10 @@ steppers: stepper_x, stepper_y
 #   groups the motors of one rail (same name with a number appended) that
 #   move the toolhead identically; "none" turns grouping off; or list them:
 #   "stepper_x+stepper_x1, stepper_y+stepper_y1". List every motor of a
-#   group in steppers: a partner left out stays uncorrected, and the
-#   corrected motor then carries the correction for both.
+#   group in steppers: a partner left out gets no corrected pulses, and
+#   the listed motor then compensates the whole belt alone. A stepper
+#   defined but not wired to a motor (spare driver sockets) can be left
+#   out.
 
 #accel_chip:
 #   Accelerometer for all measurements, e.g. "adxl345 toolhead". Default:

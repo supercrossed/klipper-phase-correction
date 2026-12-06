@@ -149,6 +149,9 @@ def unavailable(printer):
     return None
 
 
+# how long the console waits for the background comparison to report
+COMPARE_WAIT_S = 900
+
 class ShakeTuneComparison:
     def __init__(self, pc, gcmd):
         self.pc = pc
@@ -336,9 +339,39 @@ class ShakeTuneComparison:
         log = os.path.join(pc.results_dir, "report.log")
         try:
             with open(log, "a") as fh:
-                subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=fh,
-                                 close_fds=True)
-        except OSError:
+                proc = subprocess.Popen(args, stdout=subprocess.DEVNULL,
+                                        stderr=fh, close_fds=True)
+        except OSError as e:
             logging.exception("phase_correction: shaketune compare failed")
-        self.info("manifest %s.json; comparison %s-compare.txt / .png in a "
-                  "minute or two (docs/shaketune.md)" % (base, base))
+            self.info("Shake&Tune measurement finished, the printer is free. "
+                      "The comparison could not start (%s); manifest %s.json"
+                      % (e, base))
+            return
+        # issue #16: say clearly that the motion is over, and again when
+        # the background comparison is done
+        self.info("Shake&Tune measurement finished - the printer is free "
+                  "again. The OFF/ON comparison runs in the background (a "
+                  "minute or two); a message follows when it is ready. "
+                  "Manifest %s.json" % base)
+        self.watch(proc, base, log)
+
+    def watch(self, proc, base, log):
+        gcode, t0 = self.gcode, time.time()
+
+        def check(eventtime):
+            rc = proc.poll()
+            if rc is None and time.time() - t0 < COMPARE_WAIT_S:
+                return eventtime + 2.0
+            if rc is None:
+                gcode.respond_info("Shake&Tune comparison still running "
+                                   "after %d min; see %s" % (
+                                       COMPARE_WAIT_S // 60, log))
+            elif rc == 0:
+                gcode.respond_info("Shake&Tune comparison ready: "
+                                   "%s-compare.txt / .png (docs/shaketune.md)"
+                                   % base)
+            else:
+                gcode.respond_info("Shake&Tune comparison failed (exit %s), "
+                                   "see %s" % (rc, log))
+            return self.reactor.NEVER
+        self.reactor.register_timer(check, self.reactor.monotonic() + 2.0)

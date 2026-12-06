@@ -2,9 +2,12 @@
   <img src="docs/img/banner.webp" width="880" alt="klipper-phase-correction: step-timing phase correction for Klipper and Kalico">
 </p>
 
+<h3 align="center">Take the microstep buzz out of your X/Y motors.</h3>
+
 <p align="center">
-  <b>Measures each X/Y motor's periodic microstep error with the accelerometer<br>
-  and cancels it through the step timing. Nothing is flashed.</b>
+  Removes 57–94 % of the motor vibration that reaches the toolhead on the printers tested so far.<br>
+  About 20 minutes from the Mainsail panel, then you measure the difference on your own printer.<br>
+  No firmware flashing, no new hardware: Trinamic drivers and the accelerometer you use for input shaping.
 </p>
 
 <p align="center">
@@ -60,9 +63,27 @@ Voron Trident, CoreXY, TMC5160 at 64 microsteps, ADXL345. Correction ON vs OFF,
   1.0 µm, motor B at 20 mm/s from 11.5 to 1.0 µm.
 * **Below 20 mm/s** the default calibration does not measure; the correction is
   extrapolated and fades out towards 2 mm/s.
-* **Second printer** (Voron 2.4 350, TMC5160 at 32 microsteps, community test with v0.7):
-  −85 % on both motors, weakest at 20 mm/s. [Details](docs/results.md#voron-24-350-community-test)
-* **Accelerometer measurements of idle moves only. No print comparison yet.**
+* **Accelerometer measurements of idle moves only. No print comparison and no sound
+  measurement yet** (one tester: "you could really hear the difference").
+
+**Community test reports** (`PHASE_CORRECTION_VERIFY`, the motors as reported,
+20–280 mm/s; different plugin versions):
+
+| Printer | Driver | Motor vibration removed | All vibration ≥20 Hz | Report |
+|---|---|---|---|---|
+| Monolith Zero 120, CoreXY, Kalico | TMC5160, 32 µsteps | −94 % | −48 % | [#12](https://github.com/tetsu97/klipper-phase-correction/issues/12) |
+| Voron 2.4 350, CoreXY, Kalico, 48 V | TMC5160, 32 µsteps | −92 % | −31 % | [#10](https://github.com/tetsu97/klipper-phase-correction/issues/10) |
+| Voron Trident 250, CoreXY, Kalico | TMC5160, 32 µsteps | −90 % | −35 % | [#8](https://github.com/tetsu97/klipper-phase-correction/issues/8) |
+| Voron 2.4 350, CoreXY, Kalico | TMC5160, 32 µsteps | −85 % | | [results](docs/results.md#voron-24-350-community-test) |
+| Voron Trident 250, CoreXY, Klipper | TMC2209 | −84 / −83 % | −34 / −20 % | [#6](https://github.com/tetsu97/klipper-phase-correction/issues/6) |
+| Voron 0.2, CoreXY, Klipper | TMC2209, 32 µsteps | −81 % | −14 % | [#15](https://github.com/tetsu97/klipper-phase-correction/issues/15) |
+| Trident 300 AWD (4 motors), Kalico | TMC5160 external | −69 / −85 % (pairs) | | [#1](https://github.com/tetsu97/klipper-phase-correction/issues/1) |
+| Sovol SV08, CoreXY, Kalico | TMC2209, 64 µsteps | −71 % | −11 % | [#5](https://github.com/tetsu97/klipper-phase-correction/issues/5) |
+| Voron 2.4 350, CoreXY, Kalico | TMC2209, 32 µsteps | −60 / −57 % | −7 / −10 % | [#2](https://github.com/tetsu97/klipper-phase-correction/issues/2) |
+
+"Motor vibration" is the vibration at the motor's own frequencies, the part the plugin
+targets; "all vibration" also contains the frame's resonances and everything else the
+accelerometer sees.
 
 <details>
 <summary>How to read these numbers</summary>
@@ -79,12 +100,23 @@ test coverage: [results](docs/results.md).
 
 ## How it works
 
+1. **The motor is not perfect.** The rotor runs a little ahead of or behind the commanded
+   microstep, repeating every electrical cycle (4 full steps).
+2. **It shakes the toolhead** at the motor's harmonics, f = h · speed / electrical period;
+   near a frame resonance that is one cause of fine vertical banding (VFA).
+3. **Measure it.** One motor at a time, at 20–280 mm/s, with the printer's own accelerometer.
+4. **Cancel it with step timing.** The plugin shifts when each STEP pulse lands, by the
+   inverse of the measured error. Nothing is flashed.
+
 <p align="center">
+  <a href="docs/img/how-it-works-light.png">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/how-it-works-dark.png">
     <img src="docs/img/how-it-works-light.png" width="880"
          alt="Four steps: the motor's periodic error, the vibration it causes, measuring it with the accelerometer, cancelling it with step timing">
   </picture>
+  </a>
+  <br><sub>Click the picture for full size.</sub>
 </p>
 
 `PHASE_CORRECTION_CALIBRATE` runs one motor at a time through the bed centre at
@@ -115,8 +147,10 @@ cd ~ && git clone https://github.com/tetsu97/klipper-phase-correction.git && ./k
 ```
 
 The installer links the plugin into Klipper/Kalico and registers it with Moonraker's
-update manager, and installs the web panel (`--no-panel` skips it). Then add to `printer.cfg` and restart
-Klipper while it is idle:
+update manager, and installs the web panel (`--no-panel` skips it). Then add to `printer.cfg`
+and restart the **Klipper service** while nothing is printing (Mainsail: Power menu → Service
+Control → Klipper → Restart, or `sudo systemctl restart klipper`; a plain `RESTART` /
+"Save & Restart" may report `Section 'phase_correction' is not a valid config section`):
 
 ```ini
 [phase_correction]
@@ -141,11 +175,25 @@ steppers: stepper_x, stepper_y
 > * It cannot be paused; the web panel's *Stop after this point* (or an emergency stop) ends it, keeping the previous calibration.
 > * At the end it overwrites `phase_correction/profile.json` (the old one is kept as `profile.prev.json`, `PHASE_CORRECTION_RESTORE` brings it back) and enables the correction (when no motor got usable new tables, the previous calibration and the on/off state stay).
 
+Then open **Phase correction** in the Mainsail sidebar (installed by `install.sh`). The
+Overview says what to do next: home the printer, then **Calibrate** (~12 min for two
+motors) with *Verify afterwards* ticked (~7 min, the ON/OFF check with graphs). The
+reports open in the panel when they are done.
+
+<p align="center">
+  <img src="docs/img/panel-overview.png" width="720" alt="Web panel Overview with the next step, status and the Calibrate button">
+</p>
+
+<details>
+<summary>The same from the console</summary>
+
 ```gcode
 G28                             ; all axes
 PHASE_CORRECTION_CALIBRATE      ; ~12 min for two motors
 PHASE_CORRECTION_VERIFY         ; optional, ~7 min, ON/OFF check with graphs
 ```
+
+</details>
 
 ```mermaid
 flowchart LR
@@ -205,7 +253,7 @@ If you installed a specific release with `install.sh --version`, Moonraker stays
 |---|---|
 | `PHASE_CORRECTION_CALIBRATE` | Measure, save the profile, enable the correction |
 | `PHASE_CORRECTION_VERIFY` | Randomised ON/OFF check with graphs |
-| `PHASE_CORRECTION_SHAKETUNE` | OFF/ON comparison with Shake&Tune's vibrations profile on one scale ([docs](docs/shaketune.md)) |
+| `PHASE_CORRECTION_SHAKETUNE` | OFF/ON comparison with [Shake&Tune](https://github.com/Frix-x/klippain-shaketune)'s vibrations profile on one scale ([docs](docs/shaketune.md)) |
 | `PHASE_CORRECTION_VIBRATION_TEST` | Either of the two above, by the `vibration_test` setting (`auto`); the panel's *Vibration test* button |
 | `PHASE_CORRECTION_WOBBLESCOPE` | **Experimental**: the same with Wobblescope's vibrations test, run in the background ([docs](docs/shaketune.md#wobblescope-sessions)) |
 | `PHASE_CORRECTION_STATUS` | State, tables, speed range, driver capabilities |

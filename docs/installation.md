@@ -87,10 +87,13 @@ Then add the section to `printer.cfg`, at least:
 steppers: stepper_x, stepper_y
 ```
 
-and restart Klipper once, while the printer is idle (`RESTART`, or the
-restart button Mainsail shows after a config change; `RESTART` is enough
-the first time, after an update restart the Klipper service, see
-[Updates](#updates)).
+and restart the **Klipper service** once, while nothing is printing
+(Mainsail: Power menu → Service Control → Klipper → Restart, or
+`sudo systemctl restart klipper`). A plain `RESTART` or Mainsail's
+"Save & Restart" keeps the running Klipper process; it may not see the
+newly linked plugin and stop with `Section 'phase_correction' is not a
+valid config section`. After an update restart the service too, see
+[Updates](#updates).
 `PHASE_CORRECTION_STATUS` confirms that the section is loaded. See
 [configuration.md](configuration.md) for all options, then follow
 [calibration.md](calibration.md).

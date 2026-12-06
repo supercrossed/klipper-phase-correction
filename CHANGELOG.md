@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased
+
+* **Fix: Klipper shut down with `stepcompress … Invalid sequence`** (#9) at
+  high microstep counts (seen at 256), during `TEST_RESONANCES` and in
+  prints with an input shaper. The motor speed behind the correction was
+  sampled forwards at the start of a move and backwards elsewhere, and a
+  cruise piece of a few femtoseconds (Klipper makes them at junctions) lost
+  its correction: the corrected position jumped by microsteps at move
+  junctions and two steps landed on one clock tick. The speed is now
+  always taken from the same 20 µs window back along the queued motion,
+  across move boundaries, so both sides of a junction agree; the wrapper
+  keeps 20 µs more motion history for it. With an input shaper active the
+  old window could also read before the start of the move queue. At 32/64
+  microsteps the same jumps gave occasional zero-interval step pairs
+  without a shutdown. Steady-cruise corrections are unchanged: existing
+  profiles stay valid. Diagnosis, replay and patch by a tester (thanks!);
+  new native tests for queued moves, and the cross-firmware test now runs
+  resonance-test motion and 256 microsteps.
+* **Install: restart the Klipper service** (#13). A plain `RESTART` or
+  Mainsail's "Save & Restart" may not load the newly linked plugin
+  (`Section 'phase_correction' is not a valid config section`); README,
+  installation guide and installer now say so.
+* **Web panel:**
+  * *Home all axes* button on the Overview when the axes are not homed
+    (asks first, sends `G28`), so calibration and verification start
+    without leaving the panel;
+  * the verification report has a *How to read this report* box: what the
+    µm are (peak displacement of the motor harmonics, not the applied
+    correction), motor vs all vibration, why ON/OFF run in random order,
+    and the input shaper;
+  * change bars whose 95 % interval includes zero are faded, in the panel
+    and the PNG (#18).
+  * the "On vs off by frequency" waterfall has its speed rows on a log
+    axis, in the panel and the PNG, so each motor harmonic is a straight
+    guide line (#19).
+* **Shake&Tune / Wobblescope comparison:** the console says when the
+  measurement is over and the printer is free, and again when the
+  background comparison is ready or failed (#16).
+* Message for a stepper that moves with a listed one but is not in
+  `steppers:` reworded (#12): only the listed one gets corrected pulses;
+  fine for a driver socket without a motor, on an AWD belt list both.
+* README: what it does and the measured range first, all community test
+  reports in one table, the "How it works" steps as text with a full-size
+  picture (#17), the panel as the quick start, a link to Shake&Tune.
+
 ## 0.13.0-beta.5 (2026-12-05)
 
 * **Kalico bleeding-edge: the electrical angle of the accelerometer

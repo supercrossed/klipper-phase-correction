@@ -100,11 +100,28 @@ class GCmd:
 
 
 class Reactor:
+    NEVER = 9e99
+
+    def __init__(self):
+        self.timers = []
+
     def monotonic(self):
         return 0.0
 
     def pause(self, t):
         pass
+
+    def register_timer(self, cb, when):
+        self.timers.append(cb)
+
+    def run_timers(self):
+        """Run every timer until it returns NEVER."""
+        for cb in self.timers:
+            t = 0.0
+            for _ in range(10):
+                t = cb(t)
+                if t >= self.NEVER:
+                    break
 
 
 class Printer:
@@ -112,7 +129,9 @@ class Printer:
         self.objs = objs
 
     def get_reactor(self):
-        return Reactor()
+        if not hasattr(self, "reactor"):
+            self.reactor = Reactor()
+        return self.reactor
 
     def lookup_object(self, name, default=None):
         return self.objs.get(name, default)
@@ -123,7 +142,11 @@ class Gcode:
         self.folder, self.pc = folder, pc
         self.ready_gcode_handlers = {"CREATE_VIBRATIONS_PROFILE": None}
         self.scripts = []
+        self.infos = []
         self.n = 0
+
+    def respond_info(self, msg):
+        self.infos.append(msg)
 
     def run_script_from_command(self, s):
         self.scripts.append((s, self.pc.enabled))
@@ -188,7 +211,16 @@ class Sequence(unittest.TestCase):
         self.res = os.path.join(self.tmp, "pc")
         self.spawned = []
         self._popen = shaketune.subprocess.Popen
-        shaketune.subprocess.Popen = lambda a, **kw: self.spawned.append(a)
+        test = self
+
+        class Proc:
+            def __init__(self, a, **kw):
+                test.spawned.append(a)
+
+            def poll(self):
+                return test.compare_rc
+        self.compare_rc = 0
+        shaketune.subprocess.Popen = Proc
 
     def tearDown(self):
         shaketune.subprocess.Popen = self._popen
@@ -220,6 +252,13 @@ class Sequence(unittest.TestCase):
         self.assertEqual(len(files), 4)
         a = self.spawned[0]
         self.assertEqual(a[a.index("--harmonics") + 1], "1,2,4,8")
+        # issue #16: the console says the motion is over, then when the
+        # comparison is ready
+        self.assertTrue(any("measurement finished" in x for x in g.lines),
+                        g.lines)
+        pc.printer.reactor.run_timers()
+        self.assertTrue(any("comparison ready" in x for x in gc.infos),
+                        gc.infos)
 
     def test_estimate_only_moves_nothing(self):
         run, pc, gc, g = self.make({"ESTIMATE": 1})

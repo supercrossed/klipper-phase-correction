@@ -526,6 +526,12 @@ class WobblescopeComparison:
         if error:
             self.gcode.respond_info("Wobblescope comparison ended with an "
                                     "error: %s" % error)
+        else:
+            # issue #16: the last line of the run, after the report
+            self.gcode.respond_info(
+                "Wobblescope comparison finished%s - the printer is free "
+                "again%s" % (" (stopped)" if stopped else "",
+                             ", report %s" % report if report else ""))
 
     def finish(self, runs, error):
         """Worker: manifest, downloads, comparison -> report file name."""

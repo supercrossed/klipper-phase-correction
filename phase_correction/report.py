@@ -433,7 +433,16 @@ def plot_change(ax, s, v):
         hi = np.array([100 * _nan(q["change"] if q["ci"][1] is None
                                   else q["ci"][1]) for q in cl])
         xx = x + (k - 0.5) * w
-        ax.bar(xx, ch, w * 0.9, color=c, label=label, zorder=2)
+        # #18: an interval that includes zero (real CI only) is faded - the
+        # repeats do not show which state was lower at that speed
+        real = np.array([q["ci"][0] is not None and q["ci"][1] is not None
+                         for q in cl])
+        unsure = real & (lo <= 0) & (hi >= 0)
+        ax.bar(xx[~unsure], ch[~unsure], w * 0.9, color=c, label=label,
+               zorder=2)
+        if unsure.any():
+            ax.bar(xx[unsure], ch[unsure], w * 0.9, color=c, alpha=0.3,
+                   zorder=2)
         ax.errorbar(xx, ch, yerr=[ch - lo, hi - ch], fmt="none",
                     ecolor=INK2, elinewidth=1, capsize=2, zorder=3)
     ax.axhline(0, color=AXIS, lw=1)
@@ -442,7 +451,7 @@ def plot_change(ax, s, v):
     ax.set_xticks(x, ["%g" % q for q in v])
     ax.set_xlabel("motor speed [mm/s]")
     ax.set_ylabel("change [%]")
-    ax.set_title("Change, 95 % CI (lower = better)")
+    ax.set_title("Change, 95 % CI (faded: CI includes 0)")
     ax.legend(loc="upper right", ncol=2)
     ax.grid(axis="x", visible=False)
 
@@ -488,18 +497,27 @@ def plot_spectra(fig, gs, row, sp, cells, ref_l, arm_l):
         rowmax = np.nanmax(big, axis=1, keepdims=True)
         db[~(big >= 0.03 * rowmax)] = np.nan    # too small to matter
     lim = 10.0
-    im = ax.pcolormesh(edges, np.arange(len(speeds) + 1) - 0.5,
+    # #19: rows on a log speed axis (edges at the geometric midpoints), so
+    # each harmonic f = h v / P is a straight line on the log/log plot
+    sv = np.asarray(speeds, dtype=float)
+    mid = np.sqrt(sv[1:] * sv[:-1])
+    first = sv[0] ** 2 / mid[0] if len(sv) > 1 else sv[0] / 1.2
+    last = sv[-1] ** 2 / mid[-1] if len(sv) > 1 else sv[0] * 1.2
+    yedges = np.concatenate([[first], mid, [last]])
+    im = ax.pcolormesh(edges, yedges,
                        np.ma.masked_invalid(np.clip(db, -lim, lim)),
                        cmap=cmap(DIV, "div"), vmin=-lim, vmax=lim,
                        shading="flat")
+    vv = np.array([yedges[0], yedges[-1]])
     for i, h in enumerate(sp.get("harmonics", [])):
-        ax.plot([h * q / per for q in speeds], range(len(speeds)),
-                color=INK, lw=0.6, alpha=0.45)
+        ax.plot(h * vv / per, vv, color=INK, lw=0.6, alpha=0.45)
     ax.set_xscale("log")
+    ax.set_yscale("log")
     ax.set_xlim(edges[0], edges[-1])
+    ax.set_ylim(yedges[0], yedges[-1])
     every = max(1, int(math.ceil(len(speeds) / 16.0)))
-    ax.set_yticks(range(0, len(speeds), every),
-                  ["%g" % q for q in speeds[::every]])
+    ax.yaxis.set_minor_locator(matplotlib_ticker().NullLocator())
+    ax.set_yticks(sv[::every], ["%g" % q for q in speeds[::every]])
     ax.set_xlabel("frequency [Hz]")
     ax.set_ylabel("motor speed [mm/s]")
     ax.set_title("On vs off (blue = quieter, blank = tiny)")
@@ -510,6 +528,11 @@ def plot_spectra(fig, gs, row, sp, cells, ref_l, arm_l):
     cb.set_label("dB", color=INK2, fontsize=8)
     for spn in ax.spines.values():
         spn.set_visible(False)
+
+
+def matplotlib_ticker():
+    import matplotlib.ticker
+    return matplotlib.ticker
 
 
 if __name__ == "__main__":

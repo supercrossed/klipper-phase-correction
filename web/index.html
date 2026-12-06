@@ -744,7 +744,9 @@ function drawBars(spec, w, h, id) {
       const path = v.y >= 0
         ? `M${x},${yb}V${ya + r}Q${x},${ya} ${x + r},${ya}H${x + each - r}Q${x + each},${ya} ${x + each},${ya + r}V${yb}Z`
         : `M${x},${ya}V${yb - r}Q${x},${yb} ${x + r},${yb}H${x + each - r}Q${x + each},${yb} ${x + each},${yb - r}V${ya}Z`;
-      g += `<path d="${path}" fill="${s.color}" data-tip="${esc(v.tip || "")}"/>`;
+      // #18: an interval that includes zero does not tell which state was
+      // lower at this speed: drawn faded
+      g += `<path d="${path}" fill="${s.color}"${v.faded ? ` opacity=".3"` : ""} data-tip="${esc(v.tip || "")}"/>`;
       if (v.lo != null && v.hi != null && isFinite(v.lo) && isFinite(v.hi)) {
         const xm = x + each / 2;
         g += `<line x1="${xm}" x2="${xm}" y1="${sy(v.lo)}" y2="${sy(v.hi)}" stroke="var(--ink)" stroke-width="1.2" opacity=".7" pointer-events="none"/>`;
@@ -763,17 +765,34 @@ function drawHeat(spec, w, h) {
   // rows x cols matrix; spec.cols labels, spec.rows labels, spec.cell(r, c) -> {fill, tip, mark}
   const m = { l: spec.left || 50, r: 8, t: 6, b: spec.xLabel ? 38 : 22 };
   const nr = spec.rows.length, nc = spec.cols.length;
-  const cw = (w - m.l - m.r) / nc, ch = (h - m.t - m.b) / nr;
+  const cw = (w - m.l - m.r) / nc, ch = (h - m.t - m.b) / nr, H = h - m.t - m.b;
+  // spec.yEdges (nr + 1 values, top to bottom): rows on a log axis of
+  // those values instead of equal heights (#19: speed rows)
+  const ye = spec.yEdges, l0 = ye && Math.log(ye[0]), l1 = ye && Math.log(ye[nr]);
+  const yAt = v => m.t + H * (Math.log(v) - l0) / (l1 - l0);
+  const rowY = r => ye ? [yAt(ye[r]), yAt(ye[r + 1])] : [m.t + r * ch, m.t + (r + 1) * ch];
   let g = "";
   for (let r = 0; r < nr; r++) {
-    g += `<text x="${m.l - 6}" y="${m.t + ch * (r + 0.5) + 3.5}" text-anchor="end">${esc(spec.rows[r])}</text>`;
+    const [ya, yb] = rowY(r), rh = yb - ya, gap = rh > 6 ? 1 : 0;
+    g += `<text x="${m.l - 6}" y="${(ya + yb) / 2 + 3.5}" text-anchor="end">${esc(spec.rows[r])}</text>`;
     for (let c = 0; c < nc; c++) {
       const cell = spec.cell(r, c);
       if (!cell) continue;
-      const x = m.l + c * cw, y = m.t + r * ch;
-      g += `<rect x="${x + 1}" y="${y + 1}" width="${Math.max(0, cw - 2)}" height="${Math.max(0, ch - 2)}" rx="2" fill="${cell.fill}" data-tip="${esc(cell.tip || "")}"/>`;
-      if (cell.mark) g += `<circle cx="${x + cw / 2}" cy="${y + ch / 2}" r="1.6" fill="var(--ink-2)" pointer-events="none"/>`;
+      const x = m.l + c * cw;
+      g += `<rect x="${x + 1}" y="${ya + gap}" width="${Math.max(0, cw - 2)}" height="${Math.max(0, rh - 2 * gap)}" rx="2" fill="${cell.fill}" data-tip="${esc(cell.tip || "")}"/>`;
+      if (cell.mark) g += `<circle cx="${x + cw / 2}" cy="${(ya + yb) / 2}" r="1.6" fill="var(--ink-2)" pointer-events="none"/>`;
     }
+  }
+  // guide lines (e.g. motor harmonics f = h v / P): x on a log axis of
+  // spec.xRange, y on yEdges
+  if (ye && spec.xRange && spec.guides) {
+    const [f0, f1] = spec.xRange, W = w - m.l - m.r;
+    const xAt = f => m.l + W * (Math.log(f) - Math.log(f0)) / (Math.log(f1) - Math.log(f0));
+    for (const gd of spec.guides) {
+      const pts = gd.map(([f, v]) => `${xAt(f).toFixed(1)},${yAt(v).toFixed(1)}`).join(" ");
+      g += `<polyline points="${pts}" fill="none" stroke="var(--ink)" stroke-width="0.8" opacity=".4" pointer-events="none"/>`;
+    }
+    g = `<defs><clipPath id="hc"><rect x="${m.l}" y="${m.t}" width="${W}" height="${H}"/></clipPath></defs>` + g.replace(/<polyline /g, `<polyline clip-path="url(#hc)" `);
   }
   const every = Math.max(1, Math.ceil(nc / Math.max(1, Math.floor((w - m.l) / 34))));
   spec.cols.forEach((c, i) => {
@@ -934,10 +953,12 @@ function nextStep() {
   } else if (!r.homed) {
     // calibrated and verified: nothing to do next, but say why Calibrate,
     // Verify and Live are greyed out (the button tooltips are easy to miss)
-    return `<div class="card next"><span class="warn-ink">Calibrate, Verify and Live need homed axes:</span> home all axes (G28) in the printer dashboard first. <a href="/">Back to printer</a></div>`;
+    return `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div><span class="warn-ink">Calibrate, Verify and Live need homed axes.</span></div><button class="btn" id="b-home" title="G28: home all axes, as your printer's homing does">Home all axes…</button></div></div>`;
   } else return "";
-  if (!r.printing && !r.homed) msg += ` <span class="warn-ink">Home all axes (G28) in the printer dashboard first.</span> <a href="/">Back to printer</a>`;
-  return `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div>${msg}</div>${act && r.homed && !r.printing ? `<button class="btn primary" data-click="${act}">${act === "b-cal" ? "Calibrate…" : "Verify…"}</button>` : ""}</div></div>`;
+  if (!r.printing && !r.homed) msg += ` <span class="warn-ink">Home all axes first.</span>`;
+  const btn = r.printing ? "" : !r.homed ? `<button class="btn primary" id="b-home" title="G28: home all axes, as your printer's homing does">Home all axes…</button>`
+    : act ? `<button class="btn primary" data-click="${act}">${act === "b-cal" ? "Calibrate…" : "Verify…"}</button>` : "";
+  return `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div>${msg}</div>${btn}</div></div>`;
 }
 function viewOverview() {
   const p = pc();
@@ -1410,6 +1431,17 @@ function issueUrl(data, n) {
   q.set("console", kh ? `${n}: motor harmonics ${pct(kh.change)}${kh.ci && kh.ci[0] != null ? ` (95 % ${pctRange(kh.ci[0], kh.ci[1])})` : ""}, ${kh.lo}-${kh.hi} mm/s, per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? `; all vibration ${pct(kb.change)}` : ""}` : "");
   return `${REPO}/issues/new?${q}`;
 }
+// "How to read this": what the numbers are, next to the charts (tester
+// feedback: µm of what, why random pairs, input shaper)
+function verifyHelp(an) {
+  return `<details class="card explain" style="margin-bottom:12px"><summary><b>How to read this report</b></summary>
+  <ul class="small">
+    <li><b>µm = how far the toolhead shakes</b> along the motor's direction, measured by the accelerometer during the steady part of each test move. For each motor harmonic (H1, H2, H4, H8 of the electrical cycle) the plugin finds the sine amplitude of the motion (peak, not RMS) and adds the harmonics up (root of the sum of squares). The number is averaged over both directions and the repeats. It is <i>not</i> the correction the plugin applies (that is in the calibration report, <i>Correction profile</i>).</li>
+    <li><b>Motor vibration removed</b> compares the two curves on the left averaged over the whole speed range (the shaded area, speed on a log axis); <b>Per speed</b> gives the weakest and best speed. <b>All vibration</b> is the RMS of everything the accelerometer sees ≥20 Hz, frame resonances included: the plugin can only remove the motor's own part, so it falls less.</li>
+    <li><b>${esc(an[0])} / ${esc(an[1])} in random order:</b> each speed is measured with the correction off and on, back to back, in a random order. If off always came first, anything that changes while the printer runs (motors and belts warming up, vibration from the previous move) would look like an effect of the correction. The repeats give the 95 % intervals (whiskers); a faded bar has an interval that includes zero.</li>
+    <li><b>Input shaper:</b> the correction is added after the input shaper, to the motor position the shaper already produced, so both work together; calibrate the input shaper first. The test moves here are steady cruises where the shaper does not change the motion. A controlled print / ringing test with the shaper and the correction on and off has not been done yet.</li>
+  </ul></details>`;
+}
 function viewVerify(data, n) {
   const s = verSummary(data)[n], an = armNames(data);
   let h = `<div class="tiles" style="margin-bottom:12px">`;
@@ -1425,14 +1457,17 @@ function viewVerify(data, n) {
   h += `</div>`;
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
+  h += verifyHelp(an);
   const cats = s.disp_harm.cells.map(c => String(c.speed));
-  const bar = (metric, color, label) => ({ name: label, color, values: s[metric].cells.map(c => ({
-    y: c.change == null ? null : 100 * c.change, lo: Number.isFinite(c.ci?.[0]) ? 100 * c.ci[0] : null, hi: Number.isFinite(c.ci?.[1]) ? 100 * c.ci[1] : null,
-    tip: `<b>${c.speed} mm/s · ${label}</b><br>${fmt(c.off_um)} → ${fmt(c.on_um)} µm<br>${pct(c.change)} (95 % CI ${pct(c.ci[0])} … ${pct(c.ci[1])})` })) });
+  const bar = (metric, color, label) => ({ name: label, color, values: s[metric].cells.map(c => {
+    const lo = Number.isFinite(c.ci?.[0]) ? 100 * c.ci[0] : null, hi = Number.isFinite(c.ci?.[1]) ? 100 * c.ci[1] : null;
+    const unsure = lo != null && hi != null && lo <= 0 && hi >= 0;
+    return { y: c.change == null ? null : 100 * c.change, lo, hi, faded: unsure,
+      tip: `<b>${c.speed} mm/s · ${label}</b><br>${fmt(c.off_um)} → ${fmt(c.on_um)} µm<br>${pct(c.change)} (95 % CI ${lo == null ? "not available (one repeat)" : `${pct(c.ci[0])} … ${pct(c.ci[1])}`})${unsure ? "<br><i>interval includes zero: the repeats do not show which state was lower here</i>" : ""}` }; }) });
   h += `<div class="grid2">
     <div class="card"><h3>Motor harmonics, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">vibration at the motor's own frequencies · shaded = removed</div>${onOffChart(s, "disp_harm", 230, an)}</div>
     <div class="card"><h3>Change, ${esc(an[1])} vs ${esc(an[0])}</h3>
-      <div class="sub">lower is better · whiskers = 95 % confidence</div>
+      <div class="sub">lower is better · whiskers = 95 % confidence · faded = interval includes zero, direction uncertain</div>
       ${legend([{ label: "motor harmonics", color: "var(--s1)", sq: true },
                 { label: "all vibration ≥20 Hz", color: "var(--s3)", sq: true }])}
       ${chart({ type: "bars", categories: cats,
@@ -1460,8 +1495,15 @@ function viewVerify(data, n) {
     for (let i = 0; i < nb; i += step) { idx.push(i); cols.push(fc[i] >= 1000 ? (fc[i] / 1000).toFixed(1) + "k" : fc[i].toFixed(0)); }
     const pool = (arr, i) => { const xs = arr.slice(i, i + step).filter(x => x != null); return xs.length ? rms(xs) : null; };
     const rowsL = sp.speeds.map(String).reverse();
+    // #19: rows on a log speed axis, edges at the geometric midpoints, so
+    // each harmonic guide is a straight line
+    const sv = sp.speeds, mids = sv.slice(1).map((x, i) => Math.sqrt(x * sv[i]));
+    const yEdges = sv.length > 1 ? [sv[0] * sv[0] / mids[0], ...mids, sv[sv.length - 1] ** 2 / mids[mids.length - 1]].reverse()
+      : [sv[0] * 1.2, sv[0] / 1.2];
+    const vlo = yEdges[yEdges.length - 1], vhi = yEdges[0];
+    const guides = (sp.harmonics || []).map(hh => [[hh * vlo / per, vlo], [hh * vhi / per, vhi]]);
     h += `<div class="card"><h3>On vs off by frequency</h3><div class="sub">change in dB per speed and frequency · blue = quieter with phase correction · grey = too small to matter</div>
-      ${chart({ type: "heat", rows: rowsL, cols, left: 44, xLabel: "frequency [Hz] (log)", height: 30 + rowsL.length * 24 + 38, cell: (ri, ci) => {
+      ${chart({ type: "heat", rows: rowsL, cols, left: 44, xLabel: "frequency [Hz] (log) · lines = motor harmonics", height: 30 + rowsL.length * 24 + 38, yEdges, xRange: [edges[0], edges[edges.length - 1]], guides, cell: (ri, ci) => {
         const si = sp.speeds.length - 1 - ri, i = idx[ci];
         const a = pool(spOff[si], i), b = pool(spOn[si], i);
         if (a == null || b == null || a <= 0 || b <= 0) return null;
@@ -1497,6 +1539,13 @@ function bindView() {
       gcode("PHASE_CORRECTION_RESTORE");
   };
   document.querySelectorAll("[data-click]").forEach(b => b.onclick = () => document.getElementById(b.dataset.click).click());
+  const hb = document.getElementById("b-home");
+  if (hb) hb.onclick = async () => {
+    if (await confirmRun("Home all axes?", "Sends <b>G28</b>: the printer homes X, Y and Z the way its own homing does (your homing macros and probe included). Make sure nothing is in the way of the toolhead and the bed.", null, "Home") && stillOk(true)) {
+      hb.disabled = true;
+      await gcode("G28");
+    }
+  };
   const ex = document.getElementById("err-x");
   if (ex) ex.onclick = e => { e.preventDefault(); S.cmdError = null; render(); };
   const sel = document.getElementById("rep-sel");
