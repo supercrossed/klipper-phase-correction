@@ -1944,9 +1944,10 @@ function bindHistory() {
 // Send. Paths, URLs and IP addresses are removed from the JSON reports.
 // The receiving service (relay/ in the repository) keeps a private report for
 // the developer only; a public one is published on GitHub after a review.
-// empty until the project runs the service: never point it at a domain the
-// project does not own (whoever registers it would receive the reports)
-const REPORT_API = "";
+// the project's relay (relay/ in the repository, Cloudflare account of the
+// maintainer); empty turns sending off. Never point it at an address the
+// project does not own: whoever holds it would receive the reports.
+const REPORT_API = "https://pc-reports.phasecorrection.workers.dev/v1";
 const REPORT_MAX = 20e6;            // bytes of the ZIP (GitHub takes 25 MB)
 const REPORT_TEXT_MAX = 4000;
 const REPORT_SENT = "pc-sent-reports";

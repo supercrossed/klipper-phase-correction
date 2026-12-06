@@ -53,7 +53,8 @@ a text editor or the panel, never run anything from a report.
 6. In the private repository: copy [publish.yml](publish.yml) to
    `.github/workflows/`, add the variable `RELAY_URL` (the address) and the
    secret `RELAY_ADMIN_TOKEN` (the `ADMIN_TOKEN`).
-7. Set `REPORT_API` in `web/index.html` to `<address>/v1`. Until then the
+7. Set `REPORT_API` in `web/index.html` to `<address>/v1` (the project's
+   relay: `https://pc-reports.phasecorrection.workers.dev/v1`). Empty, the
    panel only saves the ZIP.
 
 The token expires after at most a year: create a new one and repeat

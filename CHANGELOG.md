@@ -21,7 +21,8 @@
   are never included. `relay/` holds an optional Cloudflare Worker (free
   plan, no domain) that receives reports without a GitHub account, keeps
   them private for the developer or publishes them on GitHub after a
-  review, at the sender's choice; sending stays off until it runs.
+  review, at the sender's choice. It runs at
+  `pc-reports.phasecorrection.workers.dev`.
 * **Shared reports hold no paths or host names.** Shake&Tune manifests
   name the recordings by file name (they had the full path with the home
   directory), Wobblescope manifests no longer keep the server URL, and the
