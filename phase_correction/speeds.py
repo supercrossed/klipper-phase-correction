@@ -8,7 +8,10 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
 CAL_FE = (25, 37.5, 50, 65, 80, 100, 125, 150, 187.5, 225, 275, 350)
-VER_FE = (25, 37.5, 50, 80, 125, 175, 250, 350)
+# 12.5 and 17.5: the held / extrapolated region below the lowest
+# calibration speed (H1 there is often below the accelerometer's noise:
+# the verification says so)
+VER_FE = (12.5, 17.5, 25, 37.5, 50, 80, 125, 175, 250, 350)
 MAX_SPEEDS = 15        # one table slot is kept for the taper point
 
 

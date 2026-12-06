@@ -44,6 +44,10 @@ SWEEP_TOP = 3             # largest residuals listed per motor
 # reference mean, by more than WORSE_MIN_UM and 2 standard errors
 WORSE_RATIO = 1.3
 WORSE_MIN_UM = 0.2
+# a harmonic is readable where the reference arm is above NOISE_SNR x the
+# lock-in noise between the harmonics (orders 1.5, 2.5, ...), as
+# displacement at the harmonic's frequency
+NOISE_SNR = 2.0
 ZERO_MAG = 1e-5        # rad, "zero" arm: wrapper attached, no correction
 
 
@@ -444,6 +448,11 @@ class Verification(Runner):
                                 "stepper": name, "rep": rep, "speed": v,
                                 "dir": sgn, "arm": arm,
                                 "disp_h": dh,
+                                # the lock-in noise between the harmonics
+                                # as displacement at each harmonic
+                                "noise_h": {h: round(displacement_um(
+                                    nz, h, v, m.period), 4)
+                                    for h in hs if m.measurable(h, v)},
                                 # complex lock-in (acceleration, leader's
                                 # angle): tells a changed motor error from
                                 # a changed mechanical response afterwards
@@ -549,6 +558,22 @@ class Verification(Runner):
                                  % (c["speed"], c["off_um"], c["on_um"],
                                     pct(c["change"]), pct(c["ci"][0]),
                                     pct(c["ci"][1])))
+        unread = {}
+        for name in self.leaders:
+            speeds = [v for v, _ in plans[name]]
+            u = unreadable(rows, name, speeds, list(pc.harmonics), ref)
+            if not u:
+                continue
+            unread[name] = u
+            byh = {}
+            for c in u:
+                byh.setdefault(c["h"], []).append(c["speed"])
+            lines.append(
+                "%s: below the accelerometer's noise, these readings say "
+                "little either way: %s" % (
+                    self.motors[name].label, "; ".join(
+                        "H%d at %s mm/s" % (h, ", ".join("%g" % v for v in vs))
+                        for h, vs in sorted(byh.items()))))
         worse = {}
         for name in self.leaders:
             speeds = [v for v, _ in plans[name]]
@@ -628,6 +653,7 @@ class Verification(Runner):
                 "repeats": self.repeats, "arms": arms, "reference": ref,
                 "sweep": sweep or None,
                 "worse": worse or None,
+                "unreadable": unread or None,
                 "by_arm": by_arm})
             lines.append("report %s (+ .png)" % path)
         except self.printer.command_error as e:
@@ -671,6 +697,39 @@ def table_knots(tables):
                 if p[1] > 0:
                     out.add(round(float(p[0]), 2))
     return sorted(out)
+
+
+def cell_values(rows, name, v, h, arms, key="disp_h"):
+    """{arm: [um]} of one speed and harmonic over repeats and directions
+    (key "noise_h": the noise; missing in reports before 0.13.1)."""
+    vals = {}
+    for r in rows:
+        if r["stepper"] != name or r["speed"] != v or \
+                r["arm"] not in arms or h in r.get("out_of_band", ()):
+            continue
+        d = r.get(key) or {}
+        x = d.get(h, d.get(str(h)))
+        if x is not None:
+            vals.setdefault(r["arm"], []).append(float(x))
+    return vals
+
+
+def unreadable(rows, name, speeds, hs, ref):
+    """(speed, harmonic) cells where the reference arm is below NOISE_SNR
+    x the noise: there neither an improvement nor a worsening is real."""
+    out = []
+    for v in speeds:
+        for h in hs:
+            noise = [x for xs in cell_values(rows, name, v, h, (ref,),
+                                             "noise_h").values() for x in xs]
+            a = cell_values(rows, name, v, h, (ref,)).get(ref, [])
+            if not noise or not a:
+                continue
+            nm, am = sum(noise) / len(noise), sum(a) / len(a)
+            if am < NOISE_SNR * nm:
+                out.append({"speed": v, "h": h, "ref_um": round(am, 3),
+                            "noise_um": round(nm, 3)})
+    return out
 
 
 def worse_harmonics(rows, name, speeds, hs, ref, arm):

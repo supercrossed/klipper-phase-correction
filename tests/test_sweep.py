@@ -97,6 +97,23 @@ class Sweep(unittest.TestCase):
         self.assertEqual(verify.worse_harmonics(rows, "a", [20.0], [1, 2],
                                                 "off", "on"), [])
 
+    def test_unreadable_cells(self):
+        # H1 at 10 mm/s under the lock-in noise, H2 well above it
+        rows = []
+        for arm in ("off", "on"):
+            for i in range(4):
+                rows.append({"stepper": "a", "arm": arm, "speed": 10.0,
+                             "dir": 1 if i % 2 else -1, "out_of_band": [],
+                             "disp_h": {1: 2.0 + i, 2: 3.0},
+                             "noise_h": {1: 3.0, 2: 0.2}})
+        u = verify.unreadable(rows, "a", [10.0], [1, 2], "off")
+        self.assertEqual([(c["speed"], c["h"]) for c in u], [(10.0, 1)])
+        # reports before 0.13.1 have no noise: nothing flagged
+        for r in rows:
+            del r["noise_h"]
+        self.assertEqual(verify.unreadable(rows, "a", [10.0], [1, 2], "off"),
+                         [])
+
 
 if __name__ == "__main__":
     unittest.main()

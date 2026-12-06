@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **Verification checks the speeds below the calibration.** The default
+  speeds now start at 12.5 Hz electrical (10 and 14 mm/s at a 0.8 mm
+  period), where the correction uses values held from the lowest
+  calibration speed and nothing was measured until now. Each reading
+  also keeps the accelerometer's noise at that harmonic (`noise_h`); a
+  harmonic below twice the noise is listed in the console and in the
+  report (`unreadable`) instead of passing as an improvement or a
+  worsening.
 * **Note on profiles from before 0.13 with H1/H2 starting at zero.** Such
   tables leave the largest motor error uncorrected below 30-40 mm/s (0.13
   holds the lowest value instead). The note says which harmonics and from

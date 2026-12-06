@@ -358,9 +358,14 @@ An independent measurement: new runs in randomised, interleaved ON/OFF
 order; no value from the calibration report is reused.
 
 * Every speed and direction runs with the correction ON and OFF.
-* `REPEATS` 2–10, default 3. `SPEEDS` default: 8 points over 25–350 Hz
-  (20, 30, 40, 64, 100, 140, 200, 280 mm/s at a 0.8 mm period). About
-  3–4 min per motor.
+* `REPEATS` 2–10, default 3. `SPEEDS` default: 10 points over 12.5–350 Hz
+  (10, 14, 20, 30, 40, 64, 100, 140, 200, 280 mm/s at a 0.8 mm period).
+  The two lowest are below the calibration speeds, where the correction
+  uses held values. About 4–5 min per motor.
+* A harmonic whose reading (correction off) is below twice the
+  accelerometer's noise at that speed is listed as such: there neither an
+  improvement nor a worsening is real. This happens mostly for H1 at
+  10–20 mm/s, where its frequency is 12–25 Hz.
 * Every verified motor needs a loaded calibration that matches its driver
   setup (use `STEPPER=` to verify only one).
 
