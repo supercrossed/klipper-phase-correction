@@ -68,8 +68,20 @@ ps_sin(double x)
     if (!isfinite(x))
         return 0.;
     double u = x * (PS_LUT_SIZE / PS_2PI);
-    double f = floor(u);
-    int i = (int)(f - PS_LUT_SIZE * floor(f / PS_LUT_SIZE));
+    int i;
+    double f;
+    if (fabs(u) < 4.e18) {
+        // floor() without libm (a call per use on x86-64 and 32-bit ARM
+        // with the default flags); the same values as the branch below
+        long long iu = (long long)u;
+        if ((double)iu > u)
+            iu--;
+        f = (double)iu;
+        i = (int)(iu & (PS_LUT_SIZE - 1));
+    } else {
+        f = floor(u);
+        i = (int)(f - PS_LUT_SIZE * floor(f / PS_LUT_SIZE));
+    }
     double fr = u - f;
     return ps_sin_lut[i] + fr * (ps_sin_lut[i + 1] - ps_sin_lut[i]);
 }
@@ -119,6 +131,9 @@ ps_shift(struct phase_sk *ps, double pos, double v)
     double av = fabs(v);
     // zero at standstill and below vmin, whatever the configuration
     if (!(av > ps->vmin) || !isfinite(av))
+        return 0.;
+    // faded out (travel): no table lookups, the same zero as below
+    if (ps->vfade1 > ps->vfade0 && av >= ps->vfade1)
         return 0.;
     double gain = 1.;
     if (ps->vfull > ps->vmin)
