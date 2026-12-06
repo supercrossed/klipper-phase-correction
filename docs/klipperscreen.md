@@ -53,3 +53,18 @@ each dialog's text as one block: in the result pop-up the results of all
 motors (or the error) come last, after the report name; each step of the
 first calibration guide is one paragraph. Mainsail and Fluidd show the
 same text.
+
+### The pop-up does not close
+
+If neither *Close* nor the × closes a pop-up (the plugin's or any other)
+and KlipperScreen's log shows `prompt_end` without a following
+`Removing Dialog`, restart KlipperScreen (Mainsail: Power menu → Service
+Control → KlipperScreen → Restart).
+
+The cause is in KlipperScreen, not in the plugin. An update through
+Moonraker's update manager that restarts Klipper (a plugin update does)
+can close KlipperScreen's *Updating* dialog before its *Finish* button is
+pressed. KlipperScreen then stays in its "updating" state, and in that
+state it does not remove any dialog. After an update shown on
+KlipperScreen, press *Finish*, or restart KlipperScreen if the dialog
+has already gone.
