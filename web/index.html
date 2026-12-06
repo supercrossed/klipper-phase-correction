@@ -510,7 +510,7 @@ async function loadReport(name) {
 // hand-edited or foreign report must not bring markup into the panel
 const NUM_KEYS = new Set(["speed", "h", "dir", "rep", "v", "repeats", "period_mm", "disp_um", "resid_um", "off_um", "on_um", "change"]);
 function numbers(x, key) {
-  if (Array.isArray(x)) return x.map(v => numbers(v, key === "speeds" ? "speed" : key));
+  if (Array.isArray(x)) return x.map(v => numbers(v, key === "speeds" ? "speed" : key === "harmonics" ? "h" : key));
   if (x && typeof x === "object") { for (const k of Object.keys(x)) x[k] = numbers(x[k], k); return x; }
   return NUM_KEYS.has(key) && x != null ? Number(x) : x;
 }

@@ -353,9 +353,14 @@ class OffsetChange(unittest.TestCase):
         self.assertIsNone(groups.offset_effect(
             _tabs({2: [(30, 0.0, 0.0)]}), _tabs({2: [(30, 0.0, 0.0)]}), 1,
             0.0, 0.1))
-        self.assertIsNone(groups.offset_effect(
+        # a point only the member has moves whole (audit: a harmonic or
+        # speed only the member corrects was skipped)
+        self.assertAlmostEqual(groups.offset_effect(
             _tabs({2: [(30, 0.01, 0.0)]}), _tabs({2: [(40, 0.01, 0.0)]}), 1,
-            0.0, 0.1))
+            0.0, 0.1), 2.0 * math.sin(0.1), places=9)
+        self.assertAlmostEqual(groups.offset_effect(
+            _tabs({}), _tabs({4: [(40, 0.02, 0.3)]}), -1, 0.0, 0.35),
+            2.0 * math.sin(4 * 0.35 / 2.0), places=9)
 
     def test_verdict(self):
         v = groups.offset_verdict

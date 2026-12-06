@@ -236,7 +236,7 @@ class PhaseCorrection:
         for ev, cb in (("homing:home_rails_begin", self._home_rails_begin),
                        ("homing:homing_move_begin", self._homing_move_begin),
                        ("homing:homing_move_end", self._homing_move_end),
-                       ("homing:home_rails_end", self._homing_reset),
+                       ("homing:home_rails_end", self._home_rails_end),
                        ("gcode:command_error", self._homing_reset)):
             self.printer.register_event_handler(ev, cb)
         for ev in ("klippy:shutdown", "klippy:disconnect"):
@@ -622,6 +622,18 @@ class PhaseCorrection:
     def _homing_move_end(self, hmove):
         self.homing_moves = max(0, self.homing_moves - 1)
 
+    def _home_rails_end(self, *args):
+        # the homing gave the motors their angle references (after a power
+        # cycle the first ones): weigh an AWD pair's angle offset against
+        # its tables now, still muted at a standstill - not only after
+        # the print (the watch skips prints)
+        try:
+            if self.store.has() and not self.broken:
+                self._check_and_report()
+        except Exception:
+            logging.exception("phase_correction: check after homing")
+        self._homing_reset()
+
     def _homing_reset(self, *args):
         # home_rails_end (Kalico main: also after a failure) and every
         # command error (a failed homing on older Kalico / Klipper)
@@ -662,6 +674,10 @@ class PhaseCorrection:
                 # started): switch only at a standstill, no yield from here
                 if not self.at_standstill(self.reactor.monotonic()):
                     return self.reactor.monotonic() + 0.5
+                if self.user_choice is not None:
+                    # switched by hand while the reads yielded
+                    self._start_watch()
+                    return self.reactor.NEVER
             self.check_profile()
             if self.profile_problems and eventtime < self.auto_deadline:
                 # a startup [delayed_gcode] may still be setting the
@@ -718,36 +734,40 @@ class PhaseCorrection:
                 return self.reactor.NEVER
             if not self.store.has() or not self.at_standstill(eventtime):
                 return eventtime + WATCH_S
-            before = dict(self.profile_problems)
-            notes_before = dict(self.profile_notes)
-            self.check_profile()      # no yield: still at the standstill
-            new_notes = {n: d for n, d in self.profile_notes.items()
-                         if notes_before.get(n) is None}
-            if new_notes and self.enabled:
-                msg = "phase_correction: %s" % "; ".join(
-                    "%s: %s" % (n, ", ".join(d)) for n, d in new_notes.items())
-                logging.info(msg)
-                self._respond(msg)
-            if self.profile_problems != before and self.enabled:
-                gone = sorted(set(self.profile_problems) - set(before))
-                back = sorted(set(before) - set(self.profile_problems))
-                parts = []
-                if gone:
-                    parts.append("correction off for %s (%s)" % (
-                        ", ".join(gone), "; ".join(
-                            ", ".join(self.profile_problems[n])
-                            for n in gone)))
-                if back:
-                    parts.append("setup matches the profile again for %s"
-                                 % ", ".join(back))
-                if parts:
-                    msg = ("phase_correction: driver setup changed - %s"
-                           % "; ".join(parts))
-                    logging.warning(msg)
-                    self._respond(msg)
+            self._check_and_report()
         except Exception:
             logging.exception("phase_correction: profile watch failed")
         return eventtime + WATCH_S
+
+    def _check_and_report(self):
+        """check_profile() and say what changed (no yield)."""
+        before = dict(self.profile_problems)
+        notes_before = dict(self.profile_notes)
+        self.check_profile()      # no yield: still at the standstill
+        new_notes = {n: d for n, d in self.profile_notes.items()
+                     if notes_before.get(n) is None}
+        if new_notes and self.enabled:
+            msg = "phase_correction: %s" % "; ".join(
+                "%s: %s" % (n, ", ".join(d)) for n, d in new_notes.items())
+            logging.info(msg)
+            self._respond(msg)
+        if self.profile_problems != before and self.enabled:
+            gone = sorted(set(self.profile_problems) - set(before))
+            back = sorted(set(before) - set(self.profile_problems))
+            parts = []
+            if gone:
+                parts.append("correction off for %s (%s)" % (
+                    ", ".join(gone), "; ".join(
+                        ", ".join(self.profile_problems[n])
+                        for n in gone)))
+            if back:
+                parts.append("setup matches the profile again for %s"
+                             % ", ".join(back))
+            if parts:
+                msg = ("phase_correction: driver setup changed - %s"
+                       % "; ".join(parts))
+                logging.warning(msg)
+                self._respond(msg)
 
     # reconcile -------------------------------------------------------------
     def admitted(self, name):
@@ -967,6 +987,7 @@ class PhaseCorrection:
     def save_profile(self, extra=None):
         data = profiles.build(self.names, self.harmonics, self.store.tables,
                               self.store.provenance, extra)
+        profiles.keep_left_out(data, self.profile, self._profile_ids)
         try:
             # the profile it replaces stays as profile.prev.json
             profiles.backup_previous(self.profile_path, data)
@@ -1302,6 +1323,12 @@ class PhaseCorrection:
             back = gcmd.get_int("FROM", 3, minval=0,
                                 maxval=prompt.GUIDE_STEPS - 1)
             gcmd.respond_raw("// action:prompt_end")
+            # a pop-up opened before a print started can still be
+            # confirmed: never home through a part
+            if self.is_printing() or self.progress is not None or \
+                    self.background is not None:
+                raise gcmd.error("not homing: a print or a measurement "
+                                 "is running")
             gcode.run_script_from_command("G28")
             show(prompt.guide_messages(back, self.guide_plan(),
                                        self.guide_ready()))

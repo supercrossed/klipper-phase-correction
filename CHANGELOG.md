@@ -22,6 +22,45 @@
   measuring other tables. The status now also carries
   `tables_id_profile`, the identity over all the harmonics the profile was
   made with, and the panel accepts either.
+* **A save keeps the tables of harmonics the config leaves out.** Under the
+  new default the first `CALIBRATE STEPPER=…` or `SAVE` wrote the profile
+  without H8 for every motor; setting `harmonics: 1, 2, 4, 8` back then
+  needed a new calibration. Motors whose tables did not change keep them.
+
+Fixes from the pre-release audit:
+
+* **AWD pairs: the angle offset is checked at the end of every homing**,
+  still muted. After a power cycle the drivers' angles are known only
+  once the motors run, and the check ran again only at a standstill
+  outside a print, so a first print straight after a power cycle could
+  run a pair whose offset had moved beyond the limit.
+* **A motor group is corrected as a whole also when one member loses its
+  angle reference** (a driver reset, a reversed driver): the partner no
+  longer runs alone with its share (with joint tables the split between
+  partners is weakly determined, a lone share could add error).
+* **AWD offset check:** a harmonic or speed only one partner corrects now
+  counts (it was skipped, so a change could be weighed too small).
+* **Profiles: a table that changes too fast with speed is refused**
+  (more than 0.1 rad per mm/s summed over the harmonics; real
+  calibrations stay below 0.025). While the toolhead accelerates such a
+  table moves the shift faster than the motor, as a hand-made table with
+  two speeds 0.01 mm/s apart could.
+* **Startup:** a `PHASE_CORRECTION_DISABLE` / `ENABLE` given while the
+  plugin read the drivers at startup could be overridden by the saved
+  profile's enable.
+* **First calibration guide:** its *Home* button refuses while a print or
+  a measurement runs (a pop-up opened before a print could still be
+  confirmed).
+* **Wobblescope comparison:** a valid `MIN_SPEED` / `MAX_SPEED` /
+  `SPEED_INCREMENT` combination could stop Klipper with an internal error
+  in the time estimate (counted from 2 mm/s instead of `MIN_SPEED`); a
+  print started during the comparison is no longer paused to switch the
+  correction back at the end. Without Python's `zstandard` the `zstd`
+  fallback reads at most the size limit instead of unpacking a whole
+  download into memory.
+* Panel: report harmonics are read as numbers like the speeds.
+* Offline platform test: every run must decode steps (an empty corrected
+  stream could hide behind the other runs of `home` / `res`).
 
 ## 0.13.0-beta.8 (2026-12-06)
 

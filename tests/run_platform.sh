@@ -143,6 +143,11 @@ for t in tests:
     if t in PER_RUN_ONLY:
         n_steps = 0
         for n in runs:
+            if not sum(len(lst) for lst in full[n].values()):
+                # every run must decode: an empty corrected stream must
+                # not hide behind the steps of the others
+                print("FAIL %s %s: no steps decoded" % (t, n))
+                bad += 1
             for pin, lst in sorted(full[n].items()):
                 n_steps += len(lst)
                 lo, _ = steps.min_intervals(lst)

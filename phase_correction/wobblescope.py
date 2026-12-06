@@ -72,7 +72,8 @@ def run_seconds(params, angular_step):
          "SPEED_INCREMENT": params["SPEED_INCREMENT"],
          "SIZE": params["SIZE"], "ACCEL": params["ACCEL"]}
     directions = 2 if not angular_step else int(round(180.0 / angular_step))
-    return shaketune.run_seconds(p) * directions / 2.0
+    return shaketune.run_seconds(
+        p, lo=params.get("MIN_SPEED")) * directions / 2.0
 
 
 def compare_args(runs, out, period, chip, title, harmonics=None):
@@ -323,7 +324,10 @@ class WobblescopeComparison:
         except WobblescopeError as e:      # a G-code error, not "internal"
             raise self.gcmd.error(str(e))
         self.order = shaketune.arms(self.pairs, self.warmup)
-        self.one = run_seconds(self.params, self.angular)
+        try:
+            self.one = run_seconds(self.params, self.angular)
+        except ValueError as e:            # a G-code error, not "internal"
+            raise self.gcmd.error(str(e))
         self.info("Wobblescope comparison: runs %s, about %.0f min each, "
                   "%.0f min in all (chip %s%s, %s)" % (
                       " ".join(self.order), self.one / 60.0,
@@ -509,6 +513,14 @@ class WobblescopeComparison:
         self.pc.set_progress()
         mutex = getattr(self.gcode, "get_mutex", None)
         with (mutex() if mutex else _NoLock()):
+            if self.pc.is_printing():
+                # a print started meanwhile: switching would stop it for
+                # a flush; leave the state and say so
+                self.say("phase correction left %s (a print is running); "
+                         "it was %s before the comparison" % (
+                             "on" if self.pc.enabled else "off",
+                             "on" if self.was_enabled else "off"))
+                return
             self.pc.set_enabled(self.was_enabled)
 
     def done(self, error, stopped, report):

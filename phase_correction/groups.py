@@ -173,17 +173,17 @@ def offset_effect(lead, member, rel, offset, change):
     relation and the offset at the calibration; change: rad.  The member's
     part turns by h * change in the leader's angle, which moves
     2 mag sin(h change / 2) of it whatever the frame.  -> rms of that over
-    directions, harmonics and the speeds both tables have, divided by the
-    rms of the pair's correction (leader + member, in the leader's angle);
-    None without common speeds or without a correction."""
+    directions, harmonics and the member's speeds (a point the leader lacks
+    counts with no leader part: a harmonic only the member corrects moves
+    whole), divided by the rms of the pair's correction (leader + member,
+    in the leader's angle); None without a correction."""
     num = den = 0.0
     for d, t in member.items():
         for h, pts in t.items():
             at = {round(v, 6): (m, p) for v, m, p in lead.get(d, {}).get(h, [])}
             for v, m, p in pts:
-                lp = at.get(round(v, 6))
-                if lp is None:
-                    continue
+                # the leader without this point: no part of its own
+                lp = at.get(round(v, 6), (0.0, 0.0))
                 # the member's term as sin(h * angle_leader + phase')
                 pm = p + h * offset if rel > 0 else math.pi - h * offset - p
                 c = cmath.rect(lp[0], lp[1]) + cmath.rect(m, pm)

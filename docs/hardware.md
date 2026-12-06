@@ -183,8 +183,9 @@ again (a power cycle resets its microstep counter) or a motor moves on its
 own. Without [motors_sync](https://github.com/MRX8024/motors-sync) the
 angle after a power cycle is usually the same every time, but it can
 differ from the one of a session that was not power cycled (#7: 2
-microsteps at 32). At startup and while the printer stands still the plugin
-weighs a change against the tables: the part of the pair's correction it
+microsteps at 32). At startup, at the end of every homing (still muted, so
+also before the first print after a power cycle) and while the printer
+stands still the plugin weighs a change against the tables: the part of the pair's correction it
 moves. Up to 20 % the correction stays on with a note (console, status
 `profile_notes`, the panel's Overview); above that the pair is switched off
 as a mismatch. Either way: recalibrate in the state the printer normally

@@ -13,6 +13,12 @@ import time
 PROFILE_VERSION = 2     # the profile format since the first public release
 MAX_TOTAL_MAG = 0.195   # rad: 25 um at a 0.8 mm electrical period
 MONOTONIC_LIMIT = 0.9   # sum h*mag < 1 keeps the shifted angle monotonic
+# rad per mm/s: how fast the correction may change with speed (summed over
+# the harmonics).  While the toolhead accelerates, a steep table moves the
+# shift in time; far above any calibration (the steepest seen: 0.02, a
+# joint IDEX calibration), it keeps a hand-made or broken table from
+# shifting faster than the motor moves.
+MAX_SPEED_SLOPE = 0.1
 NSPD = 16               # speed points per table (C side: PS_NSPD)
 DIRS = ((1, "pos"), (0, "neg"))
 
@@ -92,6 +98,24 @@ def check_limits(tables, harmonics, where=""):
                 "%s: correction too large (sum mag %.3f rad > %.3f or sum "
                 "h*mag %.3f > %.2f)" % (where, total, MAX_TOTAL_MAG, mono,
                                        MONOTONIC_LIMIT))
+        slope = sum(speed_slope(tables[d][h]) for h in harmonics)
+        if slope > MAX_SPEED_SLOPE:
+            raise ProfileError(
+                "%s: correction changes too fast with speed (%.3f rad per "
+                "mm/s > %.2f) - speeds too close together or a broken "
+                "table" % (where, slope, MAX_SPEED_SLOPE))
+
+
+def speed_slope(pts):
+    """Largest change of one harmonic's correction per mm/s between two
+    neighbouring speeds, as phase_sk.c interpolates (magnitude and phase
+    linearly; pts continuous): |dmag| + mag * |dphase|, rad per mm/s."""
+    out = 0.0
+    for (v0, m0, p0), (v1, m1, p1) in zip(pts, pts[1:]):
+        if v1 > v0:
+            out = max(out, (abs(m1 - m0) + max(m0, m1) * abs(p1 - p0))
+                      / (v1 - v0))
+    return out
 
 
 def has_tables(tables):
@@ -327,6 +351,39 @@ def profile_tables_ids(data, names, harmonics):
         if full is not None:
             out[n] = full
     return out
+
+
+def keep_left_out(data, loaded, unchanged):
+    """A profile about to be written (data) gets back the tables of the
+    harmonics the config leaves out (e.g. H8 under `harmonics: 1, 2, 4`)
+    from the loaded profile, for the motors whose tables did not change
+    since it was loaded ('unchanged': tables_id_profile).  Without this the
+    first save after leaving a harmonic out would drop it for every motor,
+    and setting it back in the config would need a new calibration."""
+    if not unchanged or not isinstance(loaded, dict):
+        return data
+    ph = loaded.get("harmonics")
+    if not isinstance(ph, list):
+        return data
+    extra = [h for h in ph if isinstance(h, int) and h not in
+             data["harmonics"]]
+    src = loaded.get("steppers") or {}
+    kept = set()
+    for n in unchanged:
+        t = ((src.get(n) or {}).get("tables") or {})
+        dst = data["steppers"].get(n)
+        if dst is None or not isinstance(t, dict):
+            continue
+        for dn in ("pos", "neg"):
+            per = t.get(dn) or {}
+            for h in extra:
+                pts = per.get(str(h))
+                if pts:
+                    dst["tables"][dn][str(h)] = pts
+                    kept.add(h)
+    if kept:
+        data["harmonics"] = sorted(set(data["harmonics"]) | kept)
+    return data
 
 
 def previous_path(path):

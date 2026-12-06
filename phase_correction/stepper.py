@@ -314,8 +314,13 @@ class CorrectedStepper:
     def wanted(self, cur):
         if not self.pc.is_active(self.name):
             return False
-        if self.reference() is None:
-            return False
+        # a motor group as a whole: a member without its angle (driver
+        # reset, reversed) takes the others off too, a lone share of a
+        # joint split can add error
+        for m in self.pc.group_of(self.name):
+            st = self.pc.steppers.get(m)
+            if st is None or st.reference() is None:
+                return False
         tq = self.flib.itersolve_get_trapq(cur)
         return tq == self.pc.toolhead.get_trapq()
 

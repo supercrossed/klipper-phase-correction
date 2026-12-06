@@ -81,14 +81,16 @@ def check_steps(p, lo=None, gcmd=None):
     return n
 
 
-def run_seconds(p):
+def run_seconds(p, lo=None):
     """Estimated duration of one CREATE_VIBRATIONS_PROFILE: the moves of
     both motor directions plus the per-speed overhead measured on black2
-    (843 s for the defaults)."""
-    n = check_steps(p)
+    (843 s for the defaults).  lo: the lowest speed (Wobblescope's
+    MIN_SPEED), default Shake&Tune's."""
+    lo = MIN_SPEED if lo is None else lo
+    n = check_steps(p, lo=lo)
     motion = 0.0
     for i in range(n):
-        v = MIN_SPEED + i * p["SPEED_INCREMENT"]
+        v = lo + i * p["SPEED_INCREMENT"]
         strokes = 2 * (1 if v < 150 else (2 if v < 250 else 3))
         motion += strokes * stroke_s(v, p["SIZE"], p["ACCEL"])
     return 2.0 * motion + n * SPEED_OVERHEAD_S

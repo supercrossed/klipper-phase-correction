@@ -24,6 +24,15 @@ class Pure(unittest.TestCase):
         self.assertEqual(shaketune.arms(3, 0), ["off", "on", "on", "off",
                                                 "off", "on"])
 
+    def test_run_seconds_from_a_given_lowest_speed(self):
+        # Wobblescope MIN_SPEED=80 MAX_SPEED=100 SPEED_INCREMENT=0.2: 101
+        # speeds are fine, counting from 2 mm/s (491) raised ValueError
+        p = {"MAX_SPEED": 100.0, "SPEED_INCREMENT": 0.2, "SIZE": 60.0,
+             "ACCEL": 3000.0}
+        self.assertGreater(shaketune.run_seconds(p, lo=80.0), 0.0)
+        with self.assertRaises(ValueError):
+            shaketune.run_seconds(p)
+
     def test_run_seconds_defaults(self):
         # black2, 5. 12. 2026: 843-844 s per run with the defaults
         p = dict(shaketune.PARAMS)

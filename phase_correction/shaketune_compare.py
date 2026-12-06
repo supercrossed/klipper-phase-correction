@@ -64,6 +64,8 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
+import threading
 import zipfile
 
 import numpy as np
@@ -131,16 +133,29 @@ def zstd_decompress(raw, limit=MAX_UNPACKED):
         out = zstandard.ZstdDecompressor().stream_reader(
             io.BytesIO(raw)).read(limit + 1)
     except ImportError:
-        proc = subprocess.Popen(["zstd", "-dc"], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE)
-        try:
-            out, _ = proc.communicate(raw, timeout=120)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
-            raise ValueError("zstd: timeout")
-        if proc.returncode:
-            raise ValueError("zstd failed (exit %d)" % proc.returncode)
+        # from a file, the output read up to the limit: a small hostile
+        # frame must not unpack into the host's memory
+        with tempfile.NamedTemporaryFile(suffix=".zst") as f:
+            f.write(raw)
+            f.flush()
+            proc = subprocess.Popen(["zstd", "-dc", f.name],
+                                    stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE)
+            timer = threading.Timer(120.0, proc.kill)
+            timer.start()
+            try:
+                out = proc.stdout.read(limit + 1)
+                if len(out) > limit:
+                    proc.kill()          # more is not read: stop it
+                rc = proc.wait()
+            finally:
+                timer.cancel()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                proc.stdout.close()
+        if len(out) <= limit and rc:
+            raise ValueError("zstd failed or timed out (exit %d)" % rc)
     if len(out) > limit:
         raise ValueError("sample file larger than %d MB unpacked"
                          % (limit >> 20))

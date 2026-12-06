@@ -119,7 +119,7 @@ test coverage: [results](docs/results.md).
 </p>
 
 `PHASE_CORRECTION_CALIBRATE` runs one motor at a time through the bed centre at
-20–280 mm/s and measures the motor harmonics (H1, H2, H4, H8 of the electrical cycle) with
+20–280 mm/s and measures the motor harmonics (H1, H2, H4 of the electrical cycle; H8 optional) with
 the accelerometer. The result is a table per motor, direction, harmonic and speed. While
 printing, a small C helper attached to Klipper's step generator shifts each STEP pulse by
 the inverse of that error. With the correction disabled, the step output is bit-identical

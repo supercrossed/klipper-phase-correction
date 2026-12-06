@@ -245,6 +245,70 @@ class TablesId(unittest.TestCase):
         self.assertEqual(profiles.profile_tables_ids({}, ["stepper_x"],
                                                      [1, 2, 4]), {})
 
+class SpeedSlope(unittest.TestCase):
+    def tabs(self, pts):
+        t = profiles.empty_tables([1, 2])
+        t[0][1] = t[1][1] = pts
+        return t
+
+    def test_calibrated_tables_pass(self):
+        # 150 degrees between 78 and 97.5 mm/s at 0.03 rad (issue #7)
+        profiles.check_limits(self.tabs(
+            [(78.0, 0.03, 0.0), (97.5, 0.03, 2.6)]), [1, 2])
+
+    def test_steep_table_refused(self):
+        # half a turn within 0.01 mm/s: while accelerating the shift would
+        # run backwards faster than the motor moves (audit)
+        with self.assertRaises(profiles.ProfileError):
+            profiles.check_limits(self.tabs(
+                [(40.0, 0.04, 1.57), (40.01, 0.04, -1.57)]), [1, 2])
+        with self.assertRaises(profiles.ProfileError):
+            profiles.parse({"version": profiles.PROFILE_VERSION,
+                            "steppers": {"stepper_x": {"tables": {"pos": {
+                                "1": [[40, 0.0, 0], [40.1, 0.05, 0]]}}}}},
+                           ["stepper_x"], [1, 2])
+
+    def test_slope_of_one_harmonic(self):
+        self.assertAlmostEqual(profiles.speed_slope(
+            [(20.0, 0.01, 0.0), (30.0, 0.02, 1.0), (60.0, 0.02, 1.0)]),
+            (0.01 + 0.02 * 1.0) / 10.0)
+        self.assertEqual(profiles.speed_slope([(20.0, 0.01, 0.0)]), 0.0)
+
+
+class KeepLeftOut(unittest.TestCase):
+    def test_save_keeps_h8_of_unchanged_motors(self):
+        t8 = {d: {1: [(20.0, 0.01, 0.5)], 2: [], 4: [],
+                  8: [(20.0, 0.001, 0.2)]} for d in (0, 1)}
+        loaded = profiles.build(["stepper_x", "stepper_y"], [1, 2, 4, 8],
+                                {"stepper_x": t8, "stepper_y": t8}, {})
+        names = ["stepper_x", "stepper_y"]
+        unchanged = profiles.profile_tables_ids(loaded, names, [1, 2, 4])
+        self.assertEqual(sorted(unchanged), names)
+        # stepper_y recalibrated meanwhile: only stepper_x keeps its H8
+        del unchanged["stepper_y"]
+        parsed, _ = profiles.parse(loaded, names, [1, 2, 4])
+        new = profiles.build(names, [1, 2, 4], {
+            "stepper_x": parsed["stepper_x"]["tables"],
+            "stepper_y": profiles.empty_tables([1, 2, 4])}, {})
+        profiles.keep_left_out(new, loaded, unchanged)
+        self.assertEqual(new["harmonics"], [1, 2, 4, 8])
+        self.assertEqual(new["steppers"]["stepper_x"]["tables"]["pos"]["8"],
+                         [[20.0, 0.001, 0.2]])
+        self.assertNotIn("8", new["steppers"]["stepper_y"]["tables"]["pos"])
+        # read back with the config's harmonics: the same tables in use and
+        # the same profile identity as before the save
+        again = profiles.profile_tables_ids(new, names, [1, 2, 4])
+        self.assertEqual(again, {"stepper_x": profiles.tables_id(
+            t8, [1, 2, 4, 8])})
+
+    def test_nothing_to_keep(self):
+        data = profiles.build(["stepper_x"], [1, 2, 4],
+                              {"stepper_x": profiles.empty_tables([1, 2, 4])},
+                              {})
+        self.assertIs(profiles.keep_left_out(data, None, {}), data)
+        self.assertEqual(data["harmonics"], [1, 2, 4])
+
+
 class Previous(unittest.TestCase):
     def test_path(self):
         self.assertEqual(profiles.previous_path("/a/profile.json"),
