@@ -52,6 +52,7 @@ PHASE_CORRECTION_SHAKETUNE                 ; warm-up + OFF ON ON OFF, ~70 min
 | `WARMUP` | 1 | one run with the correction on first, not compared (motors and belts warm up most in the first minutes) |
 | `ESTIMATE` | 0 | 1: print the plan and the run time only |
 | `MAX_SPEED`, `SIZE`, `ACCEL`, `SPEED_INCREMENT`, `Z_HEIGHT`, `TRAVEL_SPEED` | 200, 100, 3000, 2, 20, 120 | passed to `CREATE_VIBRATIONS_PROFILE`, the same in every run |
+| `CHIP` | the accelerometer phase correction uses | passed as `ACCEL_CHIP`, Klipper section name, e.g. `CHIP="adxl345 toolhead"`. If the motors use different chips, Shake&Tune picks one per angle from `[resonance_tester]` unless `CHIP=` is given |
 
 One run with the defaults takes 14 min (black2). The command switches the
 correction itself, restores the state you had, and can be stopped between

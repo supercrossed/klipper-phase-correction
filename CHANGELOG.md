@@ -6,6 +6,13 @@
   `PHASE_CORRECTION_VERIFY SWEEP=1` (or `SWEEP=FROM:TO:STEP` with a motor
   speed range and step) with the speed count and estimated time; until now
   the sweep was a console command only.
+* **Fix: the Shake&Tune vibration test used the `[resonance_tester]`
+  accelerometer** instead of the one chosen for phase correction (panel
+  *Settings* or `accel_chip`) (#25). `PHASE_CORRECTION_SHAKETUNE` now passes
+  that chip to `CREATE_VIBRATIONS_PROFILE` as `ACCEL_CHIP`, or the one given
+  with `CHIP=` (as for Wobblescope). When the motors are measured with
+  different chips (a bed slinger), Shake&Tune still picks one per angle and
+  the console says so. The manifest records the chip of every run.
 
 ## 0.13.0 (2026-12-06)
 

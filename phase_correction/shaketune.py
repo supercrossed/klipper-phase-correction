@@ -169,6 +169,9 @@ class ShakeTuneComparison:
         self.params = {k: gcmd.get_float(k, v, above=0.0)
                        for k, v in PARAMS}
         check_steps(self.params, gcmd=gcmd)
+        # the accelerometer (issue #25): CHIP= as for Wobblescope, else
+        # the one phase correction measures with
+        self.chip = gcmd.get("CHIP", None) or None
         self.estimate_only = gcmd.get_int("ESTIMATE", 0, minval=0, maxval=1)
         self.session = time.strftime("%Y%m%d-%H%M%S")
 
@@ -198,6 +201,36 @@ class ShakeTuneComparison:
         folder = os.path.expanduser(str(sts.get("result_folder")
                                         or DEFAULT_RESULTS))
         self.folder = os.path.join(folder, "vibrations")
+        self.chip = self.pick_chip()
+
+    def pick_chip(self):
+        """The chip passed to Shake&Tune as ACCEL_CHIP, or None: then
+        Shake&Tune picks one per angle from [resonance_tester]."""
+        pc, g = self.pc, self.gcmd
+        known = list(getattr(pc, "_accel_chips", None) or [])
+        chip = self.chip
+        if chip is None:
+            chips = []
+            for v in pc.accel_status().values():
+                if v.get("chip") and v["chip"] not in chips:
+                    chips.append(v["chip"])
+            if len(chips) > 1:
+                self.info("the motors are measured with different "
+                          "accelerometers (%s): Shake&Tune picks one per "
+                          "angle from [resonance_tester]; give CHIP= to use "
+                          "one of them" % ", ".join(chips))
+                return None
+            chip = chips[0] if chips else None
+        if chip is not None and known and chip not in known:
+            raise g.error("accelerometer [%s] not found; configured: %s"
+                          % (chip, ", ".join(known)))
+        return chip
+
+    def command(self):
+        args = ["%s=%g" % kv for kv in self.params.items()]
+        if self.chip:
+            args.append('ACCEL_CHIP="%s"' % self.chip)
+        return CMD + " " + " ".join(args)
 
     def free_mb(self):
         path = self.folder
@@ -239,6 +272,7 @@ class ShakeTuneComparison:
                     pass
         return {"enabled": pc.enabled,
                 "active": {n: pc.is_active(n) for n in pc.names},
+                "accel_chip": self.chip,
                 "temperatures": temps}
 
     # run -------------------------------------------------------------------
@@ -247,10 +281,9 @@ class ShakeTuneComparison:
         order = arms(self.pairs, self.warmup)
         one = run_seconds(self.params)
         self.info("Shake&Tune comparison: runs %s, %s each, about %.0f min "
-                  "in all (%s %s)" % (
+                  "in all (%s)" % (
                       " ".join(order), "%.0f min" % (one / 60.0),
-                      len(order) * one / 60.0, CMD,
-                      " ".join("%s=%g" % kv for kv in self.params.items())))
+                      len(order) * one / 60.0, self.command()))
         if self.estimate_only:
             return
         self.check_space(len(order))
@@ -276,9 +309,7 @@ class ShakeTuneComparison:
                 self.info("Shake&Tune comparison: run %d/%d, correction %s"
                           % (i + 1, len(order), "OFF" if arm == "off"
                              else "ON"))
-                self.gcode.run_script_from_command(
-                    CMD + " " + " ".join("%s=%g" % kv
-                                         for kv in self.params.items()))
+                self.gcode.run_script_from_command(self.command())
                 rec["end"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 new = self.wait_new(before)
                 if not new:

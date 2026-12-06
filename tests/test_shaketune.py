@@ -95,6 +95,9 @@ class GCmd:
         self.params = params
         self.lines = []
 
+    def get(self, k, d=None):
+        return self.params.get(k, d)
+
     def get_int(self, k, d, minval=None, maxval=None):
         return int(self.params.get(k, d))
 
@@ -189,6 +192,13 @@ class Pc:
         self.harmonics = [1, 2, 4, 8]
         self.results_dir = results
         self.progress = []
+        self._accel_chips = ["adxl345 bed", "adxl345 toolhead"]
+        self.chips = {"stepper_x": "adxl345 toolhead",
+                      "stepper_y": "adxl345 toolhead"}
+
+    def accel_status(self):
+        return {n: {"chip": c, "source": "accel_chip (panel)"}
+                for n, c in self.chips.items()}
 
     def check_not_printing(self, g):
         pass
@@ -268,6 +278,38 @@ class Sequence(unittest.TestCase):
         pc.printer.reactor.run_timers()
         self.assertTrue(any("comparison ready" in x for x in gc.infos),
                         gc.infos)
+
+    def test_uses_the_chip_phase_correction_measures_with(self):
+        # issue #25: not the [resonance_tester] one Shake&Tune would pick
+        run, pc, gc, g = self.make()
+        pc.chips = {"stepper_x": "adxl345 bed", "stepper_y": "adxl345 bed"}
+        run.run()
+        self.assertTrue(all('ACCEL_CHIP="adxl345 bed"' in s
+                            for s, _ in gc.scripts), gc.scripts)
+        man = json.load(open(os.path.join(
+            self.res, "shaketune-%s.json" % run.session)))
+        self.assertEqual(man["runs"][0]["state"]["accel_chip"], "adxl345 bed")
+
+    def test_chip_parameter(self):
+        run, pc, gc, g = self.make({"CHIP": "adxl345 bed"})
+        run.run()
+        self.assertTrue(all('ACCEL_CHIP="adxl345 bed"' in s
+                            for s, _ in gc.scripts), gc.scripts)
+
+    def test_unknown_chip_refused(self):
+        run, pc, gc, g = self.make({"CHIP": "lis2dw nozzle"})
+        with self.assertRaises(Err) as e:
+            run.run()
+        self.assertIn("not found", str(e.exception))
+        self.assertEqual(gc.scripts, [])
+
+    def test_different_chips_left_to_shaketune(self):
+        run, pc, gc, g = self.make()
+        pc.chips = {"stepper_x": "adxl345 toolhead", "stepper_y": "adxl345 bed"}
+        run.run()
+        self.assertFalse(any("ACCEL_CHIP" in s for s, _ in gc.scripts))
+        self.assertTrue(any("different accelerometers" in x
+                            for x in g.lines), g.lines)
 
     def test_estimate_only_moves_nothing(self):
         run, pc, gc, g = self.make({"ESTIMATE": 1})
