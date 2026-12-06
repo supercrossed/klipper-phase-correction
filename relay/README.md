@@ -20,7 +20,8 @@ on the user's side.
 
 The relay keeps no IP addresses (the rate limiter uses the address and does not
 store it), sets no cookies and has no other data than the ZIP and the form
-fields (destination, tests summary, comment, contact). It accepts only the
+fields (destination, kind, printer, title, what the panel found on the
+printer, tests summary, comment, contact). It accepts only the
 panel's format: an uncompressed ZIP of at most 20 MB and 64 files with plain
 names and a `manifest.json`. A small proof of work (a second or two in the
 browser) replaces a CAPTCHA, so the panel loads no third-party script; there
@@ -65,7 +66,7 @@ The token expires after at most a year: create a new one and repeat
 | | |
 |---|---|
 | `GET /v1/challenge` | `{challenge, bits}` for the proof of work |
-| `POST /v1/report` | form: `challenge`, `nonce`, `meta` (JSON: `dest` `private`/`public`, `plugin`, `summary` [lines], `comment`, `contact`), `bundle` (the ZIP) → `{code, delete_token, dest}` |
+| `POST /v1/report` | form: `challenge`, `nonce`, `meta` (JSON: `dest` `private`/`public`, `kind` `result`/`problem`/`question`, `printer`, `title`, `detected`, `plugin`, `summary` [lines], `comment`, `contact`), `bundle` (the ZIP) → `{code, delete_token, dest}` |
 | `POST /v1/report/<code>/delete` | JSON `{token}` |
 | `GET /v1/file/<code>?k=<signature>` | the ZIP (no signature needed once published) |
 | `POST /v1/publish/<code>` | `Authorization: Bearer <ADMIN_TOKEN>`; only for `dest: public` |

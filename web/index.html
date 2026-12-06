@@ -2087,7 +2087,9 @@ function runSummary(r, data) {
   } catch (e) { /* an older report: date only */ }
   return line;
 }
-const R = { items: [], dest: "private", sent: null };
+const R = { items: [], dest: "private", sent: null, kind: "result", title: "", detected: "", printer: "" };
+const REPORT_KINDS = { result: "Test result", problem: "Problem or bug", question: "Question or idea" };
+try { R.printer = localStorage.getItem("pc-report-printer") || ""; } catch (e) { /* private mode */ }
 function sentReports() {
   try { return JSON.parse(localStorage.getItem(REPORT_SENT) || "[]").filter(x => x && x.code); } catch (e) { return []; }
 }
@@ -2095,7 +2097,10 @@ function rememberSent(list) { try { localStorage.setItem(REPORT_SENT, JSON.strin
 // candidate files of the picked runs, read and cleaned once when the dialog opens
 async function bundleItems(keys) {
   const { runs } = historyRuns(), items = [];
-  try { scrubHost = hostRx(String((await rpc("printer.info", {})).hostname || "")); } catch (e) { scrubHost = null; }
+  let info = {};
+  try { info = (await rpc("printer.info", {})) || {}; } catch (e) { /* older Moonraker */ }
+  scrubHost = hostRx(String(info.hostname || ""));
+  R.detected = "";
   for (const r of runs.filter(x => keys.has(x.key))) {
     let data = null;
     for (const f of r.files) {
@@ -2119,7 +2124,17 @@ async function bundleItems(keys) {
       items.push(it);
     }
     items.push({ id: "s:" + r.key, summary: runSummary(r, data), run: r.key });
+    if (!R.detected && data && data.meta) R.detected = metaLine(data);
   }
+  // firmware, kinematics and drivers: from the newest picked report, else the printer now
+  if (!R.detected) {
+    const p = pc(), bits = [String(info.software_version || "").trim()].filter(Boolean);
+    const kin = (S.status.configfile && S.status.configfile.settings && (S.status.configfile.settings.printer || {}).kinematics) || "";
+    if (kin) bits.push(kin);
+    if ((p.steppers || []).length) bits.push((p.steppers || []).join(", "));
+    R.detected = bits.join(" · ");
+  }
+  R.detected = scrubStr(`phase_correction ${pc().version || "?"} · ${R.detected}`).slice(0, 400);
   const st = JSON.stringify(statusSnapshot(), null, 1);
   items.push({ id: "status", name: "status.json", checked: keys.size === 0, data: enc8(st), text: st,
     title: "The plugin's current state", note: "from the printer now (versions, motors, profile checks, settings); no file paths" });
@@ -2144,6 +2159,7 @@ function bundleEntries() {
   const p = pc();
   const manifest = { type: "phase_correction-report", schema: 1, plugin: p.version || null,
     created: new Date().toISOString().slice(0, 10),
+    kind: R.kind, printer: R.printer.trim().slice(0, 80), title: R.title.trim().slice(0, 120), detected: R.detected,
     runs: R.items.filter(it => it.summary && files.some(f => f.run === it.run)).map(it => ({ run: it.run, summary: it.summary, name: S.labels[it.run] || null })),
     files: files.map(f => ({ name: f.name, bytes: f.data.length, sha256: f.sha || (f.sha = sha256hex(f.data)) })) };
   return [...files.map(f => ({ name: f.name, data: f.data })), { name: "manifest.json", data: enc8(JSON.stringify(manifest, null, 1)) }];
@@ -2153,12 +2169,17 @@ function bundleWarnings() {
   for (const it of R.items) if (it.checked && it.text) for (const why of secretHits(it.text)) w.push(`${it.name}: ${why}`);
   const c = (document.getElementById("rep-comment") || {}).value || "";
   for (const why of secretHits(c)) w.push(`your comment: ${why}`);
+  for (const why of secretHits(`${R.printer} ${R.title}`)) w.push(`printer or title: ${why}`);
   return w;
 }
 function repRender() {
   const body = document.getElementById("rep-body");
   const runs = R.items.filter(it => it.summary);
-  let h = runs.length ? `<div class="small" style="margin-bottom:6px"><b>${runs.length} test${runs.length > 1 ? "s" : ""}:</b> ${runs.map(it => esc(it.summary)).join("<br>")}</div>`
+  let h = `<div class="rep-about"><div class="small"><b>What is it?</b> ${Object.entries(REPORT_KINDS).map(([k, l]) => `<label style="margin-right:12px"><input type="radio" name="rep-kind" value="${k}" ${R.kind === k ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>
+    <label class="small"><b>Printer</b> <span class="muted">(model and size, e.g. Voron 2.4 350, Sovol SV08; needed to send)</span><input type="text" id="rep-printer" maxlength="80" style="width:100%;box-sizing:border-box" value="${esc(R.printer)}" placeholder="Voron 2.4 350"></label>
+    <label class="small"><b>Title</b> <span class="muted">(one line: what the report is about)</span><input type="text" id="rep-subject" maxlength="120" style="width:100%;box-sizing:border-box" value="${esc(R.title)}" placeholder="${R.kind === "problem" ? "e.g. Y gets louder after calibration" : R.kind === "question" ? "e.g. Does it work with TMC2209 at 1/16?" : "e.g. Y -80 % at 30-150 mm/s"}"></label>
+    <div class="small muted" style="margin:2px 0 8px">Found on the printer (sent with the report): ${esc(R.detected)}</div></div>`;
+  h += runs.length ? `<div class="small" style="margin-bottom:6px"><b>${runs.length} test${runs.length > 1 ? "s" : ""}:</b> ${runs.map(it => esc(it.summary)).join("<br>")}</div>`
     : `<div class="small muted" style="margin-bottom:6px">No test picked: the report has your comment and, if you tick it, the plugin's state. Pick tests in <i>Past tests</i> to add their reports.</div>`;
   h += `<div class="small"><b>Files in the report</b> <span class="muted">(open one to see exactly what is sent)</span></div><ul class="rep-files">`;
   for (const it of R.items.filter(x => x.name)) {
@@ -2182,6 +2203,9 @@ function repRender() {
   body.innerHTML = h;
   body.querySelectorAll("[data-rep]").forEach(c => c.onchange = () => { const it = R.items.find(x => x.id === c.dataset.rep); if (it) it.checked = c.checked; repUpdate(); });
   body.querySelectorAll("[name=rep-dest]").forEach(c => c.onchange = () => { R.dest = c.value; document.getElementById("rep-ok").checked = false; repUpdate(); });
+  body.querySelectorAll("[name=rep-kind]").forEach(c => c.onchange = () => { R.kind = c.value; R.comment = document.getElementById("rep-comment").value; repRender(); });
+  document.getElementById("rep-printer").oninput = e => { R.printer = e.target.value; try { localStorage.setItem("pc-report-printer", R.printer.trim()); } catch (err) { /* private mode */ } repUpdate(); };
+  document.getElementById("rep-subject").oninput = e => { R.title = e.target.value; repUpdate(); };
   document.getElementById("rep-comment").oninput = e => { R.comment = e.target.value; repUpdate(); };
   if (REPORT_API) {
     document.getElementById("rep-contact").oninput = e => { R.contact = e.target.value; };
@@ -2200,14 +2224,15 @@ function repUpdate() {
   if (okBox) document.getElementById("rep-ok-text").textContent = R.dest === "public"
     ? "I have looked at the files above and agree that they and my comment are published on GitHub, where anyone can read them. My contact is not published."
     : "I have looked at the files above and agree to send them, my comment and my contact to the developer of phase_correction.";
-  const ok = !!(okBox && okBox.checked), fits = size <= REPORT_MAX;
-  send.disabled = !REPORT_API || !ok || !fits || R.busy;
+  const ok = !!(okBox && okBox.checked), fits = size <= REPORT_MAX, named = !!R.printer.trim();
+  send.disabled = !REPORT_API || !ok || !fits || !named || R.busy;
+  send.title = named ? "" : "Enter the printer model first";
   document.getElementById("rep-save").disabled = !fits || R.busy;
   return entries;
 }
 async function openReport() {
   const d = document.getElementById("rep");
-  R.items = []; R.busy = false;
+  R.items = []; R.busy = false; R.kind = S.pick.size ? "result" : "problem";
   document.getElementById("rep-body").innerHTML = `<div class="muted">Reading the reports …</div>`;
   d.showModal();
   R.items = await bundleItems(S.pick);
@@ -2240,7 +2265,8 @@ async function repSend() {
     st.textContent = "Preparing (a few seconds) …";
     const nonce = await proofOfWork(ch.challenge, ch.bits);
     const sums = R.items.filter(it => it.summary && entries.some(e => e.name.startsWith(it.run))).map(it => it.summary);
-    const meta = { schema: 1, dest: R.dest, plugin: pc().version || null, summary: sums,
+    const meta = { schema: 1, dest: R.dest, plugin: pc().version || null, summary: sums, kind: R.kind,
+      printer: R.printer.trim().slice(0, 80), title: R.title.trim().slice(0, 120), detected: R.detected,
       comment: (R.comment || "").trim().slice(0, REPORT_TEXT_MAX), contact: (R.contact || "").trim().slice(0, 120) };
     const fd = new FormData();
     fd.append("challenge", ch.challenge); fd.append("nonce", String(nonce));

@@ -16,6 +16,9 @@
   browser with the picked tests' JSON and PNG files (paths, URLs and IP
   addresses removed), optionally the plugin's state, the profile and the
   settings, and a comment, with a manifest of sizes and SHA-256 hashes.
+  The report says what it is (test result, problem, question), the
+  printer model and a title, plus the firmware, kinematics and drivers
+  the panel finds.
   Every file can be inspected before saving; text that looks like a
   password, token, webhook or e-mail address is flagged. Raw data and logs
   are never included. `relay/` holds an optional Cloudflare Worker (free

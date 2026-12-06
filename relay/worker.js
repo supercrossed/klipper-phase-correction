@@ -127,7 +127,10 @@ function readMeta(text) {
   if (!m || typeof m !== "object") return null;
   const dest = m.dest === "public" ? "public" : m.dest === "private" ? "private" : null;
   if (!dest) return null;
-  return { dest, plugin: str(m.plugin, 40), comment: str(m.comment, MAX_TEXT),
+  const kind = ["result", "problem", "question"].includes(m.kind) ? m.kind : "result";
+  const line = (x, max) => str(x, max).replace(/\n/g, " ").trim();
+  return { dest, kind, plugin: str(m.plugin, 40), comment: str(m.comment, MAX_TEXT),
+    printer: line(m.printer, 80), title: line(m.title, 120), detected: line(m.detected, 400),
     contact: str(m.contact, MAX_CONTACT).replace(/\n/g, " "),
     summary: (Array.isArray(m.summary) ? m.summary : []).slice(0, MAX_SUMMARY).map(s => str(s, 300).replace(/\n/g, " ")) };
 }
@@ -151,11 +154,24 @@ async function github(env, method, path, body) {
   if (!res.ok) throw new Error(`GitHub ${res.status}: ${j.message || ""}`.trim());
   return j;
 }
+const KIND_NAME = { result: "Test result", problem: "Problem or bug", question: "Question or idea" };
+const KIND_TAG = { result: "test", problem: "problem", question: "question" };
+// issue title: user text, one line; GitHub does not render markdown in titles
+function issueTitle(meta, fallback) {
+  const what = meta.title || meta.summary[0] || fallback;
+  return `${meta.printer ? meta.printer + ": " : ""}${what}`.slice(0, 150);
+}
 function issueText(code, meta, zip, link, forPublic) {
   const files = [...zip.files.entries()].map(([n, d]) => `| \`${n}\` | ${d.length} |`).join("\n");
   const lines = [
     `Report **${code}** sent from the web panel (phase_correction ${meta.plugin || "?"}).`,
     forPublic ? "" : `Wanted: **${meta.dest === "public" ? "public (add the `publish` label to publish it)" : "private, developer only"}**`,
+    "",
+    `**${KIND_NAME[meta.kind]}**`,
+    "",
+    "### Printer",
+    block(meta.printer || "(not given)"),
+    meta.detected ? "Found on the printer:\n" + block(meta.detected) : "",
     "",
     "### Tests",
     meta.summary.length ? block(meta.summary.join("\n")) : "_none picked_",
@@ -202,7 +218,7 @@ async function postReport(req, env, ctx, now) {
   const link = `${origin}/v1/file/${code}?k=${(await hmac(env.HMAC_SECRET, "dl:" + code)).slice(0, 32)}`;
   try {
     const issue = await github(env, "POST", `/repos/${env.PRIVATE_REPO}/issues`, {
-      title: `${code} ${meta.dest === "public" ? "[wants public] " : ""}${(meta.summary[0] || "report").slice(0, 120)}`,
+      title: `${code} [${KIND_TAG[meta.kind]}]${meta.dest === "public" ? " [wants public]" : ""} ${issueTitle(meta, "report")}`,
       body: issueText(code, meta, zip, link, false),
       labels: [meta.dest === "public" ? "wants-public" : "private"],
     });
@@ -265,7 +281,7 @@ async function publish(code, req, env) {
   const zip = readZip(value);
   const link = `${new URL(req.url).origin}/v1/file/${code}`;
   const issue = await github(env, "POST", `/repos/${env.PUBLIC_REPO}/issues`, {
-    title: `[test] ${(meta.summary[0] || code).slice(0, 120)}`,
+    title: `[${KIND_TAG[meta.kind] || "test"}] ${issueTitle(meta, code)}`,
     body: issueText(code, meta, zip, link, true) + "\n\n_Sent from the web panel without a GitHub account; the reporter can delete it._",
   });
   const info = { ...metadata, public: true, public_issue: issue.number };

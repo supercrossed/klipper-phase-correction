@@ -145,7 +145,11 @@ below).
   images of the listed runs, Esc closes. *Gallery* shows the runs as
   cards with large images instead of the list (remembered per browser).
 * **Report**: tick tests in *Past tests* and press *Report* (with no test
-  ticked: *Report a problem*). The dialog lists every file of the report
+  ticked: *Report a problem*). You say what it is (test result, problem
+  or question), the printer model (needed to send; remembered in this
+  browser) and a one-line title; the panel adds what it finds on the
+  printer (plugin and firmware version, kinematics, drivers, microsteps,
+  current). The dialog lists every file of the report
   with its size, and *show content* shows exactly what goes into the ZIP:
   the tests' JSON and PNG files (paths, URLs and IP addresses removed from
   the JSON), and if you tick them the plugin's current state

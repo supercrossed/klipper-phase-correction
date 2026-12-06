@@ -74,12 +74,15 @@ async function send(meta, zip = bundle(), reuse) {
 
 // ------------------------------------------------------------ private report
 const t0 = Date.now();
-const p1 = await send({ dest: "private", plugin: "0.13.1", summary: ["Verification 2026-12-06 X -50 %"],
+const p1 = await send({ dest: "private", kind: "problem", printer: "Voron 2.4 350\nsecond line", title: "Y louder after calibration",
+  detected: "Kalico v2026 · corexy · stepper_x TMC2240", plugin: "0.13.1", summary: ["Verification 2026-12-06 X -50 %"],
   comment: "belts new ``` @tetsu97 [x](http://evil)", contact: "me@example.com" });
 console.log("proof of work + send:", Date.now() - t0, "ms");
 ok(p1.res.status === 200 && /^PC-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(p1.j.code), "private accepted " + JSON.stringify(p1.j));
 const iss = gh.find(c => c.url.endsWith("/repos/me/pc-reports/issues"));
 ok(iss && iss.body.labels[0] === "private" && iss.body.body.includes("me@example.com"), "private issue with contact");
+ok(iss && /^PC-[A-Z2-9]{4}-[A-Z2-9]{4} \[problem\] Voron 2\.4 350 second line: Y louder after calibration$/.test(iss.body.title), "private title: " + (iss && iss.body.title));
+ok(iss && iss.body.body.includes("**Problem or bug**") && iss.body.body.includes("Kalico v2026 · corexy"), "kind and detected in the body");
 ok(iss && /````text\nbelts new ``` @tetsu97/.test(iss.body.body), "comment fenced");
 const link = /\(([^)]*\/v1\/file\/[^)]*)\)/.exec(iss.body.body)[1];
 ok((await call(link.slice(BASE.length))).status === 200, "signed download works");
@@ -131,7 +134,7 @@ ok((await call(link.slice(BASE.length))).status === 404, "deleted report gone");
 
 // ------------------------------------------------------------ public report
 gh.length = 0;
-const p2 = await send({ dest: "public", plugin: "0.13.1", summary: ["Verification X -60 %"], comment: "Voron 2.4", contact: "discord: secret_me" });
+const p2 = await send({ dest: "public", printer: "Sovol SV08", plugin: "0.13.1", summary: ["Verification X -60 %"], comment: "Voron 2.4", contact: "discord: secret_me" });
 ok(p2.res.status === 200, "public accepted");
 const iss2 = gh.find(c => c.url.endsWith("/repos/me/pc-reports/issues"));
 ok(iss2 && iss2.body.labels[0] === "wants-public", "queued privately with wants-public");
@@ -141,6 +144,8 @@ const pub = await call(`/v1/publish/${p2.j.code}`, { method: "POST", headers: { 
 const pubj = await pub.json();
 const pi = gh.find(c => c.url.endsWith("/repos/me/klipper-phase-correction/issues"));
 ok(pub.status === 200 && pi && !pi.body.body.includes("secret_me") && pi.body.body.includes("Voron 2.4"), "published without contact " + JSON.stringify(pubj));
+ok(pi && pi.body.title === "[test] Sovol SV08: Verification X -60 %", "public title: " + (pi && pi.body.title));
+ok(gh.some(c => c.url.endsWith("/repos/me/pc-reports/issues") && /^PC-\S+ \[test\] \[wants public\] Sovol SV08: /.test(c.body.title)), "queued title");
 ok((await call(`/v1/file/${p2.j.code}`)).status === 200, "public download without signature");
 const again = await call(`/v1/publish/${p2.j.code}`, { method: "POST", headers: { Authorization: "Bearer admin-token-xyz" } });
 ok(again.status === 200 && gh.filter(c => c.url.endsWith("/repos/me/klipper-phase-correction/issues")).length === 1, "publish is idempotent");
