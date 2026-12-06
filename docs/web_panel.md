@@ -157,8 +157,10 @@ press *Play*.
    (`speed_min` → `speed_full`) and fades out (`fade_start` → `fade_end`).
 5. **Measured: vibration off vs on**: the harmonic amplitudes of the
    newest verification of that motor (for a group: of its leader), per
-   speed, correction off and on. This is the toolhead's vibration, the only
-   measured part of the tab.
+   speed, correction off and on, one harmonic at a time (it opens on the
+   one with the most vibration without the correction; *All* shows them
+   together). This is the toolhead's vibration, the only measured part of
+   the tab.
 
 *Where the numbers come from* lists every parameter with its source. The
 microstep size and the electrical period come from `printer.cfg` as

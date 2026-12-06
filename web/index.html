@@ -634,7 +634,7 @@ function drawAll() {
   }
 }
 // chips are clickable spans: make them reachable and usable by keyboard
-new MutationObserver(() => document.querySelectorAll(".chip[data-stepper], .chip[data-spec], .chip[data-preset], .chip[data-v], .chip[data-hiw]").forEach(c => {
+new MutationObserver(() => document.querySelectorAll(".chip[data-stepper], .chip[data-spec], .chip[data-preset], .chip[data-v], .chip[data-hiw], .chip[data-hmh]").forEach(c => {
   if (c.tabIndex !== 0) { c.tabIndex = 0; c.setAttribute("role", "button"); }
   c.setAttribute("aria-pressed", c.classList.contains("active") ? "true" : "false");
 })).observe(document.body, { childList: true, subtree: true });
@@ -2446,7 +2446,7 @@ function hiwModel(tables, hs, period, sign, cfg) {
 // <<< phase_sk port
 
 const HIW = S.hiw = { load: null, profile: null, cfg: null, err: null, missing: false,
-  motor: null, dir: 1, v: null, pos: 0, zoom: null, ver: new Map(), model: null, geo: null,
+  motor: null, dir: 1, v: null, pos: 0, zoom: null, measH: null, ver: new Map(), model: null, geo: null,
   play: !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) };
 const HIW_DOCS = "https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/how_it_works.md";
 function viewHow() { return `<div id="hiw"><div class="empty">Loading the profile…</div></div>`; }
@@ -2964,9 +2964,15 @@ async function hiwMeasured() {
   const hs = HIW.model.h.filter(x => rows.some(r => r.disp_h[x] != null)), speeds = uniq(rows.map(r => r.speed)).sort((a, b) => a - b), C = SERIES();
   // a harmonic above the accelerometer's band at a speed was not measured
   const mean = (arm, hh, sp) => { const xs = rows.filter(r => r.speed === sp && armOf(r) === arm && !(Array.isArray(r.out_of_band) && r.out_of_band.map(Number).includes(hh))).map(r => Number(r.disp_h[hh])).filter(isFinite); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
+  // one harmonic at a time reads better than eight lines; the default is
+  // the one with the most vibration without the correction
+  const offSum = hh => speeds.reduce((a, sp) => a + (mean(arms[0], hh, sp) || 0), 0);
+  if (HIW.measH !== "all" && !hs.includes(HIW.measH))
+    HIW.measH = hs.length ? hs.reduce((a, b) => offSum(b) > offSum(a) ? b : a) : "all";
+  const shown = HIW.measH === "all" ? hs : [HIW.measH];
   const series = [];
   HIW.model.h.forEach((hh, i) => {
-    if (!hs.includes(hh)) return;
+    if (!shown.includes(hh)) return;
     series.push({ name: `H${hh} ${arms[0]}`, color: C[i % C.length], points: speeds.map(sp => [sp, mean(arms[0], hh, sp)]), dash: true, hollow: true, width: 1.5, opacity: .75 });
     series.push({ name: `H${hh} ${arms[1]}`, color: C[i % C.length], points: speeds.map(sp => [sp, mean(arms[1], hh, sp)]) });
   });
@@ -2980,9 +2986,13 @@ async function hiwMeasured() {
     xDomain: speeds.length > 1 ? [x0 / 1.08, x1 * 1.08] : null } : null;
   if (HIW.measSpec) HIW.measSpec.markers = hiwMeasMark(HIW.measSpec);
   box.innerHTML = head + `<div class="sub">toolhead vibration at each motor harmonic · verification ${esc(reportDate(v.file))} · ${dirTxt}, mean of ${reps} repeat${reps === 1 ? "" : "s"}${notes.length ? " · " + notes.join(" · ") : ""}${readable(d) ? ` · <a href="#" data-goto="verify" data-file="${esc(v.file)}" data-st="${esc(key)}">details</a>` : ""}</div>
-    ${legend(hs.map(x => ({ label: "H" + x, color: C[HIW.model.h.indexOf(x) % C.length] })).concat([{ label: `${arms[0]} (dashed)`, color: "var(--ink-2)", dash: true }, { label: arms[1], color: "var(--ink-2)" }]))}
+    ${hs.length > 1 ? `<div class="hiw-row" style="margin:4px 0 2px"><span class="k">Harmonic</span><span class="chips" role="group" aria-label="harmonic">${hs.concat(["all"]).map(x => `<span class="chip ${x === HIW.measH ? "active" : ""}" data-hmh="${x}">${x === "all" ? "All" : "H" + x}</span>`).join("")}</span></div>` : ""}
+    ${legend(shown.map(x => ({ label: "H" + x, color: C[HIW.model.h.indexOf(x) % C.length] })).concat([{ label: `${arms[0]} (dashed)`, color: "var(--ink-2)", dash: true }, { label: arms[1], color: "var(--ink-2)" }]))}
     ${HIW.measSpec ? chart(HIW.measSpec) : `<div class="empty">no harmonic amplitudes in this report</div>`}
-    <p class="hiw-txt">Amplitude of the toolhead's vibration at each motor harmonic (µm, peak), dashed with the correction ${esc(arms[0])}, solid with it ${esc(arms[1])}. The distance between the two lines is what the correction removed at that speed.</p>` + enc;
+    <p class="hiw-txt">Amplitude of the toolhead's vibration at each motor harmonic (µm, peak), dashed with the correction ${esc(arms[0])}, solid with it ${esc(arms[1])}. The distance between the two lines is what the correction removed at that speed. Pick a harmonic above, or All.</p>` + enc;
+  box.querySelectorAll("[data-hmh]").forEach(c => c.onclick = () => {
+    HIW.measH = c.dataset.hmh === "all" ? "all" : +c.dataset.hmh; hiwMeasured();
+  });
   bindView(); drawAll();
 }
 const hiwMeasMark = spec => !spec.xDomain || (HIW.v >= spec.xDomain[0] && HIW.v <= spec.xDomain[1]) ? [{ x: HIW.v, label: "chosen speed" }] : [];
