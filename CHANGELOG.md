@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+* KlipperScreen: the menu did not load - a comment in
+  `klipperscreen/phase_correction.conf` had text after a bracket, and
+  KlipperScreen rejects the whole file for that ("Invalid config file").
+  The menu file updates with the plugin; restart KlipperScreen once.
+* KlipperScreen shows only the last text line of a pop-up (and no title):
+  the result pop-up now puts the results of all motors (or the error)
+  last, in one line, and each guide step is one paragraph. Before,
+  KlipperScreen showed only the report name, and of each guide step only
+  its last sentence.
+* Panel: current screenshots in the README and docs/web_panel.md (How it
+  works, the guide); the step timing chart's axis says "microstep (of N in
+  the cycle)" instead of a position that wrapped at the cycle.
+
 ## 0.13.0-beta.7 (2026-12-06)
 
 * **Motor pairs: a small change of the angle between the two motors keeps
