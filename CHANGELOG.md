@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0-beta.6 (2026-12-06)
 
 * **Fix: Klipper shut down with `stepcompress … Invalid sequence`** (#9) at
   high microstep counts (seen at 256), during `TEST_RESONANCES` and in
