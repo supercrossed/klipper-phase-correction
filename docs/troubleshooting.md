@@ -23,6 +23,16 @@ the message also appears after a `SET_TMC_CURRENT` or `SET_TMC_FIELD`
 (from the console or a macro) that changed a recorded setting. A change
 made during a print is noticed when the print has ended.
 
+**"angle offset to stepper_y changed by ... rad since the calibration"**:
+a motor pair whose tables depend on the angle between its motors (opposite
+`dir_pin` senses, or a joint calibration) after a driver started again
+(power cycle) or a motor moved alone. Below 20 % of the pair's correction
+it is only a note and the correction stays on; above it the pair is
+switched off. Recalibrate after a power cycle and homing, or
+`PHASE_CORRECTION_SAVE ADOPT=1` to accept the new angle (it also records
+the current driver setup of every motor). See
+[hardware.md](hardware.md#awd).
+
 After a manual `PHASE_CORRECTION_DISABLE`, a plain `ENABLE` is refused
 while any motor mismatches ("profile does not match the driver setup
 (...)"); restart Klipper to get the startup behaviour back.

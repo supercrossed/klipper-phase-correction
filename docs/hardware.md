@@ -174,10 +174,24 @@ correction:
   the angle between them is or later becomes.
 * a motor with the opposite `dir_pin` sense (it runs the other way round)
   applies the first motor's correction rewritten to its own angle
-  ("leader" frame). This depends on the angle between the two motors: if
-  it changes (a motor was moved on its own, a driver was reset), the
-  profile reports a mismatch and the motors stay uncorrected until you
-  recalibrate.
+  ("leader" frame). This depends on the angle between the two motors; so
+  do the tables of a joint calibration (`JOINT=1`), where the split of the
+  error within a pair is not measurable.
+
+The angle between the motors of such a pair changes when a driver starts
+again (a power cycle resets its microstep counter) or a motor moves on its
+own. Without [motors_sync](https://github.com/MRX8024/motors-sync) the
+angle after a power cycle is usually the same every time, but it can
+differ from the one of a session that was not power cycled (#7: 2
+microsteps at 32). At startup and while the printer stands still the plugin
+weighs a change against the tables: the part of the pair's correction it
+moves. Up to 20 % the correction stays on with a note (console, status
+`profile_notes`, the panel's Overview); above that the pair is switched off
+as a mismatch. Either way: recalibrate in the state the printer normally
+starts in (after a power cycle and homing), or keep the tables and record
+the new angle with `PHASE_CORRECTION_SAVE ADOPT=1`. On #7 a change that
+moved 14 % of the Y pair's correction took its verified result from −77 %
+to −76 % (mid speeds −88 % to −80 %).
 
 A profile calibrated one motor at a time with 0.11 or older is flagged
 ("calibrated one motor at a time") and not applied to grouped motors:

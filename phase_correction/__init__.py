@@ -204,6 +204,7 @@ class PhaseCorrection:
         self.profile = None           # last loaded/saved profile dict
         self.profile_error = None     # why the profile could not be loaded
         self.profile_problems = {}    # name -> list of fingerprint diffs
+        self.profile_notes = {}       # name -> [text]: worth a look, still on
         # live progress for Moonraker clients (web panel); replaced, never
         # mutated, so that klippy's status diffing sees every change
         self.progress = None
@@ -668,11 +669,17 @@ class PhaseCorrection:
                 logging.info("phase_correction: enabled from %s",
                              self.profile_path)
             if self.profile_problems:
+                off = [n for n in self.names
+                       if self.store.has(n) and not self.admitted(n)]
                 msg = ("phase_correction: profile does not match the current "
-                       "driver setup, correction off for %s - run "
+                       "driver setup, correction off for %s (%s) - run "
                        "PHASE_CORRECTION_CALIBRATE (or PHASE_CORRECTION_ENABLE "
-                       "FORCE=1)" % self.problem_text())
+                       "FORCE=1)" % (", ".join(off), self.problem_text()))
                 logging.warning(msg)
+                self._respond(msg)
+            if self.profile_notes:
+                msg = "phase_correction: %s" % self.note_text()
+                logging.info(msg)
                 self._respond(msg)
         except Exception:
             logging.exception("phase_correction: auto enable failed")
@@ -709,7 +716,15 @@ class PhaseCorrection:
             if not self.store.has() or not self.at_standstill(eventtime):
                 return eventtime + WATCH_S
             before = dict(self.profile_problems)
+            notes_before = dict(self.profile_notes)
             self.check_profile()      # no yield: still at the standstill
+            new_notes = {n: d for n, d in self.profile_notes.items()
+                         if notes_before.get(n) is None}
+            if new_notes and self.enabled:
+                msg = "phase_correction: %s" % "; ".join(
+                    "%s: %s" % (n, ", ".join(d)) for n, d in new_notes.items())
+                logging.info(msg)
+                self._respond(msg)
             if self.profile_problems != before and self.enabled:
                 gone = sorted(set(self.profile_problems) - set(before))
                 back = sorted(set(before) - set(self.profile_problems))
@@ -814,7 +829,7 @@ class PhaseCorrection:
     def check_profile(self):
         """Compare each stepper's calibration provenance with the live
         driver setup (cheap: cached register values)."""
-        problems = {}
+        problems, notes = {}, {}
         for n in self.names:
             if not self.store.has(n):
                 continue
@@ -824,34 +839,63 @@ class PhaseCorrection:
                 continue
             d = profiles.fingerprint_diff(saved,
                                           self.steppers[n].fingerprint())
-            d += self._group_problems(n)
+            gp, gn = self._group_problems(n)
+            d += gp
             if d:
                 problems[n] = d
+            if gn:
+                notes[n] = gn
         self.profile_problems = problems
+        self.profile_notes = notes
 
     def _group_problems(self, n):
-        """Does the stepper's calibration fit its motor group?"""
+        """Does the stepper's calibration fit its motor group?
+        -> ([problems: the group is switched off], [notes: still on])"""
         g = self.group_of(n)
         saved = (self.store.provenance[n] or {}).get("group")
         if len(g) > 1 and not saved:
             return ["calibrated one motor at a time, but %s turn together "
                     "(both would cancel the same error) - recalibrate"
-                    % groups.label(g)]
+                    % groups.label(g)], []
         if saved and list(saved.get("members") or []) != g:
             return ["calibrated as group %s, now %s - recalibrate" % (
                 groups.label(saved.get("members") or []),
-                groups.label(g))]
+                groups.label(g))], []
         if saved and saved.get("frame") in ("leader", "joint") and \
                 n != g[0]:
-            now = self.group_offset(g[0], n, saved.get("rel", 1))
+            rel = saved.get("rel", 1)
+            now = self.group_offset(g[0], n, rel)
             then = saved.get("offset")
-            if now is not None and isinstance(then, (int, float)) and \
-                    groups.offset_change(now, then) > groups.OFFSET_TOL:
-                return ["angle offset to %s changed by %.3f rad since the "
-                        "calibration (a motor was moved alone?) - "
-                        "recalibrate" % (g[0], groups.offset_change(now,
-                                                                    then))]
-        return []
+            if now is not None and isinstance(then, (int, float)):
+                kind, text = groups.offset_verdict(
+                    g[0], self.store.tables[g[0]], self.store.tables[n],
+                    rel, then, now)
+                if kind == "problem":
+                    return [text], []
+                if kind == "note":
+                    return [], [text]
+        return [], []
+
+    def _adopt_offset(self, n):
+        """The current angle offset of a leader-frame or joint member, for
+        SAVE ADOPT=1 (None: nothing to adopt)."""
+        saved = (self.store.provenance[n] or {}).get("group")
+        g = self.group_of(n)
+        if not saved or saved.get("frame") not in ("leader", "joint") or \
+                n == g[0]:
+            return None
+        return self.group_offset(g[0], n, saved.get("rel", 1))
+
+    def group_problem_text(self, n):
+        """Why n's tables are not used: its own problems or those of
+        another member of its group (a group is corrected as a whole)."""
+        return "; ".join("%s: %s" % (m, ", ".join(self.profile_problems[m]))
+                         for m in self.group_of(n)
+                         if m in self.profile_problems)
+
+    def note_text(self):
+        return "; ".join("%s: %s" % (n, ", ".join(d))
+                         for n, d in self.profile_notes.items())
 
     def problem_text(self):
         return "; ".join("%s: %s" % (n, ", ".join(d))
@@ -977,6 +1021,10 @@ class PhaseCorrection:
             if n in self.profile_problems:
                 line += ", PROFILE MISMATCH: " + ", ".join(
                     self.profile_problems[n])
+            elif self.group_problem_text(n):
+                line += ", off with its group (%s)" % self.group_problem_text(n)
+            if n in self.profile_notes:
+                line += ", note: " + ", ".join(self.profile_notes[n])
             model = (self.store.provenance[n] or {}).get("model")
             if model:
                 line += ", model %s" % model
@@ -1205,6 +1253,8 @@ class PhaseCorrection:
                    if missing else ("ok", "Axes homed"))
         for note in self.group_notes:
             out.append(("warn", note))
+        for n, d in self.profile_notes.items():
+            out.append(("warn", "%s: %s" % (n, ", ".join(d))))
         if self.profile_error:
             out.append(("warn", "profile not loaded (%s); a calibration "
                         "writes a new one" % self.profile_error))
@@ -1533,7 +1583,8 @@ class PhaseCorrection:
             now = time.strftime("%Y-%m-%d %H:%M:%S")
             for n in self.names:
                 if self.store.has(n):
-                    self.store.adopt(n, self.steppers[n].fingerprint(), now)
+                    self.store.adopt(n, self.steppers[n].fingerprint(), now,
+                                     self._adopt_offset(n))
                     adopted.append(n)
         path = self.save_profile()
         if adopt:
@@ -1751,6 +1802,8 @@ class PhaseCorrection:
                 "profile_ok": not self.profile_problems,
                 "profile_problems": {n: list(v) for n, v in
                                      self.profile_problems.items()},
+                "profile_notes": {n: list(v) for n, v in
+                                  self.profile_notes.items()},
                 "profile_error": self.profile_error,
                 "forced": self.forced,
                 "models": {n: (self.store.provenance[n] or {}).get("model")

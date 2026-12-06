@@ -14,7 +14,8 @@
 | `calibrating` | motor that `PHASE_CORRECTION_CALIBRATE` is measuring, or null. Verification and MSLUT calibration do not set it; use `progress`. |
 | `profile` | path of the configured profile file |
 | `profile_ok` | `true` when no loaded motor has a fingerprint mismatch. Also `true` without any profile or with an unreadable one: check `profile_error` and `saved` too. |
-| `profile_problems` | per motor with a mismatch: the list of differences (e.g. `mres 2->3`) |
+| `profile_problems` | per motor with a mismatch: the list of differences (e.g. `mres 2->3`). Every motor of its group is then uncorrected. |
+| `profile_notes` | per motor: what is worth a look but keeps the correction on (a small change of the angle between the motors of a pair) |
 | `profile_error` | why the profile file could not be loaded at startup, or null |
 | `forced` | `true` after `ENABLE FORCE=1`, until `DISABLE`, `LOAD`, the next calibration or a restart |
 | `models` | per motor: how the tables were built (`table`, `static`, or null) |

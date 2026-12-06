@@ -300,3 +300,90 @@ class Refit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _tabs(pts_by_h):
+    """{h: [(speed, mag_mm, phase)]} for both directions."""
+    return {d: {h: list(p) for h, p in pts_by_h.items()} for d in (0, 1)}
+
+
+class OffsetChange(unittest.TestCase):
+    """A joint / leader-frame member whose angle offset to its leader
+    changed (#7: a driver restarted after a power cycle): weighed against
+    the tables instead of switching the group off at any change."""
+
+    # a Y pair like #7's: H2 dominant and in phase in the pair (rel -1),
+    # the member carries about half of it
+    LEAD = _tabs({1: [(30, 0.010, 0.3)], 2: [(30, 0.027, 1.0)],
+                  4: [(30, 0.006, -0.4)], 8: [(30, 0.004, 2.0)]})
+    MEMB = _tabs({1: [(30, 0.002, 0.1)], 2: [(30, 0.035, 1.85)],
+                  4: [(30, 0.003, 0.9)], 8: [(30, 0.001, 0.5)]})
+
+    def brute(self, rel, offset, change):
+        # the pair's shift over one leader cycle, before and after
+        num = den = 0.0
+        for d in (0, 1):
+            for h in self.LEAD[d]:
+                (_, ml, pl), = self.LEAD[d][h]
+                (_, mm, pm), = self.MEMB[d][h]
+                for i in range(720):
+                    th = 2 * math.pi * i / 720
+                    for k, acc in ((offset, "den"), (offset + change, "num")):
+                        am = th + k if rel > 0 else k - th
+                        s = ml * math.sin(h * th + pl) + mm * math.sin(
+                            h * am + pm)
+                        if acc == "den":
+                            s0 = s
+                            den += s * s
+                        else:
+                            num += (s - s0) ** 2
+        return math.sqrt(num / den)
+
+    def test_effect_matches_the_shift_it_moves(self):
+        for rel in (1, -1):
+            for change in (0.05, 0.098, -0.3):
+                got = groups.offset_effect(self.LEAD, self.MEMB, rel, 0.147,
+                                           abs(change))
+                self.assertAlmostEqual(got, self.brute(rel, 0.147, change),
+                                       places=6)
+
+    def test_no_change_no_effect(self):
+        self.assertEqual(groups.offset_effect(self.LEAD, self.MEMB, -1, 0.1,
+                                              0.0), 0.0)
+        self.assertIsNone(groups.offset_effect(
+            _tabs({2: [(30, 0.0, 0.0)]}), _tabs({2: [(30, 0.0, 0.0)]}), 1,
+            0.0, 0.1))
+        self.assertIsNone(groups.offset_effect(
+            _tabs({2: [(30, 0.01, 0.0)]}), _tabs({2: [(40, 0.01, 0.0)]}), 1,
+            0.0, 0.1))
+
+    def test_verdict(self):
+        v = groups.offset_verdict
+        # within OFFSET_TOL: nothing to say
+        self.assertEqual(v("stepper_y", self.LEAD, self.MEMB, -1, 0.147,
+                           0.147 + groups.OFFSET_TOL / 2)[0], None)
+        # #7: 2 microsteps at 32 (0.098 rad): stays on, with a note
+        kind, text = v("stepper_y", self.LEAD, self.MEMB, -1, 0.147, 0.049)
+        self.assertEqual(kind, "note")
+        self.assertIn("stays on", text)
+        self.assertIn("ADOPT=1", text)
+        # a quarter of a cycle: off
+        kind, text = v("stepper_y", self.LEAD, self.MEMB, -1, 0.147,
+                       0.147 + math.pi / 2)
+        self.assertEqual(kind, "problem")
+        self.assertIn("recalibrate", text)
+        # wraps around 2 pi like offset_change
+        self.assertEqual(v("stepper_y", self.LEAD, self.MEMB, 1, 0.01,
+                           2 * math.pi - 0.01)[0], None)
+
+    def test_adopt_keeps_the_new_offset(self):
+        store = tables.TableStore(["stepper_x1"], HS)
+        store.provenance["stepper_x1"] = {
+            "group": dict(GROUP, frame="joint", rel=-1, offset=0.147)}
+        store.adopt("stepper_x1", {"fp": 1}, "now", 0.0491234)
+        prov = store.provenance["stepper_x1"]
+        self.assertEqual(prov["group"]["offset"], 0.049123)
+        self.assertEqual(prov["fingerprint"], {"fp": 1})
+        store.adopt("stepper_x1", {"fp": 2}, "later")      # no offset: kept
+        self.assertEqual(store.provenance["stepper_x1"]["group"]["offset"],
+                         0.049123)

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+* **Motor pairs: a small change of the angle between the two motors keeps
+  the correction on** (#7). Pairs whose tables depend on that angle
+  (opposite `dir_pin` senses, `JOINT=1`) were switched off at any change
+  above 4/1024 of a cycle, which a power cycle causes on printers without
+  motors_sync: every start needed `ENABLE FORCE=1`. The change is now
+  weighed against the tables (the part of the pair's correction it moves):
+  up to 20 % a note, above it the pair is off as before. On #7 the 2
+  microstep change moved 14 % and cost 1 point of the verified -77 %.
+* `PHASE_CORRECTION_SAVE ADOPT=1` also records the current angle between
+  the motors of such a pair; before, it could not clear that mismatch.
+* Fixed: a verification refused for the other motor of a group printed an
+  empty reason (`stepper_y: profile does not match the driver setup ()`);
+  the startup message now names every motor of the group that is off.
 * Docs: the oldest firmware that works, checked in the sources - Klipper
   `master` from `v0.13.0-283` (24 Sep 2025), Kalico from `v2026.10.00-2`
   (release v2026.11.00); Klipper v0.14.0+ / Kalico v2026.12.00+

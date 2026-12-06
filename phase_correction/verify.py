@@ -356,7 +356,7 @@ class Verification(Runner):
                 raise self.gcmd.error(
                     "%s: profile does not match the driver setup (%s) - "
                     "recalibrate or PHASE_CORRECTION_ENABLE FORCE=1 first"
-                    % (n, ", ".join(pc.profile_problems.get(n, []))))
+                    % (n, pc.group_problem_text(n)))
             if pc.steppers[n].reference() is None:
                 raise self.gcmd.error("%s: no valid electrical angle" % n)
         arm_tabs = {(a, n): self.arm_tables(a, n)

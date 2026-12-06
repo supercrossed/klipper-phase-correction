@@ -99,11 +99,15 @@ class TableStore:
     def clear(self, name):
         self.replace(name, {}, None)
 
-    def adopt(self, name, fingerprint, when):
-        """Accept the current driver setup for the existing tables."""
+    def adopt(self, name, fingerprint, when, offset=None):
+        """Accept the current driver setup for the existing tables; offset:
+        the member's current angle offset in its group (groups.py), kept as
+        the one the tables are checked against from now on."""
         prov = dict(self.provenance[name] or {})
         prov["fingerprint"] = fingerprint
         prov["adopted"] = when
+        if offset is not None and prov.get("group"):
+            prov["group"] = dict(prov["group"], offset=round(offset, 6))
         self.provenance[name] = prov
 
 

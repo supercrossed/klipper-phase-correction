@@ -28,6 +28,13 @@ ROW_TOL = 1e-6          # identical kinematic rows (mm per mm)
 # a leader-frame member's table is wrong by h * (offset change); 4 of 1024
 # microsteps (0.025 rad) cost at most 0.2 rad at H8
 OFFSET_TOL = 2.0 * math.pi * 4.0 / 1024.0
+# Above OFFSET_TOL the change is weighed against the tables: the part of
+# the group's correction it moves (offset_effect).  Up to EFFECT_TOL the
+# correction stays on with a warning, above it the group is switched off.
+# Measured on a 4-motor hybrid CoreXY (#7): a change moving 11-12 % of the
+# Y pair's correction took its verified -77 % to -76 % (mid speeds -88 % to
+# -80 %).
+EFFECT_TOL = 0.20
 
 
 class GroupError(ValueError):
@@ -156,6 +163,62 @@ def offset_change(a, b):
     """Smallest angle between two offsets (rad)."""
     d = (a - b) % (2.0 * math.pi)
     return min(d, 2.0 * math.pi - d)
+
+
+def offset_effect(lead, member, rel, offset, change):
+    """Fraction of a group's correction that an offset change moves.
+
+    lead, member: the tables {d: {h: [(speed, mag, phase)]}} the leader and
+    the member apply (each in its own angle); rel, offset: the member's
+    relation and the offset at the calibration; change: rad.  The member's
+    part turns by h * change in the leader's angle, which moves
+    2 mag sin(h change / 2) of it whatever the frame.  -> rms of that over
+    directions, harmonics and the speeds both tables have, divided by the
+    rms of the pair's correction (leader + member, in the leader's angle);
+    None without common speeds or without a correction."""
+    num = den = 0.0
+    for d, t in member.items():
+        for h, pts in t.items():
+            at = {round(v, 6): (m, p) for v, m, p in lead.get(d, {}).get(h, [])}
+            for v, m, p in pts:
+                lp = at.get(round(v, 6))
+                if lp is None:
+                    continue
+                # the member's term as sin(h * angle_leader + phase')
+                pm = p + h * offset if rel > 0 else math.pi - h * offset - p
+                c = cmath.rect(lp[0], lp[1]) + cmath.rect(m, pm)
+                den += abs(c) ** 2
+                num += (2.0 * m * math.sin(h * change / 2.0)) ** 2
+    if den <= 0.0:
+        return None
+    return math.sqrt(num / den)
+
+
+def offset_verdict(leader, lead, member, rel, then, now):
+    """A leader-frame or joint member whose angle offset to its leader is
+    'now' instead of 'then' (rad) -> (None | "note" | "problem", text).
+
+    "note": the correction stays on (a small change, see EFFECT_TOL);
+    "problem": the group is switched off.  The usual cause on printers
+    without motor sync is a driver that started again (a power cycle resets
+    its microstep counter) or a motor that moved alone."""
+    ch = offset_change(now, then)
+    if ch <= OFFSET_TOL:
+        return None, ""
+    eff = offset_effect(lead, member, rel, then, ch)
+    what = ("angle offset to %s changed by %.3f rad since the calibration "
+            "(a driver restarted, e.g. after a power cycle, or a motor moved "
+            "alone)" % (leader, ch))
+    if eff is not None and eff <= EFFECT_TOL:
+        return "note", ("%s; it moves about %.0f %% of the group's "
+                        "correction, so it stays on - recalibrate in this "
+                        "state or accept it with PHASE_CORRECTION_SAVE "
+                        "ADOPT=1" % (what, 100.0 * eff))
+    return "problem", ("%s%s - recalibrate (or accept it with "
+                       "PHASE_CORRECTION_SAVE ADOPT=1)" % (
+                           what, "" if eff is None else
+                           "; it moves about %.0f %% of the group's "
+                           "correction" % (100.0 * eff)))
 
 
 def member_phase(phase, h, frame, rel, offset):

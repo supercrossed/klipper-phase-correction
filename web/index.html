@@ -533,7 +533,7 @@ function onStatus(force) {
     S.lastReport = p.last_report;
   }
   const key = JSON.stringify([p.enabled, !!p.progress, p.profile_ok, p.broken, p.saved, p.active,
-    p.profile_problems, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes,
+    p.profile_problems, p.profile_notes, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes,
     p.last_run, p.previous, p.tables_id, p.checks,
     S.tab === "settings" ? [p.settings, p.speeds] : 0]);
   const liveKey = JSON.stringify([p.progress, (p.recent || []).length, p.live]);
@@ -1009,6 +1009,7 @@ function readiness() {
   if (kin) add(/^(corexy|hybrid_corexy)$/.test(kin) ? "ok" : "info", "Kinematics", /^(corexy|hybrid_corexy)$/.test(kin) ? `${esc(kin)} · tested` : `${esc(kin)} · see <a href="${DOC}hardware.md#kinematics" target="_blank" rel="noopener">what is tested</a>`);
   const bad = Object.entries(p.capabilities || {}).filter(([, c]) => c && c.phase_ref === false).map(([n]) => n);
   if (bad.length) add("warn", "Driver phase", `${esc(bad.join(", "))}: the driver's microstep counter did not match at startup; checked again when the run starts`);
+  for (const [n, d] of Object.entries(p.profile_notes || {})) add("warn", `Saved profile · ${esc(n)}`, esc(d.join(", ")));
   if (p.profile_error) add("warn", "Saved profile", `not loaded: ${esc(p.profile_error)} · a calibration writes a new one`);
   else if (p.saved) add("info", "Saved profile", `from ${esc(p.saved)}: a calibration replaces it, the current one is kept as the previous profile (<i>Restore</i> swaps back)`);
   try { add("info", "Time", `about ${estMin("calibration")} min, then about ${estMin("verify")} min to verify`); } catch (e) {}
@@ -1062,6 +1063,8 @@ function viewOverview() {
   if (S.cmdError) h += `<div class="errbox"><b>${esc(S.cmdError.cmd)} failed:</b> ${esc(S.cmdError.msg)} <a href="#" id="err-x" style="float:right">dismiss</a></div>`;
   const probs = Object.entries(p.profile_problems || {});
   if (p.profile_error) h += `<div class="warnbox"><b>Profile not loaded:</b> ${esc(p.profile_error)}</div>`;
+  const notes = Object.entries(p.profile_notes || {});
+  if (notes.length) h += `<div class="warnbox"><b>Correction on, worth a look:</b><br>${notes.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}</div>`;
   if (probs.length) h += `<div class="warnbox"><b>Profile does not match the current driver setup</b> – ${p.forced ? "correction forced on (FORCE=1)" : "correction stays off"}.<br>${probs.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}<br>Run a new calibration, or restore the settings.</div>`;
   const r = runState(), calNext = !p.saved || probs.length;
   if (!p.saved && r.ok && !r.busy && !guideDone()) h += `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div><b>First time here?</b> A short guide (5 steps, about 2 minutes) shows what the correction does, what the calibration will do to your printer and how to read the result. It does not move the printer.</div><div class="row" style="gap:6px"><button class="btn" data-guide="no">Not now</button><button class="btn primary" data-guide="0">Start the guide</button></div></div></div>`;
