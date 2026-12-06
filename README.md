@@ -66,23 +66,19 @@ Voron Trident, CoreXY, TMC5160 at 64 microsteps, ADXL345. Correction ON vs OFF,
 * **Accelerometer measurements of idle moves only. No print comparison and no sound
   measurement yet** (one tester: "you could really hear the difference").
 
-**Community test reports** (`PHASE_CORRECTION_VERIFY`, the motors as reported,
-20–280 mm/s; different plugin versions):
+**Community test reports**, a selection (`PHASE_CORRECTION_VERIFY`, the motors
+as reported, 20–280 mm/s; different plugin versions):
 
 | Printer | Driver | Motor vibration removed | All vibration ≥20 Hz | Report |
 |---|---|---|---|---|
 | Monolith Zero 120, CoreXY, Kalico | TMC5160, 32 µsteps | −94 % | −48 % | [#12](https://github.com/tetsu97/klipper-phase-correction/issues/12) |
-| Voron 2.4 350, CoreXY, Kalico, 48 V | TMC5160, 32 µsteps | −92 % | −31 % | [#10](https://github.com/tetsu97/klipper-phase-correction/issues/10) |
-| Voron Trident 250, CoreXY, Kalico | TMC5160, 32 µsteps | −90 % | −35 % | [#8](https://github.com/tetsu97/klipper-phase-correction/issues/8) |
 | Voron 2.4 300, CoreXY, Klipper | TMC2209 | −85 / −89 % | −13 / −14 % | [#21](https://github.com/tetsu97/klipper-phase-correction/issues/21) |
-| Voron 2.4 350, CoreXY, Klipper | TMC2209, 16 µsteps | −85 / −77 % | −24 / −11 % | [#22](https://github.com/tetsu97/klipper-phase-correction/issues/22) |
-| Voron 2.4 350, CoreXY, Kalico | TMC5160, 32 µsteps | −85 % | | [results](docs/results.md#voron-24-350-community-test) |
-| Voron 2.4 350, CoreXY, Klipper, 48 V | TMC5160, 16 µsteps | −84 / −91 % | −24 / −50 % | [#23](https://github.com/tetsu97/klipper-phase-correction/issues/23) |
-| Voron Trident 250, CoreXY, Klipper | TMC2209 | −84 / −83 % | −34 / −20 % | [#6](https://github.com/tetsu97/klipper-phase-correction/issues/6) |
-| Voron 0.2, CoreXY, Klipper | TMC2209, 32 µsteps | −81 / −91 % (next day −67 / −86 %) | −14 / −44 % | [#15](https://github.com/tetsu97/klipper-phase-correction/issues/15) |
 | Trident 300 AWD (4 motors), Kalico | TMC5160 external | −69 / −85 % (pairs) | | [#1](https://github.com/tetsu97/klipper-phase-correction/issues/1) |
 | Sovol SV08, CoreXY, Kalico | TMC2209, 64 µsteps | −71 % | −11 % | [#5](https://github.com/tetsu97/klipper-phase-correction/issues/5) |
 | Voron 2.4 350, CoreXY, Kalico | TMC2209, 32 µsteps | −60 / −57 % | −7 / −10 % | [#2](https://github.com/tetsu97/klipper-phase-correction/issues/2) |
+
+All 12 community reports so far (motor vibration −57 … −94 %) are in
+[docs/results.md](docs/results.md#community-test-reports).
 
 "Motor vibration" is the vibration at the motor's own frequencies, the part the plugin
 targets; "all vibration" also contains the frame's resonances and everything else the
