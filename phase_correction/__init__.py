@@ -219,6 +219,9 @@ class PhaseCorrection:
         self.background = None
         self.run_warnings = []        # notes of the running measurement
         self._ids = {}                # stepper -> tables_id (cache)
+        # stepper -> id of the loaded profile's tables with the harmonics
+        # the config leaves out (status tables_id_profile)
+        self._profile_ids = {}
         self.has_numpy = importlib.util.find_spec("numpy") is not None
         self.caps = {}                # stepper -> {capability: bool}
         self.printer.register_event_handler("klippy:connect", self._connect)
@@ -781,6 +784,7 @@ class PhaseCorrection:
     # helpers ---------------------------------------------------------------
     def _push(self, name):
         self._ids.pop(name, None)
+        self._profile_ids.pop(name, None)
         st = self.steppers.get(name)
         if st is not None:          # before connect: pushed when attaching
             st.push_tables()
@@ -926,6 +930,10 @@ class PhaseCorrection:
                                       "model", "source", "group")} \
                 if profiles.has_tables(p["tables"]) else None
             self.store.replace(n, p["tables"], prov)
+        self._profile_ids.update(profiles.profile_tables_ids(
+            data, [n for n in self.names
+                   if not keep_missing or parsed[n]["present"]],
+            self.harmonics))
         self.profile = data
         self.profile_error = None
         self.forced = False
@@ -1824,6 +1832,7 @@ class PhaseCorrection:
                 "last_report": self.last_report,
                 "last_run": self.last_run,
                 "tables_id": self.tables_ids(),
+                "tables_id_profile": dict(self._profile_ids),
                 "previous": self.previous_status(),
                 "checks": {"numpy": self.has_numpy,
                            "accelerometer": bool(self._accel_chips),

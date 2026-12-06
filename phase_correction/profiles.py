@@ -300,6 +300,35 @@ def tables_id(tables, harmonics):
                         .encode("ascii")).hexdigest()[:10]
 
 
+def profile_tables_ids(data, names, harmonics):
+    """{stepper: tables_id} of a profile's tables over all the harmonics
+    the profile was made with, for the steppers whose id differs from the
+    one over 'harmonics' (the configured ones).  A profile made with
+    H8 and loaded with `harmonics: 1, 2, 4` keeps the identity its reports
+    carry, so they still count as measuring these tables."""
+    ph = data.get("harmonics") if isinstance(data, dict) else None
+    if not isinstance(ph, list) or not all(
+            isinstance(h, int) and 1 <= h <= 16 for h in ph):
+        return {}
+    extra = sorted(set(ph) - set(harmonics))
+    if not extra:
+        return {}
+    allh = sorted(set(ph) | set(harmonics))
+    try:
+        parsed, _ = parse(data, names, allh)
+    except ProfileError:
+        return {}
+    out = {}
+    for n in names:
+        t = parsed[n]["tables"]
+        if not any(t[d].get(h) for d in t for h in extra):
+            continue
+        full = tables_id(t, allh)
+        if full is not None:
+            out[n] = full
+    return out
+
+
 def previous_path(path):
     """profile.json -> profile.prev.json (the backup RESTORE swaps in)."""
     root, ext = os.path.splitext(path)

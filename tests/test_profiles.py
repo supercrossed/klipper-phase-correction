@@ -217,6 +217,34 @@ class TablesId(unittest.TestCase):
                             profiles.tables_id(self.T, [1, 2]))
 
 
+    def test_profile_id_with_harmonics_left_out(self):
+        # a profile made with H8, loaded with harmonics 1, 2, 4: the id of
+        # the tables in use changes, the profile id keeps the old one
+        t = {d: {1: [(20.0, 0.01, 0.5)], 2: [], 4: [],
+                 8: [(20.0, 0.001, 0.2)]} for d in (0, 1)}
+        data = profiles.build(["stepper_x", "stepper_y"], [1, 2, 4, 8],
+                              {"stepper_x": t,
+                               "stepper_y": profiles.empty_tables(
+                                   [1, 2, 4, 8])}, {})
+        old = profiles.tables_id(t, [1, 2, 4, 8])
+        parsed, _ = profiles.parse(data, ["stepper_x", "stepper_y"],
+                                   [1, 2, 4])
+        self.assertNotEqual(profiles.tables_id(parsed["stepper_x"]["tables"],
+                                               [1, 2, 4]), old)
+        ids = profiles.profile_tables_ids(data, ["stepper_x", "stepper_y"],
+                                          [1, 2, 4])
+        self.assertEqual(ids, {"stepper_x": old})
+        # nothing left out, or the left-out harmonic empty: no alias
+        self.assertEqual(profiles.profile_tables_ids(
+            data, ["stepper_x"], [1, 2, 4, 8]), {})
+        t[0][8] = t[1][8] = []
+        data2 = profiles.build(["stepper_x"], [1, 2, 4, 8],
+                               {"stepper_x": t}, {})
+        self.assertEqual(profiles.profile_tables_ids(
+            data2, ["stepper_x"], [1, 2, 4]), {})
+        self.assertEqual(profiles.profile_tables_ids({}, ["stepper_x"],
+                                                     [1, 2, 4]), {})
+
 class Previous(unittest.TestCase):
     def test_path(self):
         self.assertEqual(profiles.previous_path("/a/profile.json"),

@@ -574,10 +574,13 @@ const uniq = a => [...new Set(a)];
 const fmtTime = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 // does a report belong to the tables in use? true / false, or null when
 // the report or the plugin is older than tables_id (0.11)
+// (tables_id_profile: the same profile with harmonics the config now
+// leaves out, e.g. H8 since 0.13: its reports still count)
 function fits(data, n) {
   const cur = pc().tables_id, rid = data && data.tables_id;
   if (!cur || !rid || !(n in cur) || !(n in rid)) return null;
-  return rid[n] === cur[n];
+  const alt = pc().tables_id_profile || {};
+  return rid[n] === cur[n] || (rid[n] != null && rid[n] === alt[n]);
 }
 // "...-YYYYMMDD-HHMMSS" in a report name, or "YYYY-MM-DD HH:MM:SS" -> ms
 function tstamp(x) {

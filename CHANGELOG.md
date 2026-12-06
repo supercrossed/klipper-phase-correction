@@ -16,6 +16,12 @@
 * With more than four such intervals the console note (also of the
   standard calibration) now names those with the most vibration at stake
   instead of the lowest speeds.
+* **Panel: a profile made with H8 stays verified under the new default**
+  `harmonics: 1, 2, 4`. Leaving H8 out changes the identity of the tables
+  in use (`tables_id`), so the panel took every older verification as
+  measuring other tables. The status now also carries
+  `tables_id_profile`, the identity over all the harmonics the profile was
+  made with, and the panel accepts either.
 
 ## 0.13.0-beta.8 (2026-12-06)
 
