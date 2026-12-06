@@ -7,7 +7,7 @@ workers_dev = true
 
 [[kv_namespaces]]
 binding = "REPORTS"
-id = "REPLACE_WITH_THE_KV_NAMESPACE_ID"
+id = "fc578b5246b14c3fbcf7125b0555a5c5"
 
 # per client: 5 reports a minute (the client's IP is the key and is not stored)
 [[ratelimits]]

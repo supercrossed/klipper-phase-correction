@@ -4,3 +4,5 @@ phase_correction/phase_sk*.so
 phase_correction/phase_sk*.tmp
 ._*
 .DS_Store
+relay/.wrangler/
+relay/node_modules/
