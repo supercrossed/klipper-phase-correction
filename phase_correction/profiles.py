@@ -91,7 +91,7 @@ LOW_HOLD = (1, 2)       # = models.LOW_HOLD_HARMONICS
 
 def zero_low_end(tables, harmonics):
     """[(h, speed)]: H1/H2 tables that ramp in from zero below their
-    first non-zero point (speed), as tables were built before 0.13.  H1/H2
+    first non-zero point (speed), as tables were built before 0.12.  H1/H2
     hold their lowest value now (models.LOW_HOLD_HARMONICS): the old ramp
     leaves the motor's largest error at low speed uncorrected."""
     out = {}

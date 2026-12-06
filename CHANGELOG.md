@@ -10,8 +10,8 @@
   harmonic below twice the noise is listed in the console and in the
   report (`unreadable`) instead of passing as an improvement or a
   worsening.
-* **Note on profiles from before 0.13 with H1/H2 starting at zero.** Such
-  tables leave the largest motor error uncorrected below 30-40 mm/s (0.13
+* **Note on profiles from before 0.12 with H1/H2 starting at zero.** Such
+  tables leave the largest motor error uncorrected below 30-40 mm/s (0.12.0 and later
   holds the lowest value instead). The note says which harmonics and from
   which speed, with the `PHASE_CORRECTION_REFIT REPORT=... MODEL=table`
   command for the original calibration report, or "recalibrate".

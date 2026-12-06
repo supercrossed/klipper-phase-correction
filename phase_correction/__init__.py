@@ -874,7 +874,7 @@ class PhaseCorrection:
         self.profile_notes = notes
 
     def _stale_note(self, n):
-        """[note] when n's H1/H2 tables start at zero (built before 0.13)."""
+        """[note] when n's H1/H2 tables start at zero (built before 0.12)."""
         low = profiles.zero_low_end(self.store.tables[n], self.harmonics)
         if not low:
             return []
@@ -886,7 +886,7 @@ class PhaseCorrection:
                    "PHASE_CORRECTION_SAVE (or recalibrate)" % report)
         else:
             fix = "recalibrate"
-        return ["no correction for %s (tables from before 0.13): %s"
+        return ["no correction for %s (tables from before 0.12): %s"
                 % (what, fix)]
 
     def _group_problems(self, n):
