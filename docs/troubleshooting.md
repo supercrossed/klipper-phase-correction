@@ -37,8 +37,9 @@ The section itself cannot work, so Klipper stops until it is fixed or
 removed (comment out `[phase_correction]` to get the printer back):
 
 * "this Klipper/Kalico is too old" / "unsupported firmware": the plugin
-  needs the step generator of Klipper v0.14+ or Kalico v2026.11+. The
-  message shows the version that runs. Kalico's `bleeding-edge-v2` branch
+  needs the step generator of Klipper v0.14+ (`master` since
+  `v0.13.0-283`) or Kalico v2026.11+. The message shows the version that
+  runs; the oldest versions are in [hardware.md](hardware.md#firmware). Kalico's `bleeding-edge-v2` branch
   has it since its sync of October 2026: update the branch in the Mainsail /
   Fluidd update manager (it restarts Klipper), or `git pull` in
   `~/klipper` and then `sudo systemctl restart klipper` (`RESTART` does not

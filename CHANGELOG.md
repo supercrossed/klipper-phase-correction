@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Docs: the oldest firmware that works, checked in the sources - Klipper
+  `master` from `v0.13.0-283` (24 Sep 2025), Kalico from `v2026.10.00-2`
+  (release v2026.11.00); Klipper v0.14.0+ / Kalico v2026.12.00+
+  recommended for a step queue fix (docs/hardware.md#firmware).
 * **Panel: first calibration guide and readiness list.** Until the printer
   has a profile the Overview offers a five-step guide (motor error, step
   timing, what the calibration will do on this printer, readiness, how to

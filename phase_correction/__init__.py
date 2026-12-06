@@ -401,8 +401,9 @@ class PhaseCorrection:
             if not hasattr(flib, fn):
                 raise self.printer.config_error(
                     "phase_correction: this Klipper/Kalico is too old (%s; "
-                    "no %s). Needs Klipper v0.14+ or Kalico v2026.11+ (main, "
-                    "or bleeding-edge-v2 updated since October 2026): update "
+                    "no %s). Needs Klipper v0.14+ (master since v0.13.0-283) "
+                    "or Kalico v2026.11+ (main, or bleeding-edge-v2 updated "
+                    "since October 2026): update "
                     "it in the update manager (it restarts Klipper; after a "
                     "git pull: sudo systemctl restart klipper). See "
                     "docs/troubleshooting.md." % (self._fw_version(), fn))
@@ -418,7 +419,8 @@ class PhaseCorrection:
                 raise self.printer.config_error(
                     "phase_correction: unsupported firmware (stepper %s has "
                     "no step generator hook; %s) - needs Kalico v2026.11+ "
-                    "or Klipper v0.14+" % (n, self._fw_version()))
+                    "or Klipper v0.14+ (master since v0.13.0-283)"
+                    % (n, self._fw_version()))
             tmc = None
             for drv in TMC_DRIVERS:
                 tmc = self.printer.lookup_object("%s %s" % (drv, n), None)

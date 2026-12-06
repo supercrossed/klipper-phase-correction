@@ -5,10 +5,12 @@ the Klipper/Kalico host software (klippy).
 
 ## Requirements
 
-* **Kalico v2026.11.00+** or **Klipper v0.14.0+**. Both have the
-  `motion_queuing`/`syncemitter` step generator the plugin attaches to. On
-  older versions Klipper stops at start with "phase_correction: unsupported
-  firmware"; see [hardware.md](hardware.md#firmware).
+* **Kalico v2026.11.00+** or **Klipper v0.14.0+** (Klipper `master` works
+  from `v0.13.0-283`). Both have the `motion_queuing`/`syncemitter` step
+  generator the plugin attaches to. On older versions Klipper stops at start
+  with "phase_correction: unsupported firmware". Recommended: Klipper
+  v0.14.0+ or Kalico v2026.12.00+, which have a step queue fix (below
+  them the plugin works too). See [hardware.md](hardware.md#firmware).
 * Trinamic drivers with register access (SPI or UART) on the corrected
   motors, and an accelerometer configured in Klipper.
 * `gcc` on the host. It is already there if Klipper builds its own C helper.

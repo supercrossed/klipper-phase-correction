@@ -287,6 +287,30 @@ are equal, so the default top point (280 mm/s) is skipped unless you raise
 | Klipper v0.14.0+ | **tested** on a printer (Phoenix MINI, v0.14.0-8: all motor pairs calibrated and verified) and offline (batch mode, nightly against `master`) |
 | older Kalico / Klipper (no `motion_queuing`) | Klipper stops at start with "phase_correction: this Klipper/Kalico is too old" or "unsupported firmware"; update, or remove the section |
 
+**Oldest versions that have everything the plugin uses** (checked in the
+firmware sources: the `syncemitter_*`, `stepcompress_fill` and
+`itersolve_get_*` C functions, the `struct stepper_kinematics` fields,
+`motion_queuing` with `can_add_trapq` flush callbacks, the stepper's
+`_syncemitter`, `get_past_mcu_position`, the TMC `get_phase_offset`):
+
+| Firmware | Oldest that works | Recommended |
+|---|---|---|
+| Klipper | `v0.13.0-283` (`3ef4702e`, 24 Sep 2025, "steppersync: Move step generation thread...") - `master` updated since then | v0.14.0+ |
+| Kalico `main` | `v2026.10.00-2` (`fdf0d4f3`, 1 Oct 2026, sync of Klipper #7001..#7052); first release v2026.11.00 | v2026.12.00+ |
+| Kalico `bleeding-edge-v2` | the same sync (`fdf0d4f3`), updated since October 2026 | updated after v2026.12.00 |
+
+Klipper v0.13.0 and Kalico v2026.10.00 have none of it. Between those
+first commits and today's versions the functions and callbacks the plugin
+calls kept their signatures. Only these are untested on a printer - the
+printers run Klipper v0.14.0-8, Kalico v2026.11.00 and v2026.12.00.
+
+Why the recommended versions: Klipper `56a9c605` (9 Nov 2026,
+"stepcompress: Fix possible out-of-bounds memory write", a step far in the
+future while the step queue is full) is in Klipper v0.14.0 and Kalico
+v2026.12.00, not in Kalico v2026.11.00 nor in `bleeding-edge-v2` as of
+18 Nov 2026. It is a bug of the step queue in general, not of the plugin,
+but the plugin moves steps and goes through that path.
+
 * The plugin uses the step generator internals shared by both (`syncemitter`,
   `motion_queuing` flush callbacks, `struct stepper_kinematics`). It is
   compiled against the installed headers, adapts to the small struct
