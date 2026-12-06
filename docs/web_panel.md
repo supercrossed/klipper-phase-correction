@@ -127,8 +127,8 @@ below).
   whiskers, the vibration **spectrum** at any measured speed with the motor
   harmonics marked, and an on/off map in dB over speed and frequency. With
   `ARMS=` of more than two arms the panel shows the first two as "off/on";
-  use the JSON or `tools/diag_eval.py` for the others. *Save this result
-  as one ZIP* opens the report dialog (below) with this test; a link opens
+  use the JSON or `tools/diag_eval.py` for the others. *Send this result*
+  opens the report dialog (below) with this test; a link opens
   the public GitHub test report form prefilled with the versions, motors
   and result of the report (they reach GitHub with the link).
 * **Past tests**: every run in the results folder, newest first, with a
@@ -151,20 +151,29 @@ below).
   printer (plugin and firmware version, kinematics, drivers, microsteps,
   current). The dialog lists every file of the report
   with its size, and *show content* shows exactly what goes into the ZIP:
-  the tests' JSON and PNG files (paths, URLs and IP addresses removed from
-  the JSON), and if you tick them the plugin's current state
-  (`status.json`, no file paths), the profile and the measurement
-  settings. Raw recordings and logs are never included. Your comment goes
-  in as `comment.txt`; text that looks like a password, token, webhook or
-  e-mail address is pointed out before you save. *Save ZIP* builds the
+  the tests' JSON and PNG files, and if you tick them the plugin's current
+  state (`status.json`, no file paths), the profile, the measurement
+  settings and `klippy.log`. In the text files the panel replaces paths,
+  URLs, IP and MAC addresses, serial ports and the printer's network name;
+  images go as they are. `klippy.log` is read only when you tick it: the
+  last three Klipper starts, at most 4 MB, with each `printer.cfg` copy in
+  it cut down to the printer, stepper, driver, MCU, accelerometer, input
+  shaper and phase_correction sections (macros and everything else
+  removed, a line lists what was removed; serial numbers removed). Raw
+  recordings are never included. Your comment goes in as `comment.txt`,
+  and `manifest.json` (also shown) lists the files and the fields above;
+  text that looks like a password, token, webhook or e-mail address is
+  pointed out before you save. *Save ZIP* builds the
   file in the browser (nothing is uploaded) with a `manifest.json` listing
   each file's size and SHA-256; attach it to a GitHub issue or send it on
   Discord. When the panel has a report service (`REPORT_API`, see
   [relay](../relay/README.md)), *Send* uploads the ZIP without any account,
-  after you choose **Only the developer** (private, deleted after 90 days)
-  or **Public on GitHub** (published after the developer's check, without
-  your contact) and agree; the panel then shows a report code and keeps
-  it, with a delete token, in this browser so you can delete the report.
+  after you choose **Only the developer** (private; the files and the
+  details are deleted after 90 days) or **Public on GitHub** (published
+  after the developer's check, without your contact; stays until you
+  delete it) and agree; the panel then shows a report code and keeps it,
+  with a delete token, in this browser (at this address) so you can delete
+  the report there.
 * **Axes check**: a report whose axes check points to a wrong `axes_map`
   shows a warning above the numbers
   ([troubleshooting](troubleshooting.md)).

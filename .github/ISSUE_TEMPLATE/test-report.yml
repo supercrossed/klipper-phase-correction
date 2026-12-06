@@ -59,11 +59,12 @@ body:
       label: Reports
       description: |
         Drag the newest calibration-*.json, verify-*.json and their .png files
-        from printer_data/config/phase_correction/ here (the web panel's
-        *Past tests* tab downloads them; zip them if GitHub refuses .json).
-        If Klipper stopped with an error, we also need klippy.log: it
-        contains your whole printer.cfg, so search it for passwords, keys
-        and tokens first and remove those lines.
+        from printer_data/config/phase_correction/ here. Easier: in the web
+        panel, *Past tests* → tick the tests → *Report* → *Save ZIP*, and
+        drag the ZIP here (tick klippy.log in it if Klipper stopped with an
+        error: the panel removes macros, serial numbers and paths from it).
+        A klippy.log attached by hand contains your whole printer.cfg:
+        search it for passwords, keys and tokens first and remove those lines.
   - type: textarea
     id: notes
     attributes:

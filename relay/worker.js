@@ -7,6 +7,8 @@
 //
 // What it never keeps: IP addresses (used only by the rate limiter, not
 // stored), cookies, anything outside the ZIP and the short form fields.
+// After 90 days the ZIP expires and a daily cron job blanks the private
+// issue (printer, comment, contact); the reporter can delete earlier.
 //
 // Bindings (wrangler.toml): REPORTS (KV), LIMITER (rate limit, optional).
 // Secrets: GITHUB_TOKEN (fine-grained, Issues read/write on both
@@ -15,6 +17,8 @@
 
 const VERSION = 1;
 const MAX_ZIP = 20e6;            // bytes; the panel stops at the same size
+const MAX_STORED = 800e6;        // bytes kept in KV at most (free plan: 1 GB)
+const MAX_DAY_BYTES = 150e6;     // bytes accepted a day
 const MAX_FILES = 64;
 const MAX_TEXT = 4000;           // comment
 const MAX_CONTACT = 120;
@@ -23,7 +27,9 @@ const TTL = 90 * 86400;          // seconds a report is kept
 const POW_BITS = 18;             // about 260k hashes: 1-3 s in the panel
 const CHALLENGE_AGE = 600;       // seconds
 const DAILY_CAP = 200;           // reports per day for the whole service
-const NAME_RX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
+const NAME_RX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,114}\.(json|png|txt|log)$/;
+const PLUGIN_RX = /^[\w.+-]{1,40}$/;
+const PURGED = "<!-- pc-purged -->";
 const CODE_RX = /^PC-[A-Z2-9]{4}-[A-Z2-9]{4}$/;
 
 const CORS = {
@@ -96,7 +102,7 @@ function readZip(buf) {
   const count = dv.getUint16(e + 10, true), cenSize = dv.getUint32(e + 12, true), cenOff = dv.getUint32(e + 16, true);
   if (count > MAX_FILES) throw new Error("too many files");
   if (cenOff + cenSize > e) throw new Error("broken ZIP");
-  const files = new Map(), dec = new TextDecoder("utf-8", { fatal: true });
+  const files = new Map(), spans = [], dec = new TextDecoder("utf-8", { fatal: true });
   let p = cenOff;
   for (let k = 0; k < count; k++) {
     if (p + 46 > e || dv.getUint32(p, true) !== 0x02014b50) throw new Error("broken ZIP");
@@ -107,15 +113,25 @@ function readZip(buf) {
     if (method !== 0 || csize !== size) throw new Error("compressed entries are not accepted");
     if (!NAME_RX.test(name) || files.has(name)) throw new Error("bad file name in the ZIP: " + name.slice(0, 40));
     if (off + 30 > cenOff || dv.getUint32(off, true) !== 0x04034b50) throw new Error("broken ZIP");
-    const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+    const lnlen = dv.getUint16(off + 26, true);
+    if (dv.getUint16(off + 8, true) !== 0 || lnlen !== nlen || dv.getUint32(off + 18, true) !== size
+      || dec.decode(u.subarray(off + 30, off + 30 + lnlen)) !== name) throw new Error("broken ZIP");
+    const start = off + 30 + lnlen + dv.getUint16(off + 28, true);
     if (start + size > cenOff) throw new Error("broken ZIP");
+    spans.push([off, start + size]);
     files.set(name, u.subarray(start, start + size));
     p += 46 + nlen + xlen + clen;
   }
+  spans.sort((a, b) => a[0] - b[0]);
+  for (let k = 1; k < spans.length; k++) if (spans[k][0] < spans[k - 1][1]) throw new Error("broken ZIP");
   if (!files.has("manifest.json")) throw new Error("no manifest.json");
   let manifest;
   try { manifest = JSON.parse(dec.decode(files.get("manifest.json"))); } catch (err) { throw new Error("manifest.json is not JSON"); }
   if (!manifest || manifest.type !== "phase_correction-report") throw new Error("not a phase_correction report");
+  const listed = Array.isArray(manifest.files) ? manifest.files.map(f => f && f.name) : [];
+  const inZip = [...files.keys()].filter(n => n !== "manifest.json");
+  if (listed.length !== inZip.length || !inZip.every(n => listed.includes(n) && files.get(n).length === manifest.files.find(f => f.name === n).bytes))
+    throw new Error("manifest.json does not match the files");
   return { files, manifest };
 }
 
@@ -129,7 +145,7 @@ function readMeta(text) {
   if (!dest) return null;
   const kind = ["result", "problem", "question"].includes(m.kind) ? m.kind : "result";
   const line = (x, max) => str(x, max).replace(/\n/g, " ").trim();
-  return { dest, kind, plugin: str(m.plugin, 40), comment: str(m.comment, MAX_TEXT),
+  return { dest, kind, plugin: PLUGIN_RX.test(m.plugin || "") ? m.plugin : "", comment: str(m.comment, MAX_TEXT),
     printer: line(m.printer, 80), title: line(m.title, 120), detected: line(m.detected, 400),
     contact: str(m.contact, MAX_CONTACT).replace(/\n/g, " "),
     summary: (Array.isArray(m.summary) ? m.summary : []).slice(0, MAX_SUMMARY).map(s => str(s, 300).replace(/\n/g, " ")) };
@@ -185,6 +201,43 @@ function issueText(code, meta, zip, link, forPublic) {
   return lines.join("\n");
 }
 
+// --------------------------------------------------------------- usage
+// {days: {"2026-12-06": {n, bytes}}} over the last 90 days; KV is eventually
+// consistent, so the limits are approximate, which is fine for them
+async function usage(env, now) {
+  const u = JSON.parse(await env.REPORTS.get("usage") || "null") || { days: {} };
+  const keep = new Date(now - TTL * 1000).toISOString().slice(0, 10);
+  for (const d of Object.keys(u.days)) if (d < keep) delete u.days[d];
+  const today = new Date(now).toISOString().slice(0, 10);
+  const day = u.days[today] || { n: 0, bytes: 0 };
+  const stored = Object.values(u.days).reduce((a, d) => a + d.bytes, 0);
+  return { u, today, day, stored };
+}
+
+// --------------------------------------------------------------- GitHub clean-up
+const tombstone = (code, why) => `Report **${code}**: ${why}\n\n${PURGED}`;
+async function blankPrivate(env, code, number, why) {
+  await github(env, "PATCH", `/repos/${env.PRIVATE_REPO}/issues/${number}`,
+    { title: `${code} [${why.startsWith("deleted") ? "deleted" : "expired"}]`, body: tombstone(code, why), state: "closed" });
+}
+// daily (cron in wrangler.toml): private issues older than 90 days lose their details
+async function purgeOld(env, now) {
+  const before = new Date(now - TTL * 1000).toISOString();
+  let done = 0;
+  for (let page = 1; page <= 10; page++) {
+    const list = await github(env, "GET", `/repos/${env.PRIVATE_REPO}/issues?state=all&sort=created&direction=asc&per_page=100&page=${page}`);
+    if (!list.length) break;
+    for (const it of list) {
+      if (it.pull_request || it.created_at >= before) return done;
+      const m = /<!-- pc-report:(PC-[A-Z2-9]{4}-[A-Z2-9]{4}) -->/.exec(it.body || "");
+      if (!m || (it.body || "").includes(PURGED)) continue;
+      await blankPrivate(env, m[1], it.number, "details removed after 90 days, as promised to the reporter.");
+      done++;
+    }
+  }
+  return done;
+}
+
 // --------------------------------------------------------------- handlers
 async function postReport(req, env, ctx, now) {
   const len = Number(req.headers.get("Content-Length") || 0);
@@ -194,21 +247,24 @@ async function postReport(req, env, ctx, now) {
     const { success } = await env.LIMITER.limit({ key: ip });
     if (!success) return fail(429, "too many reports, try again in a minute");
   }
-  const day = "day:" + new Date(now).toISOString().slice(0, 10);
-  const used = Number(await env.REPORTS.get(day) || 0);
-  if (used >= DAILY_CAP) return fail(503, "the service has had too many reports today, try tomorrow or save the ZIP");
+  const use = await usage(env, now);
+  if (use.day.n >= DAILY_CAP || use.day.bytes >= MAX_DAY_BYTES || use.stored >= MAX_STORED)
+    return fail(503, "the service has had too many reports today, try tomorrow or save the ZIP");
+  if (!len) return fail(411, "length required");
   let form;
   try { form = await req.formData(); } catch (err) { return fail(400, "bad form"); }
-  const why = await checkWork(env, now, form.get("challenge"), form.get("nonce"));
-  if (why) return fail(400, why);
+  // everything that costs nothing is checked before the proof of work is spent (a KV write)
   const meta = readMeta(form.get("meta"));
   if (!meta) return fail(400, "bad meta");
   const file = form.get("bundle");
   if (!file || typeof file === "string") return fail(400, "no bundle");
   if (file.size > MAX_ZIP) return fail(413, "report too big");
+  if (use.stored + file.size > MAX_STORED) return fail(503, "the service is full for now, save the ZIP and send it another way");
   const buf = await file.arrayBuffer();
   let zip;
   try { zip = readZip(buf); } catch (err) { return fail(400, err.message); }
+  const why = await checkWork(env, now, form.get("challenge"), form.get("nonce"));
+  if (why) return fail(400, why);
   let code;
   for (let i = 0; i < 5 && (!code || await env.REPORTS.get("zip:" + code)); i++) code = randomCode();
   const token = randomToken();
@@ -216,6 +272,7 @@ async function postReport(req, env, ctx, now) {
     issue: null, public_issue: null, public: false, bytes: buf.byteLength };
   const origin = new URL(req.url).origin;
   const link = `${origin}/v1/file/${code}?k=${(await hmac(env.HMAC_SECRET, "dl:" + code)).slice(0, 32)}`;
+  // the developer must see every report: no issue, no report (nothing is kept)
   try {
     const issue = await github(env, "POST", `/repos/${env.PRIVATE_REPO}/issues`, {
       title: `${code} [${KIND_TAG[meta.kind]}]${meta.dest === "public" ? " [wants public]" : ""} ${issueTitle(meta, "report")}`,
@@ -224,46 +281,67 @@ async function postReport(req, env, ctx, now) {
     });
     info.issue = issue.number;
   } catch (err) {
-    // the report is still stored; the developer finds it in KV
     console.log("issue not created for", code, err.message);
+    return fail(502, "the service cannot pass reports on right now; save the ZIP and send it another way");
   }
   // Workers KV free plan: 1000 writes a day, so as few writes as possible
-  await env.REPORTS.put("zip:" + code, buf, { expirationTtl: TTL, metadata: info });
-  if (meta.dest === "public") await env.REPORTS.put("meta:" + code, JSON.stringify(meta), { expirationTtl: TTL });
-  await env.REPORTS.put(day, String(used + 1), { expirationTtl: 2 * 86400 });
+  try {
+    await env.REPORTS.put("zip:" + code, buf, { expirationTtl: TTL, metadata: info });
+    // what publishing needs, without the contact (that stays in the private issue)
+    if (meta.dest === "public") await env.REPORTS.put("meta:" + code, JSON.stringify({ ...meta, contact: "" }), { expirationTtl: TTL });
+  } catch (err) {
+    console.log("not stored", code, err.message);
+    try { await blankPrivate(env, code, info.issue, "not stored (storage error), the reporter was told it was not sent."); } catch (e2) { /* logged above */ }
+    return fail(503, "the service could not store the report; save the ZIP and send it another way");
+  }
+  use.u.days[use.today] = { n: use.day.n + 1, bytes: use.day.bytes + buf.byteLength };
+  try { await env.REPORTS.put("usage", JSON.stringify(use.u)); } catch (err) { console.log("usage not counted", err.message); }
   return json({ code, delete_token: token, dest: meta.dest });
 }
 
 async function getFile(code, url, env) {
   if (!CODE_RX.test(code)) return fail(404, "no such report");
-  const { value, metadata } = await env.REPORTS.getWithMetadata("zip:" + code, { type: "arrayBuffer" });
-  if (!value) return fail(404, "no such report");
   const k = url.searchParams.get("k") || "";
-  const ok = (metadata && metadata.public) || same(k, (await hmac(env.HMAC_SECRET, "dl:" + code)).slice(0, 32));
-  if (!ok) return fail(403, "this report is private");
+  if (!same(k, (await hmac(env.HMAC_SECRET, "dl:" + code)).slice(0, 32))) {
+    const metadata = await zipInfo(env, code);
+    if (!metadata) return fail(404, "no such report");
+    if (!metadata.public) return fail(403, "this report is private");
+  }
+  const value = await env.REPORTS.get("zip:" + code, { type: "arrayBuffer" });
+  if (!value) return fail(404, "no such report");
   return new Response(value, { headers: { "Content-Type": "application/zip",
     "Content-Disposition": `attachment; filename="${code}.zip"`, "X-Content-Type-Options": "nosniff", ...CORS } });
 }
 
+async function zipInfo(env, code) {
+  const { keys } = await env.REPORTS.list({ prefix: "zip:" + code, limit: 1 });
+  return keys.length && keys[0].name === "zip:" + code ? keys[0].metadata || {} : null;
+}
 async function deleteReport(code, req, env) {
   if (!CODE_RX.test(code)) return fail(404, "no such report");
+  if (Number(req.headers.get("Content-Length") || 0) > 1000) return fail(413, "bad request");
   let body;
-  try { body = await req.json(); } catch (err) { return fail(400, "bad request"); }
-  const { value, metadata } = await env.REPORTS.getWithMetadata("zip:" + code, { type: "arrayBuffer" });
-  if (!value) return fail(404, "no such report");
-  if (!metadata || !same(await sha256(String(body && body.token || "")), metadata.del)) return fail(403, "wrong token");
-  await env.REPORTS.delete("zip:" + code);
-  await env.REPORTS.delete("meta:" + code);
-  const note = { body: "The reporter deleted this report; the ZIP is gone." };
+  try { body = JSON.parse((await req.text()).slice(0, 1000)); } catch (err) { return fail(400, "bad request"); }
+  const metadata = await zipInfo(env, code);
+  if (!metadata) return fail(404, "no such report");
+  if (!same(await sha256(String(body && body.token || "")), metadata.del)) return fail(403, "wrong token");
+  // GitHub first: a failure leaves the report in place and the reporter can try again
   try {
-    if (metadata.issue) {
-      await github(env, "POST", `/repos/${env.PRIVATE_REPO}/issues/${metadata.issue}/comments`, note);
-      await github(env, "PATCH", `/repos/${env.PRIVATE_REPO}/issues/${metadata.issue}`, { state: "closed" });
-    }
     if (metadata.public_issue)
       await github(env, "PATCH", `/repos/${env.PUBLIC_REPO}/issues/${metadata.public_issue}`,
-        { body: "The reporter deleted this report.", state: "closed" });
-  } catch (err) { console.log("delete note failed", code, err.message); }
+        { title: "[deleted] Report removed by the reporter", body: "The reporter deleted this report.", state: "closed" });
+    if (metadata.issue) {
+      await blankPrivate(env, code, metadata.issue, "deleted by the reporter; the ZIP is gone.");
+      if (metadata.public_issue)
+        await github(env, "POST", `/repos/${env.PRIVATE_REPO}/issues/${metadata.issue}/comments`,
+          { body: `Public issue #${metadata.public_issue} was emptied. GitHub keeps its edit history: delete that issue by hand (Delete issue at the bottom of its page).` });
+    }
+  } catch (err) {
+    console.log("delete failed on GitHub", code, err.message);
+    return fail(502, "could not delete it on GitHub right now, try again later");
+  }
+  await env.REPORTS.delete("zip:" + code);
+  await env.REPORTS.delete("meta:" + code);
   return json({ deleted: code });
 }
 
@@ -284,14 +362,23 @@ async function publish(code, req, env) {
     title: `[${KIND_TAG[meta.kind] || "test"}] ${issueTitle(meta, code)}`,
     body: issueText(code, meta, zip, link, true) + "\n\n_Sent from the web panel without a GitHub account; the reporter can delete it._",
   });
+  // deleted while the issue was being created: empty it again at once
+  if (!await zipInfo(env, code)) {
+    await github(env, "PATCH", `/repos/${env.PUBLIC_REPO}/issues/${issue.number}`,
+      { title: "[deleted] Report removed by the reporter", body: "The reporter deleted this report.", state: "closed" });
+    return fail(409, "the reporter deleted the report meanwhile");
+  }
   const info = { ...metadata, public: true, public_issue: issue.number };
   // a published report stays until the reporter or the developer deletes it
   await env.REPORTS.put("zip:" + code, value, { metadata: info });
-  await env.REPORTS.put("meta:" + code, JSON.stringify(meta));
+  await env.REPORTS.put("meta:" + code, JSON.stringify({ ...meta, contact: "" }));
   return json({ code, issue: issue.number, url: issue.html_url });
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(purgeOld(env, Date.now()).then(n => console.log("purged", n)));
+  },
   async fetch(req, env, ctx) {
     const url = new URL(req.url), now = Date.now();
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });

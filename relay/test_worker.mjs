@@ -15,7 +15,7 @@ const b = html.indexOf("// the plugin's status, field by field");
 const panel = (0, eval)(html.slice(a, b) + "\n;({ crc32, sha256hex, zipStore, scrubStr, scrubJson, secretHits })");
 const powSrc = /async function proofOfWork[\s\S]*?\n}\n/.exec(html)[0];
 const enc8 = s => new TextEncoder().encode(s);
-const proofOfWork = (0, eval)(`(sha256hex, enc8) => { ${powSrc}; return proofOfWork; }`)(panel.sha256hex, enc8);
+const proofOfWork = (0, eval)(`(sha256hex, enc8) => { const R = { gen: 0 }, REPORT_POW_MAX = 1 << 25; ${powSrc}; return (c, b) => proofOfWork(c, b, 0); }`)(panel.sha256hex, enc8);
 
 let fails = 0, n = 0;
 const ok = (c, msg) => { n++; if (!c) { fails++; console.log("FAIL", msg); } };
@@ -30,6 +30,8 @@ const sc = panel.scrubStr("/home/pi/printer_data/a.stdata http://192.168.1.5:712
 ok(!/\/home\/pi|192\.168|10\.0\.0|http/.test(sc) && sc.includes("~/printer_data") && sc.includes("/rootfs") && sc.includes("v0.13.0"), "scrubStr " + sc);
 const sj = panel.scrubJson({ runs: [{ stdata: "/home/pi/x/v.stdata" }], wobblescope: { url: "http://h", version: "1" }, x: 1.5 });
 ok(sj.runs[0].stdata === "v.stdata" && !("url" in sj.wobblescope) && sj.x === 1.5, "scrubJson");
+const sc2 = panel.scrubStr("fe80::1:2:3:4 b8:27:eb:12:34:56 serial: /dev/serial/by-id/usb-Klipper_stm32h723xx_1D0028-if00 at 23:01:37 rtsp://cam/x Kalico v2026.11.00-0");
+ok(!/fe80|b8:27|usb-Klipper|rtsp/.test(sc2) && sc2.includes("23:01:37") && sc2.includes("v2026.11.00-0"), "scrubStr addresses " + sc2);
 ok(panel.secretHits("password: hunter2hunter").length === 1, "secret hit");
 ok(panel.secretHits("123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawq").length >= 1, "telegram token");
 ok(panel.secretHits("speed 100 mm/s, H1 -50 %").length === 0, "no false secret");
@@ -41,13 +43,15 @@ class KV {
   async getWithMetadata(k, o) { const e = this.m.get(k); if (!e) return { value: null, metadata: null }; return { value: e.v, metadata: e.meta || null }; }
   async put(k, v, o = {}) { this.writes++; const meta = o.metadata ? JSON.parse(JSON.stringify(o.metadata)) : null; if (meta && JSON.stringify(meta).length > 1024) throw new Error("metadata too big"); this.m.set(k, { v: typeof v === "string" ? v : v.slice(0), meta, ttl: o.expirationTtl }); }
   async delete(k) { this.m.delete(k); }
+  async list({ prefix, limit }) { return { keys: [...this.m.keys()].filter(k => k.startsWith(prefix)).sort().slice(0, limit).map(k => ({ name: k, metadata: this.m.get(k).meta })) }; }
 }
 const gh = [];
-let ghFail = false;
+let ghFail = false, ghList = [];
 globalThis.fetch = async (url, init) => {
   const body = init.body ? JSON.parse(init.body) : null;
   gh.push({ url: String(url), method: init.method, body, auth: init.headers.Authorization });
   if (ghFail) return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 });
+  if (init.method === "GET" && /\/issues\?state=all/.test(url)) return new Response(JSON.stringify(/page=1$/.test(url) ? ghList : []), { status: 200 });
   const num = gh.length + 100;
   return new Response(JSON.stringify({ number: num, html_url: "https://github.com/x/y/issues/" + num }), { status: 201 });
 };
@@ -68,8 +72,12 @@ async function send(meta, zip = bundle(), reuse) {
   const fd = new FormData();
   fd.append("challenge", ch.challenge); fd.append("nonce", String(nonce));
   fd.append("meta", JSON.stringify(meta)); fd.append("bundle", zip, "report.zip");
-  const res = await call("/v1/report", { method: "POST", body: fd });
+  const res = await postForm(fd);
   return { res, j: await res.json(), ch };
+}
+async function postForm(fd) {
+  const r = new Response(fd), body = await r.arrayBuffer();
+  return call("/v1/report", { method: "POST", body, headers: { "Content-Type": r.headers.get("content-type"), "Content-Length": String(body.byteLength) } });
 }
 
 // ------------------------------------------------------------ private report
@@ -100,7 +108,7 @@ ok(rep.res.status === 400 && /used/.test(rep.j.error), "challenge reuse refused 
   const ch = await (await call("/v1/challenge")).json();
   const fd = new FormData();
   fd.append("challenge", ch.challenge); fd.append("nonce", "1"); fd.append("meta", '{"dest":"private"}'); fd.append("bundle", bundle(), "r.zip");
-  const r = await call("/v1/report", { method: "POST", body: fd });
+  const r = await postForm(fd);
   ok(r.status === 400, "bad proof of work refused (or nonce 1 happened to work)");
 }
 // forged challenge
@@ -108,7 +116,8 @@ ok(rep.res.status === 400 && /used/.test(rep.j.error), "challenge reuse refused 
   const fd = new FormData();
   fd.append("challenge", `${Math.floor(Date.now() / 1000)}.0123456789abcdef.${"a".repeat(32)}`); fd.append("nonce", "1");
   fd.append("meta", '{"dest":"private"}'); fd.append("bundle", bundle(), "r.zip");
-  ok((await call("/v1/report", { method: "POST", body: fd })).status === 400, "forged challenge refused");
+  ok((await postForm(fd)).status === 400, "forged challenge refused");
+  ok((await call("/v1/report", { method: "POST", body: fd })).status === 411, "no Content-Length refused");
 }
 // bad ZIPs
 {
@@ -124,12 +133,23 @@ ok(rep.res.status === 400 && /used/.test(rep.j.error), "challenge reuse refused 
   for (let i = z.length - 22; i > 0; i--) if (dv.getUint32(i, true) === 0x02014b50) { z[i + 10] = 8; break; }
   ok((await send({ dest: "private" }, new Blob([z]))).res.status === 400, "compressed entry refused");
   ok((await send({ dest: "nobody" })).res.status === 400, "bad destination refused");
+  const exe = await send({ dest: "private" }, bundle([{ name: "run.exe", data: enc8("MZ") }]));
+  ok(exe.res.status === 400 && /bad file name/.test(exe.j.error), "unknown file type refused");
+  const extra = new Uint8Array(await bundle().arrayBuffer());
+  const files = [{ name: "a.json", data: enc8("{}") }, { name: "b.txt", data: enc8("hidden") }];
+  const lie = panel.zipStore([...files, { name: "manifest.json", data: enc8(JSON.stringify({ type: "phase_correction-report", files: [{ name: "a.json", bytes: 2 }] })) }]);
+  const lj = await send({ dest: "private" }, lie);
+  ok(lj.res.status === 400 && /does not match/.test(lj.j.error), "file missing from the manifest refused " + JSON.stringify(lj.j) + extra.length);
+  const writes0 = env.REPORTS.writes;
+  await send({ dest: "private" }, new Blob([enc8("garbage again")]));
+  ok(env.REPORTS.writes === writes0, "a refused report costs no KV write");
 }
 // delete
 ok((await call(`/v1/report/${p1.j.code}/delete`, { method: "POST", body: JSON.stringify({ token: "nope" }) })).status === 403, "wrong delete token");
 const del = await call(`/v1/report/${p1.j.code}/delete`, { method: "POST", body: JSON.stringify({ token: p1.j.delete_token }) });
 ok(del.status === 200 && !env.REPORTS.m.has("zip:" + p1.j.code), "deleted");
-ok(gh.some(c => c.method === "PATCH" && /\/repos\/me\/pc-reports\/issues\/\d+$/.test(c.url) && c.body.state === "closed"), "private issue closed on delete");
+const blank = gh.find(c => c.method === "PATCH" && /\/repos\/me\/pc-reports\/issues\/\d+$/.test(c.url));
+ok(blank && blank.body.state === "closed" && /\[deleted\]$/.test(blank.body.title) && !blank.body.body.includes("me@example.com") && !blank.body.title.includes("Voron"), "private issue blanked on delete " + JSON.stringify(blank && blank.body));
 ok((await call(link.slice(BASE.length))).status === 404, "deleted report gone");
 
 // ------------------------------------------------------------ public report
@@ -145,22 +165,46 @@ const pubj = await pub.json();
 const pi = gh.find(c => c.url.endsWith("/repos/me/klipper-phase-correction/issues"));
 ok(pub.status === 200 && pi && !pi.body.body.includes("secret_me") && pi.body.body.includes("Voron 2.4"), "published without contact " + JSON.stringify(pubj));
 ok(pi && pi.body.title === "[test] Sovol SV08: Verification X -60 %", "public title: " + (pi && pi.body.title));
+ok(!env.REPORTS.m.get("meta:" + p2.j.code).v.includes("secret_me"), "contact not kept for publishing");
 ok(gh.some(c => c.url.endsWith("/repos/me/pc-reports/issues") && /^PC-\S+ \[test\] \[wants public\] Sovol SV08: /.test(c.body.title)), "queued title");
 ok((await call(`/v1/file/${p2.j.code}`)).status === 200, "public download without signature");
 const again = await call(`/v1/publish/${p2.j.code}`, { method: "POST", headers: { Authorization: "Bearer admin-token-xyz" } });
 ok(again.status === 200 && gh.filter(c => c.url.endsWith("/repos/me/klipper-phase-correction/issues")).length === 1, "publish is idempotent");
 const del2 = await call(`/v1/report/${p2.j.code}/delete`, { method: "POST", body: JSON.stringify({ token: p2.j.delete_token }) });
-ok(del2.status === 200 && gh.some(c => c.method === "PATCH" && c.url.includes("/klipper-phase-correction/issues/") && c.body.state === "closed"), "reporter can delete the public issue");
+ok(del2.status === 200 && gh.some(c => c.method === "PATCH" && c.url.includes("/klipper-phase-correction/issues/") && c.body.state === "closed" && /^\[deleted\]/.test(c.body.title)), "reporter can delete the public issue");
 
-// GitHub down: the report is still stored
+// plugin version is the only field outside a code block: anything else is dropped
+gh.length = 0;
+const p4 = await send({ dest: "private", plugin: "0.13\n@tetsu97 ![x](http://evil/p.png)", summary: ["x"] });
+const iss4 = gh.find(c => c.url.endsWith("/repos/me/pc-reports/issues"));
+ok(p4.res.status === 200 && iss4 && !iss4.body.body.includes("@tetsu97") && !iss4.body.body.includes("evil"), "plugin field cannot inject");
+
+// daily purge: private issues older than 90 days lose their details
+gh.length = 0;
+const old = new Date(Date.now() - 91 * 86400e3).toISOString();
+ghList = [
+  { number: 1, created_at: old, body: "Report **PC-AAAA-BBBB** ... me@example.com\n<!-- pc-report:PC-AAAA-BBBB -->" },
+  { number: 2, created_at: old, body: "Report **PC-CCCC-DDDD**: expired\n\n<!-- pc-purged -->" },
+  { number: 3, created_at: new Date().toISOString(), body: "<!-- pc-report:PC-EEEE-FFFF -->" },
+];
+let job;
+await worker.scheduled({}, env, { waitUntil: pr => { job = pr; } });
+await job;
+const purged = gh.filter(c => c.method === "PATCH");
+ok(purged.length === 1 && purged[0].url.endsWith("/issues/1") && /\[expired\]$/.test(purged[0].body.title) && !purged[0].body.body.includes("me@example.com"), "old private issue purged " + JSON.stringify(purged.map(c => c.url)));
+
+// GitHub down: the reporter is told and nothing is kept
 ghFail = true;
+const keys0 = env.REPORTS.m.size;
 const p3 = await send({ dest: "private", summary: ["x"] });
-ok(p3.res.status === 200 && env.REPORTS.m.has("zip:" + p3.j.code), "stored when GitHub fails");
+ok(p3.res.status === 502 && !p3.j.code && [...env.REPORTS.m.keys()].filter(k => k.startsWith("zip:")).length === [...env.REPORTS.m.keys()].filter(k => k.startsWith("zip:")).length && env.REPORTS.m.size <= keys0 + 1, "not stored when GitHub fails " + JSON.stringify(p3.j));
 ghFail = false;
+const use = JSON.parse(env.REPORTS.m.get("usage").v);
+ok(Object.values(use.days)[0].n === 3 && Object.values(use.days)[0].bytes > 0, "usage counted " + JSON.stringify(use));
 // CORS
 const opt = await call("/v1/report", { method: "OPTIONS" });
 ok(opt.status === 204 && opt.headers.get("Access-Control-Allow-Origin") === "*", "CORS preflight");
-// KV writes per private report: pow + zip + day counter
+// KV writes per private report: pow + zip + usage
 console.log("KV writes:", env.REPORTS.writes);
 console.log(fails ? `${fails} of ${n} FAILED` : `all ${n} ok`);
 process.exit(fails ? 1 : 0);

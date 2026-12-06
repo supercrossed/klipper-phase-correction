@@ -11,21 +11,28 @@
   reversals in Klipper and Kalico found no step timing problems.
   `speed_min`, `speed_full` and `blend_band` still override it.
 * **Report from the panel.** *Past tests* has a tick per test and a
-  *Report* button (also *Report a problem* without tests, and *save this
-  result as one ZIP* in the verification view): one ZIP built in the
-  browser with the picked tests' JSON and PNG files (paths, URLs and IP
-  addresses removed), optionally the plugin's state, the profile and the
-  settings, and a comment, with a manifest of sizes and SHA-256 hashes.
+  *Report* button (also *Report a problem* without tests, and *send this
+  result* in the verification view): one ZIP built in the browser with
+  the picked tests' JSON and PNG files (paths, URLs, IP and MAC addresses,
+  serial ports and the printer's name removed from the text files),
+  optionally the plugin's state, the profile, the settings and
+  `klippy.log` (the last three starts, its `printer.cfg` copies cut down
+  to the motor, driver, MCU and accelerometer sections, without macros
+  and serial numbers), and a comment, with a manifest of sizes and
+  SHA-256 hashes.
   The report says what it is (test result, problem, question), the
   printer model and a title, plus the firmware, kinematics and drivers
   the panel finds.
   Every file can be inspected before saving; text that looks like a
-  password, token, webhook or e-mail address is flagged. Raw data and logs
-  are never included. `relay/` holds an optional Cloudflare Worker (free
+  password, token, webhook or e-mail address is flagged. Raw data is
+  never included. `relay/` holds an optional Cloudflare Worker (free
   plan, no domain) that receives reports without a GitHub account, keeps
   them private for the developer or publishes them on GitHub after a
   review, at the sender's choice. It runs at
-  `pc-reports.phasecorrection.workers.dev`.
+  `pc-reports.phasecorrection.workers.dev`. A report the service cannot
+  pass on is refused (the panel says so) instead of kept unseen; after
+  90 days the ZIP expires and the private issue is blanked; a delete by
+  the sender empties both issues.
 * **Shared reports hold no paths or host names.** Shake&Tune manifests
   name the recordings by file name (they had the full path with the home
   directory), Wobblescope manifests no longer keep the server URL, and the

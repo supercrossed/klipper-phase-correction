@@ -1,8 +1,9 @@
 # Report relay
 
 The web panel's *Past tests* → **Report** builds one ZIP in the browser: the
-picked test reports (paths, URLs and IP addresses removed), optionally the
-plugin's state, the profile and the measurement settings, and a comment. The
+picked test reports (paths, URLs, IP and MAC addresses, serial ports and the
+printer's name removed), optionally the plugin's state, the profile, the
+measurement settings and a cleaned `klippy.log`, and a comment. The
 user sees every file and its content first. **Save ZIP** keeps it on the
 device; **Send** (only when the panel has a relay address) uploads it here,
 to a [Cloudflare Worker](worker.js) on the free plan, with no account needed
@@ -12,24 +13,32 @@ on the user's side.
 
 | | Only the developer | Public on GitHub |
 |---|---|---|
-| Stored | Workers KV, deleted after 90 days | the same until published; published reports stay until deleted |
-| Issue | in the private repository (`PRIVATE_REPO`), label `private` | in the private repository, label `wants-public` |
+| Stored | the ZIP in Workers KV, deleted after 90 days | the same until published; published reports stay until deleted |
+| Issue | in the private repository (`PRIVATE_REPO`), label `private`; after 90 days a daily cron job blanks it (title and body: printer, comment, contact) | in the private repository, label `wants-public`; blanked after 90 days like a private one |
 | Published | never | when the developer adds the label `publish`: an issue in `PUBLIC_REPO` with the tests, the comment and a download link, **without the contact** |
 | Download | signed link in the private issue only | the same; after publishing, the public link |
-| Delete | the panel that sent it (it keeps the report code and a delete token in the browser): removes the ZIP and closes the issue(s) | the same, also the public issue |
+| Delete | the panel that sent it (it keeps the report code and a delete token in the browser): blanks and closes the private issue, then removes the ZIP | the same; the public issue is emptied and closed. GitHub keeps an issue's edit history, so the developer deletes the public issue by hand (the relay leaves a note in the private issue) |
 
 The relay keeps no IP addresses (the rate limiter uses the address and does not
 store it), sets no cookies and has no other data than the ZIP and the form
 fields (destination, kind, printer, title, what the panel found on the
-printer, tests summary, comment, contact). It accepts only the
-panel's format: an uncompressed ZIP of at most 20 MB and 64 files with plain
-names and a `manifest.json`. A small proof of work (a second or two in the
+printer, tests summary, comment, contact); the contact is only in the
+private issue, never in what is kept for publishing. The data is at
+Cloudflare (the Worker and KV) and GitHub (the issues). It accepts only the
+panel's format: an uncompressed ZIP of at most 20 MB and 64 files
+(`.json`, `.png`, `.txt`, `.log`, plain names) whose `manifest.json` lists
+exactly those files and sizes. A small proof of work (a second or two in the
 browser) replaces a CAPTCHA, so the panel loads no third-party script; there
-is a rate limit per client and a daily limit for the whole service.
+is a rate limit per client (5 a minute) and limits for the whole service
+(200 reports and 150 MB a day, 800 MB kept; KV's free plan has 1 GB and
+1000 writes a day, a report costs 3 writes). A report is refused, not kept,
+when the issue cannot be created (GitHub down, token expired): the panel
+tells the sender to save the ZIP.
 
 User text goes into code blocks in the issues (no markdown, links or
-@mentions). Treat every received ZIP as untrusted: open the JSON files with
-a text editor or the panel, never run anything from a report.
+@mentions); the plugin version, the only field outside one, must be a plain
+version string. Treat every received ZIP as untrusted: open the JSON files
+with a text editor or the panel, never run anything from a report.
 
 ## Setup (once)
 
@@ -46,7 +55,8 @@ a text editor or the panel, never run anything from a report.
    ```sh
    npx wrangler secret put GITHUB_TOKEN      # the token
    openssl rand -hex 32 | npx wrangler secret put HMAC_SECRET
-   openssl rand -hex 32 | tee /dev/stderr | npx wrangler secret put ADMIN_TOKEN
+   openssl rand -hex 32 > admin-token.txt      # keep it for step 6, then delete the file
+   npx wrangler secret put ADMIN_TOKEN < admin-token.txt
    ```
 
 5. `npx wrangler deploy` prints the address
@@ -58,8 +68,12 @@ a text editor or the panel, never run anything from a report.
    relay: `https://pc-reports.phasecorrection.workers.dev/v1`). Empty, the
    panel only saves the ZIP.
 
-The token expires after at most a year: create a new one and repeat
-`npx wrangler secret put GITHUB_TOKEN`.
+The GitHub token expires on the date chosen when it was created. Before
+that, create a new one and repeat `npx wrangler secret put GITHUB_TOKEN`
+(on macOS, copy it and run `pbpaste | npx wrangler secret put GITHUB_TOKEN`,
+so it never appears on screen). An expired token makes every *Send* fail
+with a message to save the ZIP; nothing is lost silently. Logs of the
+Worker: Cloudflare dashboard → Workers → pc-reports → Logs.
 
 ## API
 
@@ -67,9 +81,10 @@ The token expires after at most a year: create a new one and repeat
 |---|---|
 | `GET /v1/challenge` | `{challenge, bits}` for the proof of work |
 | `POST /v1/report` | form: `challenge`, `nonce`, `meta` (JSON: `dest` `private`/`public`, `kind` `result`/`problem`/`question`, `printer`, `title`, `detected`, `plugin`, `summary` [lines], `comment`, `contact`), `bundle` (the ZIP) → `{code, delete_token, dest}` |
-| `POST /v1/report/<code>/delete` | JSON `{token}` |
+| `POST /v1/report/<code>/delete` | JSON `{token}` (at most 1 kB) |
 | `GET /v1/file/<code>?k=<signature>` | the ZIP (no signature needed once published) |
 | `POST /v1/publish/<code>` | `Authorization: Bearer <ADMIN_TOKEN>`; only for `dest: public` |
+| cron (daily, `wrangler.toml`) | blanks private issues older than 90 days |
 
 Test: `node relay/test_worker.mjs` (the panel's own ZIP writer, an in-memory
 KV and a fake GitHub API).

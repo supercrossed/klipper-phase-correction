@@ -19,5 +19,10 @@ simple = { limit = 5, period = 60 }
 PRIVATE_REPO = "tetsu97/pc-reports"
 PUBLIC_REPO = "tetsu97/klipper-phase-correction"
 
+# daily: private issues older than 90 days are blanked (worker.js purgeOld)
+[triggers]
+crons = ["17 3 * * *"]
+
+# logs (errors such as an expired GitHub token): dashboard -> Workers -> Logs
 [observability]
-enabled = false
+enabled = true

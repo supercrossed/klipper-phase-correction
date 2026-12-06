@@ -292,10 +292,12 @@ or verification pops up in Mainsail, Fluidd and KlipperScreen.
 1. Install, calibrate and run `PHASE_CORRECTION_VERIFY`. A result without improvement, or
    an error, is as useful as a good one.
 2. If you can, run `PHASE_CORRECTION_VERIFY` again a day later without recalibrating.
-3. [Open a test report](https://github.com/tetsu97/klipper-phase-correction/issues/new?template=test-report.yml)
+3. Send the result: in the [web panel](docs/web_panel.md), *Past tests* → tick the tests →
+   **Report**. It sends them, without any account, either **only to the developer**
+   (private) or **public on GitHub** (after a check). Or
+   [open a test report](https://github.com/tetsu97/klipper-phase-correction/issues/new?template=test-report.yml)
    with the newest `calibration-*.json` / `verify-*.json` (+ `.png`) from
-   `printer_data/config/phase_correction/`. The web panel's verification tab has a link
-   that opens the form already filled in from the report.
+   `printer_data/config/phase_correction/` (*Report* → *Save ZIP* packs them for you).
 4. Questions, quick results or just chatting about it: the **klipper-phase-correction**
    thread in the **#voc_works** forum (VOC section) of the [Voron Discord](https://discord.gg/voron).
 
@@ -333,7 +335,15 @@ firmware fork and without a fast driver bus. [Full comparison](docs/how_it_works
 
 ### How do I report a problem or share my logs?
 
-* **GitHub (preferred, results stay findable):**
+* **Web panel (easiest, no account):** *Past tests* → tick the tests → **Report**
+  (with nothing ticked: *Report a problem*). Fill in the printer and a title, tick
+  `klippy.log` for an error, look at what is in it and send it **only to the developer**
+  (private, deleted after 90 days or when you delete it) or **public on GitHub**
+  (after the developer's check, without your contact). The panel removes paths, IP
+  addresses and the printer's name, cuts the `printer.cfg` in `klippy.log` down to the
+  motor, driver and accelerometer sections, and points out anything that looks like a
+  password or token. You get a report code; mention it if you write about it.
+* **GitHub (results stay findable):**
   [open an issue](https://github.com/tetsu97/klipper-phase-correction/issues/new/choose).
   For a measurement use the *Test report* template; the link in the web panel's
   verification tab fills in the versions, motors and result of that report
@@ -342,7 +352,8 @@ firmware fork and without a fast driver bus. [Full comparison](docs/how_it_works
   (VOC section) of the [Voron Discord](https://discord.gg/voron), for questions and quick
   results.
 
-Attach (drag and drop into the issue or the Discord message):
+Attach (drag and drop into the issue or the Discord message; *Report* → *Save ZIP* in the
+web panel packs the reports, the plugin's state and a cleaned `klippy.log` into one file):
 
 | File | Where |
 |---|---|
