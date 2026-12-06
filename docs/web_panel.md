@@ -155,10 +155,9 @@ Controls: the **motor** (every motor of the profile, the members of an
 AWD group and `stepper a0`-style names included), the **direction** (each
 has its own tables), the **motor speed** (log slider over the profile's
 range, snapping to calibrated speeds, or type a value) and **Play / Pause**
-with a slider for the position in the electrical cycle. The moving point
-runs slowed down by the factor shown; it stops when the tab or the browser
-tab is hidden, and with `prefers-reduced-motion` it stands still until you
-press *Play*.
+with a slider for the position in the electrical cycle. The tab opens
+paused; after *Play* the point runs slowed down by the factor shown, and it
+stops when the tab or the browser tab is hidden.
 
 1. **The motor is not perfect** (*estimate*): commanded position (the
    diagonal) against the estimated actual one over one electrical cycle,

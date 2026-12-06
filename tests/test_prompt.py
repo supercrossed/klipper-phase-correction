@@ -78,8 +78,9 @@ class Guide(unittest.TestCase):
 
     def test_every_step_is_one_prompt(self):
         for k, m in enumerate(self.steps(READY)):
-            self.assertTrue(m[0].startswith("action:prompt_begin Phase "
-                                            "correction guide %d/5" % (k + 1)))
+            self.assertTrue(m[0].startswith("action:prompt_begin Guide "
+                                            "%d/5: " % (k + 1)))
+            self.assertLessEqual(len(m[0]) - len("action:prompt_begin "), 26)
             self.assertEqual(m[-1], "action:prompt_show")
             self.assertEqual(sum(x.startswith("action:prompt_begin")
                                  for x in m), 1)

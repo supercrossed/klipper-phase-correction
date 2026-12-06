@@ -105,11 +105,12 @@ def guide_messages(step, plan, ready):
     blocks = [t for lvl, t in ready if lvl == "block"]
     only_homing = blocks and all(t.startswith("Axes not homed")
                                  for t in blocks)
-    title = "Phase correction guide %d/%d: " % (step + 1, GUIDE_STEPS)
+    # short: Mainsail cuts a long title at the dialog width
+    title = "Guide %d/%d: " % (step + 1, GUIDE_STEPS)
     buttons = []
     if step == 0:
-        title += "motors are not perfectly even"
-        text = ["A stepper motor should move evenly through each electrical "
+        title += "motor error"
+        text = ["Phase correction, first calibration. A stepper motor should move evenly through each electrical "
                 "cycle (4 full steps, 0.8 mm of belt on a typical printer).",
                 "In reality it runs a little ahead and a little behind, the "
                 "same way in every cycle. The printer turns that into "
@@ -124,7 +125,7 @@ def guide_messages(step, plan, ready):
                 "Each speed has its own correction, measured by the "
                 "calibration; above the calibrated speeds it fades out."]
     elif step == 2:
-        title += "what the calibration does"
+        title += "calibration"
         motors = plan.get("motors") or []
         text = ["%s for %d motor%s (%s), then %s to verify." % (
                     _minutes(plan.get("cal_min", 1)), len(motors),
@@ -140,7 +141,7 @@ def guide_messages(step, plan, ready):
                 "At the end the profile is saved and the correction is "
                 "switched on."]
     elif step == 3:
-        title += "is the printer ready?"
+        title += "ready?"
         text = ["%s: %s" % (LEVEL[lvl], t) for lvl, t in ready]
         text.append("Only you can check: the whole bed is clear (no clips, "
                     "dock or parked carriage in the way), nothing loose on "
@@ -150,7 +151,7 @@ def guide_messages(step, plan, ready):
             buttons.append("action:prompt_button Home all axes...|%s "
                            "ACTION=home_ask FROM=3|primary" % GUIDE)
     else:
-        title += "reading the result"
+        title += "the result"
         text = ["After the calibration, Verify runs the speeds again with "
                 "the correction off and on, in random order, and prints the "
                 "change per motor.",

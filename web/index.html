@@ -2530,7 +2530,8 @@ function hiwModel(tables, hs, period, sign, cfg) {
 
 const HIW = S.hiw = { load: null, profile: null, cfg: null, err: null, missing: false,
   motor: null, dir: 1, v: null, pos: 0, zoom: null, measH: null, ver: new Map(), model: null, geo: null,
-  play: !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) };
+  // paused until Play: a moving chart is hard to read at first sight
+  play: false };
 const HIW_DOCS = "https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/how_it_works.md";
 const HIW_EX = ` <span class="src edit" style="margin-left:6px">example</span>`;
 function viewHow() { return `<div id="hiw"><div class="empty">Loading the ${S.guide != null ? "guide" : "profile"}…</div></div>`; }
