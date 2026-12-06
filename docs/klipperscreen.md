@@ -25,6 +25,7 @@ on printers with a `[phase_correction]` section.
 
 | Item | Does |
 |---|---|
+| First calibration guide | `PHASE_CORRECTION_GUIDE`: five pop-ups (what the correction does, what the calibration will do, readiness, how to read the result); Home and Calibrate in it ask once more |
 | Home all | `G28` (the measurements need homed axes) |
 | Verify (on vs off) | `PHASE_CORRECTION_VERIFY`, after a confirmation |
 | Calibrate | `PHASE_CORRECTION_CALIBRATE`, after a confirmation |

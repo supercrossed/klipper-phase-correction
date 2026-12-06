@@ -59,7 +59,9 @@ below).
   (`web/demo/`, `tests/test_web_demo.py` checks the pair) - labelled on
   every view and never shown as your result. The guide sends nothing to the
   printer; its last step opens the usual *Calibrate…* dialog (or *Home all
-  axes…*). `?guide=N` opens step N.
+  axes…*). `?guide=N` opens step N. The same guide as a pop-up for
+  Mainsail, Fluidd and KlipperScreen, text only: `PHASE_CORRECTION_GUIDE`
+  ([calibration](calibration.md)).
 * **Live progress**: while `PHASE_CORRECTION_CALIBRATE` or
   `PHASE_CORRECTION_VERIFY` runs, from the panel or from the console, you see
   the point, speed, direction, ON/OFF state, remaining time and the console

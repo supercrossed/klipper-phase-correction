@@ -53,3 +53,135 @@ def messages(run, lines, enabled):
     out.append("action:prompt_footer_button Close|%s|secondary" % COMMAND)
     out.append("action:prompt_show")
     return out
+
+
+# ---------------------------------------------------------------- guide
+# PHASE_CORRECTION_GUIDE: the web panel's first calibration guide as a
+# pop-up, for Mainsail, Fluidd and KlipperScreen.  Text only; the page
+# (/phase-correction/?guide=0) has the animations.  Nothing here moves the
+# printer: Home and Calibrate each ask once more before they run.
+GUIDE = "PHASE_CORRECTION_GUIDE"
+GUIDE_STEPS = 5
+WEB = ("With animations: the Phase correction page next to Mainsail or "
+       "Fluidd, /phase-correction/?guide=0")
+LEVEL = {"ok": "OK", "block": "FIX", "warn": "CHECK", "info": "NOTE"}
+
+
+def _minutes(m):
+    return "about %d min" % max(1, int(round(m)))
+
+
+def guide_messages(step, plan, ready):
+    """action:prompt lines (without '// ') for one guide step.
+
+    plan: {"cal_min", "verify_min", "motors": [labels], "kinematics"};
+    ready: [(level, text)] with level ok/block/warn/info, from
+    PhaseCorrection.guide_ready(); a "block" item keeps Calibrate away."""
+    step = max(0, min(GUIDE_STEPS - 1, int(step)))
+    blocks = [t for lvl, t in ready if lvl == "block"]
+    only_homing = blocks and all(t.startswith("Axes not homed")
+                                 for t in blocks)
+    title = "Phase correction guide %d/%d: " % (step + 1, GUIDE_STEPS)
+    buttons = []
+    if step == 0:
+        title += "motors are not perfectly even"
+        text = ["A stepper motor should move evenly through each electrical "
+                "cycle (4 full steps, 0.8 mm of belt on a typical printer).",
+                "In reality it runs a little ahead and a little behind, the "
+                "same way in every cycle. The printer turns that into "
+                "toolhead vibration, one cause of fine vertical banding "
+                "(VFA) on walls.", WEB]
+    elif step == 1:
+        title += "the fix"
+        text = ["The plugin sends every STEP pulse a few microseconds "
+                "earlier or later, so that the error cancels.",
+                "The motor makes the same steps as before; nothing is "
+                "flashed and no driver setting changes.",
+                "Each speed has its own correction, measured by the "
+                "calibration; above the calibrated speeds it fades out."]
+    elif step == 2:
+        title += "what the calibration does"
+        motors = plan.get("motors") or []
+        text = ["%s for %d motor%s (%s), then %s to verify." % (
+                    _minutes(plan.get("cal_min", 1)), len(motors),
+                    "" if len(motors) == 1 else "s",
+                    ", ".join(motors) or "-",
+                    _minutes(plan.get("verify_min", 1))),
+                "Z moves to the calibration height and the toolhead to the "
+                "bed centre. Then, one motor at a time, it runs fast strokes "
+                "back and forth through the centre while the accelerometer "
+                "records.",
+                "It is loud at the top speeds. PHASE_CORRECTION_STOP ends it "
+                "after the current point; the previous profile then stays.",
+                "At the end the profile is saved and the correction is "
+                "switched on."]
+    elif step == 3:
+        title += "is the printer ready?"
+        text = ["%s: %s" % (LEVEL[lvl], t) for lvl, t in ready]
+        text.append("Only you can check: the whole bed is clear (no clips, "
+                    "dock or parked carriage in the way), nothing loose on "
+                    "the toolhead, the accelerometer firmly mounted, cables "
+                    "free to follow.")
+        if only_homing:
+            buttons.append("action:prompt_button Home all axes...|%s "
+                           "ACTION=home_ask FROM=3|primary" % GUIDE)
+    else:
+        title += "reading the result"
+        text = ["After the calibration, Verify runs the speeds again with "
+                "the correction off and on, in random order, and prints the "
+                "change per motor.",
+                "Look at the speeds you print at. Weak harmonics may be "
+                "skipped, that is normal. The correction removes the "
+                "motor's own error, not frame resonances, so the vibration "
+                "as a whole changes less than the motor harmonics.",
+                "The pop-up after the calibration offers Verify; the web "
+                "panel draws the charts."]
+        if not blocks:
+            buttons.append("action:prompt_button Calibrate...|%s "
+                           "ACTION=calibrate_ask|primary" % GUIDE)
+        elif only_homing:
+            text.append("Calibrate needs homed axes.")
+            buttons.append("action:prompt_button Home all axes...|%s "
+                           "ACTION=home_ask FROM=4|primary" % GUIDE)
+        else:
+            text.append("Not ready to calibrate: %s" % blocks[0])
+    out = ["action:prompt_begin " + _clean(title)]
+    out += ["action:prompt_text " + _clean(t) for t in text if t]
+    out += buttons
+    if step:
+        out.append("action:prompt_footer_button Back|%s STEP=%d|secondary"
+                   % (GUIDE, step - 1))
+    out.append("action:prompt_footer_button Close|%s ACTION=close|secondary"
+               % GUIDE)
+    if step < GUIDE_STEPS - 1:
+        out.append("action:prompt_footer_button Next|%s STEP=%d|primary"
+                   % (GUIDE, step + 1))
+    out.append("action:prompt_show")
+    return out
+
+
+def guide_confirm(action, back):
+    """The second question before anything moves: action home or
+    calibrate; back is the step the Back button returns to."""
+    if action == "home":
+        title = "Home all axes?"
+        text = ["Sends G28: X, Y and Z home the way your printer's homing "
+                "does (homing macros and probe included).",
+                "Make sure nothing is in the way of the toolhead and the "
+                "bed."]
+        yes = "Home|%s ACTION=home FROM=%d|primary" % (GUIDE, back)
+    else:
+        title = "Start calibration?"
+        text = ["The toolhead runs fast strokes across the whole bed, one "
+                "motor at a time; Z moves to the calibration height first.",
+                "Whole bed clear, nothing loose on the toolhead. "
+                "PHASE_CORRECTION_STOP ends it after the current point.",
+                "The new profile is saved and enabled when it finishes."]
+        yes = "Start calibration|%s ACTION=calibrate|primary" % GUIDE
+    out = ["action:prompt_begin " + _clean(title)]
+    out += ["action:prompt_text " + _clean(t) for t in text]
+    out.append("action:prompt_footer_button Back|%s STEP=%d|secondary"
+               % (GUIDE, back))
+    out.append("action:prompt_footer_button " + yes)
+    out.append("action:prompt_show")
+    return out

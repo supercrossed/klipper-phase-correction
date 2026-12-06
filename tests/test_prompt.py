@@ -61,3 +61,84 @@ class Prompt(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PLAN = {"cal_min": 11.6, "verify_min": 6.8,
+        "motors": ["stepper_x", "stepper_y"], "kinematics": "corexy"}
+READY = [("ok", "numpy installed"), ("ok", "stepper_x: accelerometer adxl345"),
+         ("ok", "Axes homed")]
+UNHOMED = [("ok", "numpy installed"), ("block", "Axes not homed: X, Y, Z")]
+NO_NUMPY = [("block", "numpy missing"), ("block", "Axes not homed: Z")]
+
+
+class Guide(unittest.TestCase):
+    def steps(self, ready):
+        return [prompt.guide_messages(k, PLAN, ready)
+                for k in range(prompt.GUIDE_STEPS)]
+
+    def test_every_step_is_one_prompt(self):
+        for k, m in enumerate(self.steps(READY)):
+            self.assertTrue(m[0].startswith("action:prompt_begin Phase "
+                                            "correction guide %d/5" % (k + 1)))
+            self.assertEqual(m[-1], "action:prompt_show")
+            self.assertEqual(sum(x.startswith("action:prompt_begin")
+                                 for x in m), 1)
+            for x in m:
+                if "button" in x:
+                    # label|command|style, and only guide commands
+                    label, cmd, style = x.split(" ", 1)[1].split("|")
+                    self.assertTrue(cmd.startswith("PHASE_CORRECTION_GUIDE"),
+                                    x)
+                    self.assertIn(style, ("primary", "secondary"))
+                else:
+                    self.assertNotIn("|", x)
+                    self.assertLessEqual(len(x), 230)
+
+    def test_navigation(self):
+        m = self.steps(READY)
+        self.assertFalse(any("Back|" in x for x in m[0]))
+        self.assertIn("action:prompt_footer_button Next|"
+                      "PHASE_CORRECTION_GUIDE STEP=1|primary", m[0])
+        self.assertIn("action:prompt_footer_button Back|"
+                      "PHASE_CORRECTION_GUIDE STEP=3|secondary", m[4])
+        self.assertFalse(any("Next|" in x for x in m[4]))
+        for s in m:
+            self.assertTrue(any("ACTION=close" in x for x in s))
+        # out-of-range steps are clamped
+        self.assertEqual(prompt.guide_messages(9, PLAN, READY), m[4])
+
+    def test_plan_and_readiness_shown(self):
+        m = self.steps(READY)
+        self.assertIn("action:prompt_text about 12 min for 2 motors "
+                      "(stepper_x, stepper_y), then about 7 min to verify.",
+                      m[2])
+        self.assertIn("action:prompt_text OK: Axes homed", m[3])
+
+    def test_moves_only_after_a_second_question(self):
+        # nothing in the steps runs G28 or CALIBRATE itself
+        for ready in (READY, UNHOMED, NO_NUMPY):
+            for s in self.steps(ready):
+                for x in s:
+                    self.assertNotIn("ACTION=home|", x)
+                    self.assertNotIn("ACTION=calibrate|", x)
+        c = prompt.guide_confirm("calibrate", 4)
+        self.assertIn("action:prompt_footer_button Start calibration|"
+                      "PHASE_CORRECTION_GUIDE ACTION=calibrate|primary", c)
+        self.assertIn("action:prompt_footer_button Back|"
+                      "PHASE_CORRECTION_GUIDE STEP=4|secondary", c)
+        h = prompt.guide_confirm("home", 3)
+        self.assertIn("action:prompt_footer_button Home|"
+                      "PHASE_CORRECTION_GUIDE ACTION=home FROM=3|primary", h)
+
+    def test_calibrate_offered_only_when_ready(self):
+        cal = lambda r: any("ACTION=calibrate_ask" in x
+                            for x in prompt.guide_messages(4, PLAN, r))
+        home = lambda r, k: any("ACTION=home_ask" in x
+                                for x in prompt.guide_messages(k, PLAN, r))
+        self.assertTrue(cal(READY))
+        self.assertFalse(cal(UNHOMED) or cal(NO_NUMPY))
+        self.assertTrue(home(UNHOMED, 3) and home(UNHOMED, 4))
+        # homing would not help: no Home button, the reason instead
+        self.assertFalse(home(NO_NUMPY, 3) or home(NO_NUMPY, 4))
+        self.assertIn("action:prompt_text Not ready to calibrate: "
+                      "numpy missing", prompt.guide_messages(4, PLAN, NO_NUMPY))

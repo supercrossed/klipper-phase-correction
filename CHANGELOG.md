@@ -12,6 +12,12 @@
   step opens the usual Calibrate dialog. *Before calibrating* on the
   Overview lists numpy, the accelerometer per motor, homing, motors,
   kinematics and more, live, plus what only you can check.
+* **`PHASE_CORRECTION_GUIDE`**: the guide as a pop-up (Klipper's
+  `action:prompt`) for Mainsail, Fluidd and KlipperScreen, text only, with
+  the run time and motors of this printer and a live readiness check. Its
+  *Home all axes…* and *Calibrate…* buttons ask once more before anything
+  moves. Without a profile, Klipper's start prints a one-line hint to it.
+  KlipperScreen menu: new item *First calibration guide*.
 * Panel: Calibrate, Verify, Live and the vibration test are greyed out when
   numpy is missing or no accelerometer is configured, as the next-step
   card already said (the buttons were active and the run failed at once).

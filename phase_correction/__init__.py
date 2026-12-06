@@ -242,7 +242,7 @@ class PhaseCorrection:
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
                 "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE",
                 "SHAKETUNE", "WOBBLESCOPE", "VIBRATION_TEST", "STOP", "PLOT",
-                "PROMPT"]
+                "PROMPT", "GUIDE"]
         if self.debug:
             # tests and research: change the live state without calibration
             cmds += ["SET", "TABLE", "REF", "DIRECT_TEST"]
@@ -572,6 +572,15 @@ class PhaseCorrection:
         for n, st in self.steppers.items():
             caps[n] = {k: (v is True) for k, v in capabilities(st).items()}
         self.caps = caps
+        if not self.store.has() and self.profile_error is None \
+                and not self.broken:
+            try:
+                self.printer.lookup_object("gcode").respond_info(
+                    "phase_correction: not calibrated yet. "
+                    "PHASE_CORRECTION_GUIDE explains the calibration step "
+                    "by step, with a readiness check.")
+            except Exception:
+                logging.exception("phase_correction: guide hint")
         self.reactor.register_timer(self._plot_missing,
                                     self.reactor.monotonic() + 20.0)
         self.auto_deadline = self.reactor.monotonic() + AUTO_SETTLE_S
@@ -1132,6 +1141,114 @@ class PhaseCorrection:
         if action != "close":
             self.printer.lookup_object("gcode").run_script_from_command(
                 "PHASE_CORRECTION_" + action.upper())
+
+    # first calibration guide (prompt.guide_messages) -----------------------
+    def guide_plan(self):
+        """Run times (minutes) and the motors, as the web panel estimates
+        them: default speeds the toolhead limit allows x time per speed."""
+        ss = self.speed_status() or {}
+        try:
+            vmax = self.toolhead.get_status(
+                self.reactor.monotonic())["max_velocity"]
+        except Exception:
+            vmax = None
+        lim = min(ss.get("max_speed") or 250.0, vmax or 1e9)
+        guess = 0.7071 if "corexy" in str(self.kinematics_name) else 1.0
+        out = {"motors": [" + ".join(self.group_of(n))
+                          for n in self.names if self.is_leader(n)],
+               "kinematics": self.kinematics_name}
+        for t, key in (("calibration", "cal_min"), ("verify", "verify_min")):
+            n = 0
+            for d in (ss.get("defaults") or {}).values():
+                un = d.get("un") or guess
+                n += sum(1 for v in (ss.get(t) or d[t]) if v * un <= lim + 1e-9)
+            sec = (ss.get("sec_per_speed") or {}).get(t, 30.0)
+            out[key] = max(1.0, n * sec / 60.0)
+        return out
+
+    def guide_ready(self):
+        """[(level, text)]: what keeps a calibration from starting
+        ("block", the same as the web panel's toolbar) and what is worth a
+        look ("warn"), from the live state; read-only."""
+        out = []
+        if self.broken:
+            out.append(("block", "plugin disabled: %s" % self.broken))
+        if self.progress is not None or self.background is not None:
+            out.append(("block", "a measurement is running"))
+        elif self.is_printing():
+            out.append(("block", "printing or paused: finish the job first"))
+        out.append(("ok", "numpy installed") if self.has_numpy else
+                   ("block", "numpy missing in Klipper's Python environment:"
+                             " install it, then restart Klipper"))
+        if not self._accel_chips:
+            out.append(("block", "no accelerometer in the configuration"))
+        else:
+            for n, a in self.accel_status().items():
+                label = " + ".join(self.group_of(n))
+                src = a.get("source") or ""
+                if a.get("chip") and not a.get("found"):
+                    out.append(("warn", "%s: accelerometer %s is not loaded"
+                                % (label, a["chip"])))
+                elif ", also " in src:
+                    out.append(("warn", "%s: %s, chosen by the config order -"
+                                " make sure it is on the part this motor "
+                                "moves" % (label, a.get("chip"))))
+                else:
+                    out.append(("ok", "%s: accelerometer %s"
+                                % (label, a.get("chip"))))
+        homed = self.toolhead.get_status(
+            self.reactor.monotonic()).get("homed_axes", "")
+        missing = [a.upper() for a in "xyz" if a not in homed]
+        out.append(("block", "Axes not homed: %s" % ", ".join(missing))
+                   if missing else ("ok", "Axes homed"))
+        for note in self.group_notes:
+            out.append(("warn", note))
+        if self.profile_error:
+            out.append(("warn", "profile not loaded (%s); a calibration "
+                        "writes a new one" % self.profile_error))
+        elif self.store.has():
+            out.append(("info", "a profile exists (saved %s); a calibration "
+                        "replaces it and keeps it as the previous profile"
+                        % (self.profile or {}).get("saved", "?")))
+        return out
+
+    cmd_GUIDE_help = ("First calibration guide as a pop-up (Mainsail, "
+                      "Fluidd, KlipperScreen): [STEP=0-4]")
+
+    def cmd_GUIDE(self, gcmd):
+        action = gcmd.get("ACTION", "show").lower()
+        gcode = self.printer.lookup_object("gcode")
+
+        def show(lines):
+            for m in lines:
+                gcmd.respond_raw("// " + m)
+        if action == "close":
+            gcmd.respond_raw("// action:prompt_end")
+        elif action == "show":
+            show(prompt.guide_messages(
+                gcmd.get_int("STEP", 0, minval=0,
+                             maxval=prompt.GUIDE_STEPS - 1),
+                self.guide_plan(), self.guide_ready()))
+        elif action in ("home_ask", "calibrate_ask"):
+            back = gcmd.get_int("FROM", prompt.GUIDE_STEPS - 1, minval=0,
+                                maxval=prompt.GUIDE_STEPS - 1)
+            show(prompt.guide_confirm(action[:-4], back))
+        elif action == "home":
+            back = gcmd.get_int("FROM", 3, minval=0,
+                                maxval=prompt.GUIDE_STEPS - 1)
+            gcmd.respond_raw("// action:prompt_end")
+            gcode.run_script_from_command("G28")
+            show(prompt.guide_messages(back, self.guide_plan(),
+                                       self.guide_ready()))
+        elif action == "calibrate":
+            gcmd.respond_raw("// action:prompt_end")
+            why = [t for lvl, t in self.guide_ready() if lvl == "block"]
+            if why:
+                raise gcmd.error("calibration not started: %s" % why[0])
+            gcode.run_script_from_command("PHASE_CORRECTION_CALIBRATE")
+        else:
+            raise gcmd.error("ACTION must be show, close, home_ask, home, "
+                             "calibrate_ask or calibrate")
 
     cmd_CALIBRATE_help = ("Calibrate phase correction (moves the printer): "
                           "[STEPPER=] [SPEEDS=mm/s,..] [HARMONICS=1,2,..]")
