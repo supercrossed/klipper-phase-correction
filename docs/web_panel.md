@@ -62,6 +62,8 @@ below).
   axes…*). `?guide=N` opens step N. The same guide as a pop-up for
   Mainsail, Fluidd and KlipperScreen, text only: `PHASE_CORRECTION_GUIDE`
   ([calibration](calibration.md)).
+
+  ![first calibration guide, step 1](img/panel-guide.png)
 * **Live progress**: while `PHASE_CORRECTION_CALIBRATE` or
   `PHASE_CORRECTION_VERIFY` runs, from the panel or from the console, you see
   the point, speed, direction, ON/OFF state, remaining time and the console
@@ -143,6 +145,8 @@ plugin versions) are not shown; run the command again.
 ![calibration report](img/panel-calibration.png)
 
 ## How it works tab
+
+![How it works tab](img/panel-how.png)
 
 A live version of the README's "How it works" picture for your own
 printer. It is read-only: no G-code, no motion, no setting changes.

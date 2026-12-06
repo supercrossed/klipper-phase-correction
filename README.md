@@ -127,6 +127,12 @@ printing, a small C helper attached to Klipper's step generator shifts each STEP
 the inverse of that error. With the correction disabled, the step output is bit-identical
 to stock. [More: how it works](docs/how_it_works.md)
 
+The web panel's *How it works* tab draws the same thing live from your own profile:
+
+<p align="center">
+  <img src="docs/img/panel-how.png" width="720" alt="Web panel How it works tab: estimated motor error against the commanded position and the correction the plugin applies over one electrical cycle">
+</p>
+
 ## Will it work on my printer?
 
 | | Needs | Status |
@@ -176,10 +182,12 @@ steppers: stepper_x, stepper_y
 > * It cannot be paused; the web panel's *Stop after this point* (or an emergency stop) ends it, keeping the previous calibration.
 > * At the end it overwrites `phase_correction/profile.json` (the old one is kept as `profile.prev.json`, `PHASE_CORRECTION_RESTORE` brings it back) and enables the correction (when no motor got usable new tables, the previous calibration and the on/off state stay).
 
-Then open **Phase correction** in the Mainsail sidebar (installed by `install.sh`). The
-Overview says what to do next: home the printer, then **Calibrate** (~12 min for two
-motors) with *Verify afterwards* ticked (~7 min, the ON/OFF check with graphs). The
-reports open in the panel when they are done.
+Then open **Phase correction** in the Mainsail sidebar (installed by `install.sh`). Before
+the first calibration the Overview offers a **five-step guide**: what the correction does,
+what the calibration will do to your printer, a readiness check, and how to read the result.
+It moves nothing. The Overview then says what to do next: home the printer, then
+**Calibrate** (~12 min for two motors) with *Verify afterwards* ticked (~7 min, the ON/OFF
+check with graphs). The reports open in the panel when they are done.
 
 <p align="center">
   <img src="docs/img/panel-overview.png" width="720" alt="Web panel Overview with the next step, status and the Calibrate button">
@@ -273,7 +281,9 @@ All commands and options: [calibration and verification](docs/calibration.md),
 
 Live progress while calibrating, interactive reports and enable / verify / calibrate
 buttons, as its own item in the Mainsail sidebar (or at `http://<printer>/phase-correction/`),
-installed by `install.sh`. A Mainsail build with a native
+installed by `install.sh`. The *How it works* tab draws the picture above live from your
+own profile: the correction per motor, speed and direction, the step timing, and the
+measured off/on harmonics. A Mainsail build with a native
 dashboard panel is available as an **experimental** extra. [Web panel](docs/web_panel.md)
 
 On a touch screen: a [KlipperScreen menu](docs/klipperscreen.md), and the result of a calibration
