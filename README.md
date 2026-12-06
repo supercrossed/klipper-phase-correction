@@ -336,7 +336,8 @@ firmware fork and without a fast driver bus. [Full comparison](docs/how_it_works
 * **GitHub (preferred, results stay findable):**
   [open an issue](https://github.com/tetsu97/klipper-phase-correction/issues/new/choose).
   For a measurement use the *Test report* template; the link in the web panel's
-  verification tab fills it in from your report (nothing is sent until you submit it).
+  verification tab fills in the versions, motors and result of that report
+  (they go to GitHub with the link when you open it; nothing else is sent).
 * **Voron Discord:** the **klipper-phase-correction** thread in the **#voc_works** forum
   (VOC section) of the [Voron Discord](https://discord.gg/voron), for questions and quick
   results.
@@ -353,6 +354,11 @@ Attach (drag and drop into the issue or the Discord message):
 
 For an error, `klippy.log` from the same session matters most: it holds the traceback and
 the MCU statistics. A result without improvement is as useful as a good one.
+
+**Issues and Discord are public.** `klippy.log` contains your whole `printer.cfg`
+including macros: search it for passwords, API keys and tokens (Telegram, Discord,
+webhooks, MQTT) and delete those lines before you attach it. Never attach the whole
+config folder or `moonraker.conf`.
 
 ### How do I update?
 

@@ -7,9 +7,15 @@ body:
     attributes:
       value: |
         Thanks for testing. Every printer helps, results that show no
-        improvement too. The JSON reports contain only measurements and
-        driver settings (no paths, no network data); look at them before
-        attaching if you want to be sure.
+        improvement too.
+
+        **This issue is public, and so is every file you attach.** The
+        calibration / verification JSON and PNG reports hold measurements,
+        driver settings and versions. Please do **not** attach your whole
+        config folder or `moonraker.conf`: they can contain API keys,
+        passwords and tokens (Telegram, Discord, webhooks, MQTT) in macros.
+        If you did that before, change those keys and ask us to remove the
+        file.
   - type: input
     id: printer
     attributes:
@@ -37,10 +43,10 @@ body:
     id: config
     attributes:
       label: Driver and phase_correction sections
-      description: "The [tmcXXXX stepper_x/y] sections, [autotune_tmc ...] if you use it, and [phase_correction] from printer.cfg"
+      description: "Only these sections from printer.cfg: [tmcXXXX stepper_x/y], [autotune_tmc ...] if you use it, and [phase_correction]. Not the whole file."
       render: ini
     validations:
-      required: true
+      required: false
   - type: textarea
     id: console
     attributes:
@@ -53,8 +59,11 @@ body:
       label: Reports
       description: |
         Drag the newest calibration-*.json, verify-*.json and their .png files
-        from printer_data/config/phase_correction/ here (zip them if GitHub
-        refuses .json). If Klipper stopped with an error, attach klippy.log.
+        from printer_data/config/phase_correction/ here (the web panel's
+        *Past tests* tab downloads them; zip them if GitHub refuses .json).
+        If Klipper stopped with an error, we also need klippy.log: it
+        contains your whole printer.cfg, so search it for passwords, keys
+        and tokens first and remove those lines.
   - type: textarea
     id: notes
     attributes:

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **Shared reports hold no paths or host names.** Shake&Tune manifests
+  name the recordings by file name (they had the full path with the home
+  directory), Wobblescope manifests no longer keep the server URL, and the
+  comparison plots no longer print the printer's host name. The test report
+  form, README and panel now say that issues and attachments are public and
+  warn that `klippy.log` contains the whole `printer.cfg`. Past tests lists
+  joint calibration reports.
 * **H4 holds its lowest value below the first accepted speed** on the
   stock microstep wave (and drivers without a wave table, e.g. TMC2209),
   like H1 and H2, instead of ramping in from zero. On 8 community

@@ -20,7 +20,6 @@ import logging
 import math
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -348,10 +347,15 @@ class ShakeTuneComparison:
         period, note = compare_period(pc)
         if note:
             self.info(note)
+        # the manifest names each recording by its file name only (no home
+        # directory in a report that may be shared); the comparison below
+        # gets the full paths
         manifest = {"type": "shaketune", "session": self.session,
                     "command": CMD, "params": self.params,
                     "pairs": self.pairs, "warmup": bool(self.warmup),
-                    "runs": runs, "kinematics": kinematics,
+                    "runs": [dict(r, stdata=os.path.basename(r["stdata"]))
+                             if r.get("stdata") else r for r in runs],
+                    "kinematics": kinematics,
                     "period_mm": period, "meta": pc.meta()}
         tmp = base + ".json.tmp"
         try:
@@ -367,8 +371,7 @@ class ShakeTuneComparison:
             self.info("manifest %s.json (no OFF/ON pair to compare)" % base)
             return
         args = compare_args(runs, base + "-compare", self.params, period,
-                            kinematics, socket.gethostname(),
-                            pc.harmonics)
+                            kinematics, "", pc.harmonics)
         log = os.path.join(pc.results_dir, "report.log")
         try:
             with open(log, "a") as fh:

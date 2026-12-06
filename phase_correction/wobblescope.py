@@ -22,7 +22,6 @@ import json
 import logging
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -569,9 +568,9 @@ class WobblescopeComparison:
             if note:
                 self.say(note)
             manifest = {"type": "wobblescope", "session": self.session,
-                        "wobblescope": {"url": self.api.base,
-                                        "version": getattr(
-                                            self, "ws_version", None)},
+                        # no URL: a report may be shared
+                        "wobblescope": {"version": getattr(
+                            self, "ws_version", None)},
                         "request": request_body(self.params, [self.chip],
                                                 self.angular),
                         "pairs": self.pairs, "warmup": bool(self.warmup),
@@ -593,7 +592,7 @@ class WobblescopeComparison:
             self.say("Wobblescope comparison: sessions downloaded and "
                      "pinned in Wobblescope, comparing ...")
             args = compare_args(runs, base + "-compare", period, self.chip,
-                                socket.gethostname(), pc.harmonics)
+                                "", pc.harmonics)
             log = os.path.join(pc.results_dir, "report.log")
             with open(log, "a") as fh:
                 proc = subprocess.Popen(args, stdout=subprocess.DEVNULL,

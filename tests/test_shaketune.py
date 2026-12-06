@@ -266,6 +266,10 @@ class Sequence(unittest.TestCase):
         self.assertEqual([r["arm"] for r in man["runs"]],
                          ["warm", "off", "on", "on", "off"])
         self.assertTrue(all(len(r["sha256"]) == 64 for r in man["runs"]))
+        # a shared manifest names recordings without the home directory;
+        # the comparison still gets the full paths
+        self.assertTrue(all("/" not in r["stdata"] for r in man["runs"]))
+        self.assertTrue(all(os.path.isabs(a.split(":", 1)[1]) for a in self.spawned[0] if a[:4] in ("off:", "on:/")))
         self.assertEqual(len(self.spawned), 1)
         files = [a for a in self.spawned[0] if a[:3] in ("off", "on:")]
         self.assertEqual(len(files), 4)
