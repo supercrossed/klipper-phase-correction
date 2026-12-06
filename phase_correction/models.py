@@ -175,6 +175,17 @@ SIGNIF = 3.0            # change against the points' uncertainty
 DIP = 0.4               # probe response below 0.4 x its neighbours' mean
 
 
+def interval_kind(h, ca, cb):
+    """Corrections at two neighbouring speeds -> (turn deg, size ratio,
+    "ambiguous" / "step" / None)."""
+    dphi = abs(math.degrees(cmath.phase(cb / ca)))
+    ratio = max(abs(ca), abs(cb)) / min(abs(ca), abs(cb))
+    kind = "ambiguous" if dphi > AMBIGUOUS_DEG else (
+        "step" if dphi > STEP_DEG.get(h, 361.0)
+        or ratio > STEP_RATIO.get(h, float("inf")) else None)
+    return dphi, ratio, kind
+
+
 def interval_checks(report, period=None):
     """Calibration report rows of one motor (calibrate.py: speed, dir, h,
     c, G, noise, disp_um, ok) -> {"intervals": [...], "dips": [...]}.
@@ -199,11 +210,7 @@ def interval_checks(report, period=None):
                              (b.get("noise") or 0.0) / max(gs[i + 1], 1e-30))
             if stake < STAKE_UM or (sig > 0 and abs(cb - ca) / sig < SIGNIF):
                 continue
-            dphi = abs(math.degrees(cmath.phase(cb / ca)))
-            ratio = max(abs(ca), abs(cb)) / min(abs(ca), abs(cb))
-            kind = "ambiguous" if dphi > AMBIGUOUS_DEG else (
-                "step" if dphi > STEP_DEG.get(h, 361.0)
-                or ratio > STEP_RATIO.get(h, float("inf")) else None)
+            dphi, ratio, kind = interval_kind(h, ca, cb)
             if kind:
                 intervals.append({
                     "h": h, "dir": d, "from": a["speed"], "to": b["speed"],
@@ -224,12 +231,19 @@ def interval_note(label, checks):
     iv = checks["intervals"]
     if not iv:
         return None
-    worst = max(iv, key=lambda x: x["stake_um"])
-    mids = sorted(set(round((x["from"] + x["to"]) / 2.0) for x in iv))
+    # more than the line holds: those with the most at stake
+    iv = sorted(iv, key=lambda x: -x["stake_um"])
+    worst = iv[0]
+    mids = []
+    for x in iv:
+        mid = round((x["from"] + x["to"]) / 2.0)
+        if mid not in mids:
+            mids.append(mid)
+    mids = sorted(mids[:3])
     txt = ", ".join("%g-%g mm/s (H%d%s: %.0f deg%s)" % (
         x["from"], x["to"], x["h"], "+" if x["dir"] > 0 else "-",
         x["dphi_deg"], ", x%.1f" % x["ratio"] if x["ratio"] > 1.5 else "")
-        for x in sorted(iv, key=lambda x: (x["from"], x["h"]))[:4])
+        for x in sorted(iv[:4], key=lambda x: (x["from"], x["h"])))
     more = len(iv) - 4
     hz = sorted(set(d["hz"] for d in checks["dips"] if d["hz"]))
     return ("%s: the correction changes fast between %s%s; between these "
@@ -238,4 +252,95 @@ def interval_note(label, checks):
                 label, txt, " and %d more" % more if more > 0 else "",
                 "; probe response dips near %s Hz" % "/".join(
                     "%.0f" % f for f in hz[:3]) if hz else "",
-                worst["stake_um"], ",".join("%g" % v for v in mids[:3])))
+                worst["stake_um"], ",".join("%g" % v for v in mids)))
+
+
+def joint_units(moves):
+    """Moves of a joint calibration [{name, turning [(stepper, sense)]}]
+    -> [[stepper, ...]]: the motors the moves can tell apart, each on its
+    own, and those that turn together with the same sense in every move
+    (AWD partners) as one unit."""
+    sig = {}
+    for t in moves:
+        for s, sense in t["turning"]:
+            sig.setdefault(s, []).append((t["name"], 1 if sense > 0 else -1))
+    units = {}
+    for s in sorted(sig):
+        units.setdefault(tuple(sorted(sig[s])), []).append(s)
+    return sorted(units.values())
+
+
+def joint_interval_checks(solution, rows, moves):
+    """interval_checks() for a joint calibration, from the lists of its
+    report: solution [{speed, stepper, dir, h, c}], rows [{speed,
+    iteration, test, dir, h, uncorrected_um, noise, noise_um, fit_rms}],
+    moves [{name, turning}].  -> {label: {"steppers", "intervals", "dips"}}
+
+    The moves cannot tell AWD partners apart: the split between them is
+    weakly determined and jumps from speed to speed, while a move feels
+    their sum.  So motors that turn together with the same sense in every
+    move (joint_units) are checked as one unit by the sum of their
+    corrections (their angle offset is neglected); the others on their own.
+
+    There is no probe response G per motor here.  The vibration at stake is
+    the unit's share (by the size of the corrections) of the uncorrected
+    vibration of a move it turns in, the largest over these moves and the
+    two speeds.  The uncertainty of a correction is taken from the same
+    move: its noise, or the residual of its response fit where that is
+    larger, against the uncorrected vibration per unit of correction."""
+    sol = {(x["stepper"], x["dir"], x["h"], x["speed"]): complex(*x["c"])
+           for x in solution}
+    last = {}                           # the last iteration's rows
+    for x in rows:
+        k = (x["test"], x["dir"], x["h"], x["speed"])
+        if k not in last or x.get("iteration", 1) >= last[k].get(
+                "iteration", 1):
+            last[k] = x
+    units = joint_units(moves)
+    out = {}
+    for unit in units:
+        intervals = []
+        for h in sorted(set(k[2] for k in sol)):
+            for d in (0, 1):
+                pts = []
+                for v in sorted(set(k[3] for k in sol)):
+                    cs = [sol.get((s, d, h, v)) for s in unit]
+                    if None in cs or abs(sum(cs)) < 1e-12:
+                        continue
+                    c, um, sig = sum(cs), 0.0, 0.0
+                    for t in moves:
+                        sense = dict((s, k) for s, k in t["turning"])
+                        if unit[0] not in sense:
+                            continue
+                        # the direction of this move that uses table d
+                        # (joint_calibrate.py key()), and everything that
+                        # turns in it
+                        sgn = 1 if (sense[unit[0]] > 0) == bool(d) else -1
+                        x = last.get((t["name"], sgn, h, v))
+                        if x is None:
+                            continue
+                        total = sum(abs(sum(sol.get((
+                            s, 1 if sense[s] * sgn > 0 else 0, h, v), 0j)
+                            for s in u)) for u in units if u[0] in sense)
+                        mine = x["uncorrected_um"] * abs(c) / total
+                        if mine > um:
+                            nz = x.get("noise") or 0.0
+                            err = (x.get("noise_um") or 0.0) * max(1.0, (
+                                x.get("fit_rms") or 0.0) / nz if nz else 1.0)
+                            um, sig = mine, abs(c) * err / mine
+                    pts.append((v, c, um, sig))
+                for (va, ca, ua, sa), (vb, cb, ub, sb) in zip(pts, pts[1:]):
+                    stake, sig = max(ua, ub), math.hypot(sa, sb)
+                    if stake < STAKE_UM or (
+                            sig > 0 and abs(cb - ca) / sig < SIGNIF):
+                        continue
+                    dphi, ratio, kind = interval_kind(h, ca, cb)
+                    if kind:
+                        intervals.append({
+                            "h": h, "dir": 1 if d else -1, "from": va,
+                            "to": vb, "dphi_deg": round(dphi, 1),
+                            "ratio": round(ratio, 2),
+                            "stake_um": round(stake, 3), "kind": kind})
+        out["+".join(unit)] = {"steppers": unit, "intervals": intervals,
+                               "dips": []}
+    return out

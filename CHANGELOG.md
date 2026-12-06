@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+* `PHASE_CORRECTION_CALIBRATE JOINT=1` now reports, like the standard
+  calibration, the speed intervals where the stored correction changes
+  faster than the interpolation between two calibration speeds can be
+  trusted ("the correction changes fast between …", with speeds to add
+  to `SPEEDS=`), and keeps them in `joint-<date>.json` as
+  `interval_checks` (#7). Motors that turn together with the same sense in
+  every move (AWD partners) are checked by the sum of their corrections,
+  which is what a move feels; the split between them is weakly determined
+  and may jump. On the four-motor hybrid of #7 the Y pair's H2 sum turns
+  100-124° between 78, 97.5 and 117 mm/s, where the verification at 88
+  and 128 mm/s got worse; the X motors get no note.
+* With more than four such intervals the console note (also of the
+  standard calibration) now names those with the most vibration at stake
+  instead of the lowest speeds.
+
 ## 0.13.0-beta.8 (2026-12-06)
 
 * **Default `harmonics` is now 1, 2, 4** (was 1, 2, 4, 8). On both test

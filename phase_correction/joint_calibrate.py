@@ -17,6 +17,7 @@
 # speed is left out.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
+import logging
 import math
 import time
 
@@ -466,6 +467,17 @@ class JointCalibration(Calibration):
             pc.enabled = pc.store.has()
         pc.idle()
         _, path = self.save_result()
+        solution = [{"speed": v, "stepper": s, "dir": d, "h": h,
+                     "c": [c.real, c.imag]}
+                    for (v, (s, d), h), c in sorted(current.items())]
+        # where interpolation between the calibration speeds is a guess;
+        # AWD partners by their sum (models.joint_interval_checks)
+        # (only a note: a failure here must not cost the report)
+        try:
+            checks = models.joint_interval_checks(solution, report, tests)
+        except Exception:
+            logging.exception("phase_correction: joint interval checks")
+            checks = {}
         rep = self.write_json("joint", {
             "session": self.session, "harmonics": self.hs,
             "runs": self.run_log,
@@ -476,9 +488,15 @@ class JointCalibration(Calibration):
                        "turning": t["turning"],
                        "center": [float(x) for x in t["center"]]}
                       for t in tests],
-            "solution": [{"speed": v, "stepper": s, "dir": d, "h": h,
-                          "c": [c.real, c.imag]}
-                         for (v, (s, d), h), c in sorted(current.items())],
-            "rows": report})
-        self.info("joint calibration done: profile %s, report %s%s" % (
-            path, rep, "" if accepted else " (nothing accepted)"))
+            "solution": solution,
+            "rows": report, "interval_checks": checks})
+        lines = ["joint calibration done: profile %s, report %s%s" % (
+            path, rep, "" if accepted else " (nothing accepted)")]
+        for chk in checks.values():
+            if not all(n in accepted for n in chk["steppers"]):
+                continue
+            note = models.interval_note(" + ".join(chk["steppers"]) + (
+                " (together)" if len(chk["steppers"]) > 1 else ""), chk)
+            if note:
+                lines.append(self._warn(note))
+        self.info("\n".join(lines))

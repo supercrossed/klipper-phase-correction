@@ -289,7 +289,22 @@ point in ten, which is the case `auto` avoids.
   model has a conjugate term, so a reversed motor needs no special case;
 * per speed and harmonic the solution is measured on every move before it
   is kept. AWD partners of one belt are pulled toward equal tables (the
-  moves cannot tell them apart; the console marks them "weak").
+  moves cannot tell them apart; the console marks them "weak");
+* at the end the same note as after the standard calibration, **"the
+  correction changes fast between …"** (above), names the speed intervals
+  where the stored correction turns or changes size too fast for the
+  interpolation between two calibration speeds; add the suggested speeds
+  to `SPEEDS=` and calibrate again. Motors that turn together with the
+  same sense in every move (AWD partners, "stepper_y + stepper_y1
+  (together)") are checked by the sum of their corrections: the split
+  between them jumps from speed to speed without harm, a move feels the
+  sum. A motor that the moves can tell apart is checked on its own. What
+  is at stake is the motor's share of the uncorrected vibration of its
+  moves; a change within the measurement's error (noise, or a response
+  fit that is off by more) is not reported. If most intervals of a pair
+  are listed, the solution itself is not consistent from speed to speed
+  and more speeds will not settle it. The report keeps the details
+  (`interval_checks`, per motor or pair).
 
 It takes several times longer than the standard calibration (the console
 shows an estimate) and writes `joint-<date>.json` instead of the
