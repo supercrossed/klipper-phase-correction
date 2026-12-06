@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0-beta.7 (2026-12-06)
 
 * **Motor pairs: a small change of the angle between the two motors keeps
   the correction on** (#7). Pairs whose tables depend on that angle
