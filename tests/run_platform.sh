@@ -16,9 +16,15 @@
 #
 #   A=~/kalico-pc-test B=~/klipper-mainline tests/run_platform.sh [tests...]
 #   tests: stock skp is dis home (default), fm (FORCE_MOVE), res
-#   (TEST_RESONANCES-like back-and-forth; only the step generation check
-#   applies: the correction adds step pairs at its many reversals, and off
-#   and stock differ in their flush points, so the step comparisons fail)
+#   (TEST_RESONANCES-like back-and-forth).  home and res get only the
+#   checks within each run (no step generation error, steps in order):
+#   batch mode takes the print time after homing or a long flush from the
+#   wall clock (clocksync of a file output estimates the MCU clock from
+#   the host's time), so two runs of the same G-code differ in step times
+#   and, after homing, in step counts.
+#   On and zero may differ by a few step pairs where the correction is
+#   finer than a microstep (64/256 microsteps): the net travel must agree,
+#   and the delta is taken up to the first differing direction change.
 #   USTEPS=256: the same with 256 microsteps on X/Y (the decoder keeps
 #   every step of all eight runs: several GB for "is", too much for a Pi)
 #   MEM_MB: memory limit of the decoder (default 60 % of the RAM), so that
@@ -72,7 +78,7 @@ run() { # klippy_dir gcode out [cfg]
   # Klipper's batch mode can exit before a large serial output file is fully
   # written (a race in batch mode only); detect that and retry.
   local cfg=${4:-$W/plug.cfg}
-  for try in 1 2 3; do
+  for try in 1 2 3 4 5; do
     ( cd $1 && $PY klippy/klippy.py $cfg -i $2 -o $W/$3.serial -d $D -l $W/$3.log >/dev/null 2>&1 )
     local rc=$?; [ $rc -ne 0 ] && { echo "FAIL $3 rc=$rc"; tail -20 $W/$3.log; FAILED=1; return; }
     # a step compression error (issue #9) shuts klippy down without a
@@ -85,7 +91,7 @@ run() { # klippy_dir gcode out [cfg]
     complete $W/$3.serial && return
     echo "note: $3 output truncated by batch mode, retry $try"
   done
-  echo "FAIL $3: output truncated 3x"
+  echo "FAIL $3: output truncated 5x"
   FAILED=1
 }
 FAILED=0
@@ -120,10 +126,30 @@ def load(n):
                          text=True, cwd=kdir).stdout
     return steps.steps(out)       # {pin: [(clock, dir)]}
 us = 1e6 / steps.clock_freq(dct)
+# batch mode: the print time after homing / a long flush follows the wall
+# clock, so runs of these tests are not comparable with each other
+PER_RUN_ONLY = {"home", "res"}
 bad = 0
 for t in tests:
     runs = [x + "_" + y for x in "ab" for y in ("on", "zero", "off", "stock")]
     full = {n: load("%s_%s" % (t, n)) for n in runs}
+    if t in PER_RUN_ONLY:
+        n_steps = 0
+        for n in runs:
+            for pin, lst in sorted(full[n].items()):
+                n_steps += len(lst)
+                lo, _ = steps.min_intervals(lst)
+                if lo is not None and lo <= 0:
+                    print("FAIL %s %s %s: steps out of order (interval %d "
+                          "ticks)" % (t, n, pin, lo))
+                    bad += 1
+        if not n_steps:
+            print("FAIL %s: no steps decoded" % t)
+            bad += 1
+        print("%-5s checks within each run only (%d steps, in order): batch "
+              "mode timing after homing / long flushes follows the wall "
+              "clock" % (t, n_steps))
+        continue
     # correction off must be the stock step stream, clocks and directions
     for tree in "ab":
         off, stock = full[tree + "_off"], full[tree + "_stock"]
@@ -146,6 +172,8 @@ for t in tests:
                 bad += 1
     r = {n: {k: [c for c, _ in v] for k, v in full[n].items()}
          for n in ("a_on", "a_zero", "b_on", "b_zero")}
+    dirs = {n: {k: [d for _, d in v] for k, v in full[n].items()}
+            for n in ("a_on", "a_zero", "b_on", "b_zero")}
     pins = set(r["a_on"])
     if not pins or any(set(v) != pins for v in r.values()):
         print("FAIL %s: decoded step pins differ or are empty: %s" % (
@@ -155,12 +183,34 @@ for t in tests:
     for pin in sorted(r["a_on"]):
         aon, aoff, bon, boff = (r[n].get(pin, []) for n in
                                 ("a_on", "a_zero", "b_on", "b_zero"))
-        if len(aon) != len(aoff) or len(bon) != len(boff):
-            print("FAIL %s %s: step count changed by the correction "
-                  "(A %d/%d, B %d/%d)" % (t, pin, len(aon), len(aoff),
-                                          len(bon), len(boff)))
-            bad += 1
+        cut = []
+        for x, y, nx, ny in ((aon, aoff, "a_on", "a_zero"),
+                             (bon, boff, "b_on", "b_zero")):
+            if len(x) == len(y):
+                cut.append(len(x))
+                continue
+            # a few step pairs where the shift is finer than a microstep
+            # (the net travel was checked above): compare up to the first
+            # differing direction change
+            dx, dy = dirs[nx][pin], dirs[ny][pin]
+            k = next((i for i, (p, q) in enumerate(zip(dx, dy)) if p != q),
+                     min(len(dx), len(dy)))
+            extra = abs(len(x) - len(y))
+            if extra % 2 or extra > max(8, len(y) // 100000) \
+                    or k < len(y) // 2:
+                print("FAIL %s %s: step count changed by the correction "
+                      "(A %d/%d, B %d/%d)" % (t, pin, len(aon), len(aoff),
+                                              len(bon), len(boff)))
+                bad += 1
+                cut = None
+                break
+            print("note: %s %s %s: %d extra steps (pairs), delta over the "
+                  "first %d steps" % (t, nx, pin, len(x) - len(y), k))
+            cut.append(k)
+        if cut is None:
             continue
+        aon, aoff = aon[:cut[0]], aoff[:cut[0]]
+        bon, boff = bon[:cut[1]], boff[:cut[1]]
         da = [(x - y) * us for x, y in zip(aon, aoff)]
         db = [(x - y) * us for x, y in zip(bon, boff)]
         rms = lambda d: math.sqrt(sum(x * x for x in d) / max(1, len(d)))

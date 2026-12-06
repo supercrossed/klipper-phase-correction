@@ -33,12 +33,14 @@ firmware trees, for example stock Kalico and mainline Klipper, four times:
 | `is` | correction + `SET_INPUT_SHAPER` changes and shaping off |
 | `dis` | `DISABLE`/`ENABLE` between moves |
 | `fm` | `FORCE_MOVE` between moves (not run by default) |
-| `home` | `G28 X Y`, `M84` + `G28`, `G28 X` between moves (the correction muted during homing) |
+| `home` | `G28 X Y`, `M84` + `G28`, `G28 X` between moves (the correction muted during homing); checks within each run only, see below |
 
 It fails when, on either tree:
 
 * **off is not bit-identical to stock** (step clocks and directions);
-* on and zero differ in step count or net travel;
+* on and zero differ in net travel, or in step count by more than a few
+  step pairs (at 64/256 microsteps the correction is finer than a
+  microstep and may add a pair where the motion reverses);
 * the correction has no effect (the plugin refused to attach, a layout
   check failed) or, in the `stock` test, any effect;
 * the on − zero step-time delta differs between the trees by more than
