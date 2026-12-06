@@ -2338,13 +2338,61 @@ document.getElementById("b-live").onclick = async () => {
   S.log = []; S.stopping = false; setTab("overview");
   gcode(`PHASE_CORRECTION_LIVE STEPPER=${gq(r.stepper)}${r.speed !== defSpeed ? ` SPEED=${r.speed}` : ""}${r.strokes !== defStrokes ? ` STROKES=${r.strokes}` : ""}${calibrated(r.stepper) ? "" : " MODE=off"}${af.args(r.stepper)}`);
 };
+// fine sweep (VERIFY SWEEP=): many speeds, one repeat, to find a residual
+// between the calibration speeds; "" = the plugin's default range
+// (every 2.5 Hz of electrical frequency from 20 to 150 Hz: 53 speeds)
+function sweepForm() {
+  const info = spInfo("verify"), st = { on: false, lo: "", hi: "", step: "" };
+  const count = () => {
+    if (st.lo === "" && st.hi === "" && st.step === "") return 53;
+    const lo = +st.lo, hi = +st.hi, step = +st.step;
+    if (!(lo > 0 && hi > lo && step > 0)) return null;
+    const n = Math.floor((hi - lo) / step + 1e-9) + 1;
+    return n <= 200 ? n : null;
+  };
+  const valid = () => !st.on || count() !== null;
+  const html = `<label class="toggle" style="margin:8px 0 4px"><input type="checkbox" id="sw-on"> Fine sweep: many speeds, one repeat, to find a residual between the calibration speeds</label>
+    <div id="sw-box" hidden>
+      <div class="sp-row"><span class="muted">Motor speed</span><input type="number" id="sw-lo" min="2" max="1000" step="1" placeholder="16"> – <input type="number" id="sw-hi" min="2" max="1000" step="1" placeholder="120"> mm/s, step <input type="number" id="sw-step" min="0.5" max="100" step="0.5" placeholder="2"> mm/s</div>
+      <div class="muted small" id="sw-sum"></div>
+    </div>`;
+  const bind = (el, onChange) => {
+    const draw = () => {
+      el.querySelector("#sw-box").hidden = !st.on;
+      const head = el.querySelector("#sp-head"), sp = head && head.closest("details");
+      if (sp) sp.hidden = st.on;   // the speed list does not apply
+      const n = count();
+      el.querySelector("#sw-sum").textContent = n === null
+        ? "FROM below TO, a step above 0, at most 200 speeds"
+        : `${n} speeds × ${info.un.length} motor${info.un.length === 1 ? "" : "s"} ≈ ${Math.round(n * info.un.length * info.sec / 3 / 60)} min` +
+          (st.lo === "" && st.hi === "" && st.step === "" ? " (default: every 2.5 Hz of electrical frequency, 20–150 Hz)" : "") +
+          ". The report plots each harmonic over speed and lists the largest residuals with the calibration speeds around them; it does not count as a verification of the profile.";
+      onChange();
+    };
+    el.querySelector("#sw-on").onchange = e => { st.on = e.target.checked; draw(); };
+    for (const k of ["lo", "hi", "step"])
+      el.querySelector("#sw-" + k).oninput = e => { st[k] = e.target.value.trim(); draw(); };
+    draw();
+  };
+  const args = () => {
+    if (!st.on) return "";
+    return st.lo === "" && st.hi === "" && st.step === "" ? " SWEEP=1" : ` SWEEP=${+st.lo}:${+st.hi}:${+st.step}`;
+  };
+  return { html, bind, args, valid, on: () => st.on };
+}
 document.getElementById("b-verify").onclick = async () => {
-  const f = spForm("verify"), af = accelForm();
+  const f = spForm("verify"), af = accelForm(), sw = sweepForm();
   const text = "Measures vibration with phase correction on and off in random order, with the same " +
     "strokes as the calibration. Time and speeds: see <i>Speeds</i> below.<ul>" +
     "<li>Whole bed clear</li><li>The correction state is restored afterwards</li>" + NO_CANCEL() + "</ul>";
-  if (await confirmRun("Start verification?", text + f.html + af.html, el => { f.bind(el); af.bind(el); }, "Start verification") && f.valid() && stillOk()) {
-    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_VERIFY" + f.args() + af.args());
+  const ok = () => sw.on() ? sw.valid() : f.valid();
+  if (await confirmRun("Start verification?", text + sw.html + f.html + af.html, el => {
+    f.bind(el); af.bind(el);
+    sw.bind(el, () => { document.getElementById("dlg-yes").disabled = !ok(); });
+  }, "Start verification") && ok() && stillOk()) {
+    // a sweep makes its own speeds: only the toolhead limit of the speed form applies
+    const sp = sw.on() ? f.args().replace(/ SPEEDS=\S+/, "") : f.args();
+    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_VERIFY" + sw.args() + sp + af.args());
   }
 };
 // OFF/ON comparison with Shake&Tune's vibrations profile or Wobblescope's

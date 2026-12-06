@@ -100,6 +100,15 @@ below).
 
   ![speed choice](img/panel-speeds.png)
 
+* **Fine sweep**: the Verify dialog's *Fine sweep* switch runs
+  `PHASE_CORRECTION_VERIFY SWEEP=`: many speeds, one repeat, to find a
+  residual between the calibration speeds. Empty fields are the default
+  range (every 2.5 Hz of electrical frequency from 20 to 150 Hz, 53
+  speeds, about 8 min per motor); or give a motor speed range and step
+  (at most 200 speeds). The speed list does not apply then, the toolhead
+  limit does. A sweep report does not count as a verification of the
+  profile. See [fine sweep](calibration.md#phase_correction_verify).
+
 * **Numbers**: the headline is the vibration removed over the whole speed
   range (the shaded area between off and on), always next to the per-speed
   range and the weakest speed; see

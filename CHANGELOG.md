@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* **Panel: fine sweep from the Verify dialog.** A *Fine sweep* switch runs
+  `PHASE_CORRECTION_VERIFY SWEEP=1` (or `SWEEP=FROM:TO:STEP` with a motor
+  speed range and step) with the speed count and estimated time; until now
+  the sweep was a console command only.
+
 ## 0.13.0 (2026-12-06)
 
 * `PHASE_CORRECTION_CALIBRATE JOINT=1` now reports, like the standard
