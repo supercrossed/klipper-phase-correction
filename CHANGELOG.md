@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 (2026-12-06)
 
 * `PHASE_CORRECTION_CALIBRATE JOINT=1` now reports, like the standard
   calibration, the speed intervals where the stored correction changes
