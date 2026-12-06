@@ -191,6 +191,15 @@ table.data.hist.runs td { vertical-align: middle; }
 #hprev { position: fixed; z-index: 20; pointer-events: none; display: none; background: var(--surface);
   border: 1px solid var(--border); border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
 #hprev img { display: block; width: 520px; max-width: 46vw; height: auto; border-radius: 5px; }
+.rep-files { list-style: none; padding-left: 0; margin: 4px 0 10px; color: var(--ink); }
+.rep-files li { margin: 4px 0; }
+.rep-pre { max-height: 260px; overflow: auto; font-size: 11px; background: var(--surface-2); padding: 6px; border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
+.rep-img { max-width: 100%; border-radius: 6px; }
+fieldset.rep-dest { border: 1px solid var(--border); border-radius: 8px; margin: 10px 0; padding: 6px 10px; }
+fieldset.rep-dest label { display: block; margin: 4px 0; }
+.rep-consent { display: block; margin: 10px 0 4px; }
+dialog#rep { width: min(760px, 94vw); max-height: 92vh; overflow: auto; }
+dialog#rep .x { float: right; background: none; border: 0; color: var(--ink-2); font-size: 22px; cursor: pointer; line-height: 1; }
 dialog#gal { max-width: none; width: min(96vw, 1700px); height: 94vh; padding: 0; overflow: hidden; }
 #gal[open] { display: flex; flex-direction: column; }
 #gal .gbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -331,6 +340,15 @@ details.card > summary { cursor: pointer; }
   <div class="gbar"><span class="cap" id="gal-cap"></span><span class="small muted" id="gal-n"></span><span class="hfiles small" id="gal-files"></span><button class="x" id="gal-x" title="Close (Esc)" aria-label="close">×</button></div>
   <div class="gstage"><button class="gnav prev" id="gal-prev" title="Previous (←)" aria-label="previous">‹</button><img id="gal-img" alt=""><button class="gnav next" id="gal-next" title="Next (→)" aria-label="next">›</button></div>
 </dialog>
+<dialog id="rep" aria-labelledby="rep-title">
+  <button class="x" id="rep-x" title="Close (Esc)" aria-label="close">×</button>
+  <h3 id="rep-title">Report</h3>
+  <div id="rep-body" class="small"></div>
+  <div class="btns" style="justify-content:flex-end;margin-top:12px">
+    <button class="btn" id="rep-save" title="Saves the files shown here to this device. Nothing is uploaded.">Save ZIP</button>
+    <button class="btn primary" id="rep-send" disabled>Send</button>
+  </div>
+</dialog>
 <dialog id="dlg" aria-labelledby="dlg-title">
   <h3 id="dlg-title"></h3>
   <div id="dlg-body" class="small"></div>
@@ -390,6 +408,7 @@ const S = {
 };
 try { S.tab = localStorage.getItem("ps-tab") || "overview"; } catch (e) {}
 try { if (localStorage.getItem("pc-hist-view") === "grid") S.histView = "grid"; } catch (e) {}
+S.pick = new Set();   // runs picked in Past tests for a report
 { const q = new URLSearchParams(location.search), t = q.get("tab"); if (["overview", "calibration", "verify", "settings", "history", "how"].includes(t)) S.tab = t;
   // ?calibration=<file>.json / ?verify=<file>.json open that report (links)
   S.pin = {};
@@ -1627,7 +1646,8 @@ function viewVerify(data, n) {
     h += `<div class="card muted small">No spectrum for this motor (no valid measurement).</div>`;
   }
   h += `<details><summary>Table</summary><table class="data"><tr><th>speed</th><th>off µm</th><th>on µm</th><th>change</th><th>95 % CI</th><th>all vib. change</th></tr>${s.disp_harm.cells.map((c, i) => { const b = s.disp_band.cells[i]; return `<tr><td>${c.speed}</td><td>${fmt(c.off_um)}</td><td>${fmt(c.on_um)}</td><td>${pct(c.change)}</td><td>${pct(c.ci[0])} … ${pct(c.ci[1])}</td><td>${b ? pct(b.change) : "–"}</td></tr>`; }).join("")}</table></details>`;
-  h += `<div class="sub" style="margin-top:10px">Help the project: <a href="${esc(issueUrl(data, n))}" target="_blank" rel="noopener">send this result as a test report</a> (opens a public GitHub form prefilled with the versions, motors and result of this report, which go to GitHub with the link; attach the JSON / PNG, not your config folder).</div>`;
+  const rk = runKey(S.sel.verify || "");
+  h += `<div class="sub" style="margin-top:10px">Help the project: ${rk ? (REPORT_API ? `<a href="#" data-repsend="${esc(rk)}">send this result</a> to the developer, privately or for publishing (no account needed; you see every file first), or ` : `<a href="#" data-repsend="${esc(rk)}">save this result as one ZIP</a> (you see every file first) and `) : ""}<a href="${esc(issueUrl(data, n))}" target="_blank" rel="noopener">open a GitHub test report</a> yourself (a public form prefilled with the versions, motors and result of this report, which go to GitHub with the link; attach the JSON / PNG, not your config folder).</div>`;
   return h;
 }
 
@@ -1808,27 +1828,29 @@ function viewHistory() {
   let h = S.histError ? `<div class="errbox">${esc(S.histError)}</div>` : "";
   h += `<div class="row" style="margin-bottom:10px"><span class="chips">${["all", ...kinds].map(k => `<span class="chip ${k === f ? "active" : ""}" data-hkind="${esc(k)}">${esc(k === "all" ? "All" : KIND_NAME[k] || k)} <span class="muted">${k === "all" ? runs.length : runs.filter(r => r.kind === k).length}</span></span>`).join("")}</span>
     <span class="chips" style="margin-left:auto" role="group" aria-label="view"><span class="chip ${grid ? "" : "active"}" data-hview="list">List</span><span class="chip ${grid ? "active" : ""}" data-hview="grid">Gallery</span></span>
+    <button class="btn" id="rep-open" title="Save or send the picked tests, your comment and the plugin's state">Report${S.pick.size ? ` (${S.pick.size} picked)` : " a problem"} …</button>
     <span class="small muted">${esc(resultsDir())}</span></div>`;
+  const pick = r => `<input type="checkbox" data-pick="${esc(r.key)}" ${S.pick.has(r.key) ? "checked" : ""} title="add to a report" aria-label="add ${esc(r.key)} to a report">`;
   const rename = (r, lab) => `${lab ? `<b>${esc(lab)}</b>` : `<span class="muted" title="${esc(r.key)}">–</span>`} <button class="rst" data-rename="${esc(r.key)}" title="rename (the files keep their names)" aria-label="rename ${esc(r.key)}">✎</button>`;
   if (grid) {
     h += `<div class="hgrid">`;
     for (const r of shown) {
       const lab = S.labels[r.key] || "";
-      h += `<div class="hcard">${thumbHtml(r)}<div class="meta"><div><b>${esc(KIND_NAME[r.kind] || r.kind)}</b> <span class="muted">${esc(reportDate(r.key))}</span> <span style="float:right">${runOpenLink(r)}</span></div>
+      h += `<div class="hcard">${thumbHtml(r)}<div class="meta"><div>${pick(r)} <b>${esc(KIND_NAME[r.kind] || r.kind)}</b> <span class="muted">${esc(reportDate(r.key))}</span> <span style="float:right">${runOpenLink(r)}</span></div>
         <div class="hname">${rename(r, lab)}</div><div class="hfiles">${r.files.map(x => dlLink(x, lab)).join(" ")}</div></div></div>`;
     }
     h += `</div><div class="small muted" style="margin:8px 0">`;
   } else {
-    h += `<div class="card"><table class="data hist runs"><tr><th></th><th>date</th><th>type</th><th>name</th><th>files</th><th></th></tr>`;
+    h += `<div class="card"><table class="data hist runs"><tr><th></th><th></th><th>date</th><th>type</th><th>name</th><th>files</th><th></th></tr>`;
     for (const r of shown) {
       const lab = S.labels[r.key] || "";
-      h += `<tr><td class="hthumb">${thumbHtml(r)}</td><td>${esc(reportDate(r.key))}</td><td class="htype">${esc(KIND_NAME[r.kind] || r.kind)}</td>
+      h += `<tr><td>${pick(r)}</td><td class="hthumb">${thumbHtml(r)}</td><td>${esc(reportDate(r.key))}</td><td class="htype">${esc(KIND_NAME[r.kind] || r.kind)}</td>
         <td class="hname">${rename(r, lab)}</td>
         <td class="hfiles">${r.files.map(x => dlLink(x, lab)).join(" ")}</td><td>${runOpenLink(r)}</td></tr>`;
     }
     h += `</table><div class="small muted" style="margin-top:6px">`;
   }
-  h += `Click an image to view it large (← → to browse). Names are kept in <code>${LABELS}</code> in this folder; the report files are not renamed. A download gets the name in front of the file name.</div>${grid ? "" : "</div>"}`;
+  h += `Tick tests and press <b>Report</b> to save them as one ZIP or send them to the developer (you see every file first). Click an image to view it large (← → to browse). Names are kept in <code>${LABELS}</code> in this folder; the report files are not renamed. A download gets the name in front of the file name.</div>${grid ? "" : "</div>"}`;
   if (other.length) h += `<details class="adv"><summary>Profiles and other files (${other.length})</summary><div class="card"><table class="data hist"><tr><th>file</th><th>size</th><th>changed</th><th></th></tr>${other.map(x => `<tr><td>${esc(x.filename)}</td><td class="htype">${fileSize(x.size || 0)}</td><td>${esc(new Date(x.modified * 1000).toLocaleString())}</td><td>${dlLink(x, "")}</td></tr>`).join("")}</table></div></details>`;
   return h;
 }
@@ -1897,6 +1919,13 @@ function bindHistory() {
     };
     t.onmouseleave = () => { prev.style.display = "none"; };
   });
+  document.querySelectorAll("[data-pick]").forEach(c => c.onchange = () => {
+    if (c.checked) S.pick.add(c.dataset.pick); else S.pick.delete(c.dataset.pick);
+    const b = document.getElementById("rep-open");
+    if (b) b.textContent = `Report${S.pick.size ? ` (${S.pick.size} picked)` : " a problem"} …`;
+  });
+  const ro = document.getElementById("rep-open");
+  if (ro) ro.onclick = openReport;
   document.querySelectorAll("[data-rename]").forEach(b => b.onclick = async () => {
     const key = b.dataset.rename, cur = S.labels[key] || "";
     const ok = await confirmRun("Name this test", `<div class="small muted" style="margin-bottom:6px">${esc(reportDate(key))} · ${esc(key)}</div><input type="text" id="hist-name" maxlength="80" style="width:100%;box-sizing:border-box" value="${esc(cur)}" placeholder="e.g. 24 V, CoolStep off"><div class="small muted" style="margin-top:6px">Empty: no name. The files keep their names.</div>`,
@@ -1907,6 +1936,353 @@ function bindHistory() {
     render();
   });
 }
+
+// ---------------------------------------------------------------- report bundle
+// One ZIP built here in the browser from the runs picked in Past tests. The
+// user sees every file and its content before anything is saved or sent;
+// nothing leaves the printer unless they choose who gets it, agree and press
+// Send. Paths, URLs and IP addresses are removed from the JSON reports.
+// The receiving service (relay/ in the repository) keeps a private report for
+// the developer only; a public one is published on GitHub after a review.
+// empty until the project runs the service: never point it at a domain the
+// project does not own (whoever registers it would receive the reports)
+const REPORT_API = "";
+const REPORT_MAX = 20e6;            // bytes of the ZIP (GitHub takes 25 MB)
+const REPORT_TEXT_MAX = 4000;
+const REPORT_SENT = "pc-sent-reports";
+const BUNDLE_SKIP = /\.(npz|stdata|zip|log)$/i;   // raw data and logs stay home
+const CRC_T = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(b) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+// SHA-256 in plain JS: the panel is served over HTTP, where the browser's
+// crypto.subtle is not available
+const SHA_K = [], SHA_H0 = [];
+(function () {
+  const frac = x => ((x - Math.floor(x)) * 4294967296) >>> 0;
+  for (let n = 2; SHA_K.length < 64; n++) {
+    let prime = true;
+    for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }
+    if (!prime) continue;
+    if (SHA_H0.length < 8) SHA_H0.push(frac(Math.sqrt(n)));
+    SHA_K.push(frac(Math.cbrt(n)));
+  }
+})();
+function sha256hex(bytes) {
+  const l = bytes.length, n = ((l + 9 + 63) >> 6) << 6, m = new Uint8Array(n);
+  m.set(bytes); m[l] = 0x80;
+  const dv = new DataView(m.buffer);
+  dv.setUint32(n - 8, Math.floor(l / 0x20000000)); dv.setUint32(n - 4, (l * 8) >>> 0);
+  const H = SHA_H0.slice(), w = new Uint32Array(64);
+  const rot = (x, r) => (x >>> r) | (x << (32 - r));
+  for (let o = 0; o < n; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + 4 * i);
+    for (let i = 16; i < 64; i++) {
+      const a = w[i - 15], c = w[i - 2];
+      w[i] = w[i - 16] + (rot(a, 7) ^ rot(a, 18) ^ (a >>> 3)) + w[i - 7] + (rot(c, 17) ^ rot(c, 19) ^ (c >>> 10));
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[i] + w[i]) | 0;
+      const t2 = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    [a, b, c, d, e, f, g, h].forEach((x, j) => { H[j] = (H[j] + x) | 0; });
+  }
+  return H.map(x => (x >>> 0).toString(16).padStart(8, "0")).join("");
+}
+// ZIP without compression: [{name, data: Uint8Array}] -> Blob
+function zipStore(entries, when = new Date()) {
+  const enc = new TextEncoder(), head = [], cen = [];
+  const dt = ((when.getUTCFullYear() - 1980) << 9) | ((when.getUTCMonth() + 1) << 5) | when.getUTCDate();
+  const tm = (when.getUTCHours() << 11) | (when.getUTCMinutes() << 5) | (when.getUTCSeconds() >> 1);
+  let off = 0;
+  for (const e of entries) {
+    const nm = enc.encode(e.name), crc = crc32(e.data), sz = e.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(10, tm, true); lh.setUint16(12, dt, true); lh.setUint32(14, crc, true);
+    lh.setUint32(18, sz, true); lh.setUint32(22, sz, true); lh.setUint16(26, nm.length, true);
+    head.push(new Uint8Array(lh.buffer), nm, e.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(12, tm, true); ch.setUint16(14, dt, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, sz, true); ch.setUint32(24, sz, true); ch.setUint16(28, nm.length, true);
+    ch.setUint32(42, off, true);
+    cen.push(new Uint8Array(ch.buffer), nm);
+    off += 30 + nm.length + sz;
+  }
+  const cenSize = cen.reduce((s, x) => s + x.length, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+  end.setUint32(12, cenSize, true); end.setUint32(16, off, true);
+  return new Blob([...head, ...cen, new Uint8Array(end.buffer)], { type: "application/zip" });
+}
+// what must not leave the printer inside a report: home directories, URLs
+// (webhooks, the Wobblescope server), IP addresses
+// the printer's network name (printer.info), replaced in the text files: older
+// Shake&Tune / Wobblescope comparisons have it in their title. Not a name that
+// also is a common word in the reports.
+let scrubHost = null;
+const HOST_KEEP = new Set(["klipper", "kalico", "printer", "localhost", "mainsail", "fluidd", "stepper", "voron"]);
+function hostRx(h) {
+  return h && h.length >= 3 && !HOST_KEEP.has(h.toLowerCase())
+    ? new RegExp(`(?<![\\w.-])${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "g") : null;
+}
+function scrubStr(s) {
+  if (scrubHost) s = s.replace(scrubHost, "printer");
+  return s.replace(/\b(?:https?|wss?|mqtt):\/\/[^\s"'<>]+/gi, "<url>")
+    .replace(/(?:\/home\/[^/\s"']+|\/root|\/Users\/[^/\s"']+)(?=\/|$|[\s"'])/g, "~")
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "<ip>");
+}
+function scrubJson(x, key) {
+  if (typeof x === "string") return key === "stdata" ? x.replace(/^.*\//, "") : scrubStr(x);
+  if (Array.isArray(x)) return x.map(v => scrubJson(v));
+  if (x && typeof x === "object") {
+    const o = {};
+    for (const [k, v] of Object.entries(x)) if (!/^(url|host|hostname|ip|address)$/i.test(k)) o[k] = scrubJson(v, k);
+    return o;
+  }
+  return x;
+}
+// checked again on everything that goes out (the comment is the user's own
+// text and is not changed, only flagged)
+const SECRET_RX = [
+  [/\b(?:api[_-]?key|access[_-]?token|token|secret|password|passwd|bearer)\b["']?\s*[:=]\s*\S{6,}/i, "something that looks like a password, key or token"],
+  [/\b\d{8,10}:[A-Za-z0-9_-]{35}\b/, "a Telegram bot token"],
+  [/discord(?:app)?\.com\/api\/webhooks\//i, "a Discord webhook"],
+  [/\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{40,}/, "a GitHub token"],
+  [/[\w.+-]+@[\w-]+\.[a-z]{2,}\b/i, "an e-mail address"],
+];
+function secretHits(text) { return SECRET_RX.filter(([rx]) => rx.test(text)).map(([, why]) => why); }
+// the plugin's status, field by field: no file paths, no live data
+const STATUS_KEYS = ["version", "enabled", "active", "steppers", "harmonics", "groups", "group_notes", "profile_ok",
+  "profile_problems", "profile_notes", "profile_error", "forced", "models", "capabilities", "reversed", "saved", "broken",
+  "last_run", "tables_id", "tables_id_profile", "checks", "speeds", "settings"];
+function statusSnapshot() {
+  const p = pc(), o = {};
+  for (const k of STATUS_KEYS) if (k in p) o[k] = p[k];
+  return scrubJson(o);
+}
+const enc8 = s => new TextEncoder().encode(s);
+// one line per picked run for the summary (and the issue title)
+function runSummary(r, data) {
+  const lab = S.labels[r.key] ? ` "${S.labels[r.key]}"` : "";
+  let line = `${KIND_NAME[r.kind] || r.kind} ${reportDate(r.key)}${lab}`;
+  try {
+    if (r.kind === "verify" && data && data.by_arm) {
+      const parts = [];
+      for (const n of Object.keys(verSummary(data))) {
+        const kh = verKpi(verSummary(data)[n].disp_harm);
+        if (kh) parts.push(`${n} ${pct(kh.change)} (${kh.lo}-${kh.hi} mm/s)`);
+      }
+      if (parts.length) line += `: motor harmonics ${parts.join(", ")}`;
+    }
+  } catch (e) { /* an older report: date only */ }
+  return line;
+}
+const R = { items: [], dest: "private", sent: null };
+function sentReports() {
+  try { return JSON.parse(localStorage.getItem(REPORT_SENT) || "[]").filter(x => x && x.code); } catch (e) { return []; }
+}
+function rememberSent(list) { try { localStorage.setItem(REPORT_SENT, JSON.stringify(list.slice(-50))); } catch (e) { /* private mode */ } }
+// candidate files of the picked runs, read and cleaned once when the dialog opens
+async function bundleItems(keys) {
+  const { runs } = historyRuns(), items = [];
+  try { scrubHost = hostRx(String((await rpc("printer.info", {})).hostname || "")); } catch (e) { scrubHost = null; }
+  for (const r of runs.filter(x => keys.has(x.key))) {
+    let data = null;
+    for (const f of r.files) {
+      if (BUNDLE_SKIP.test(f.filename) || !/\.(json|png|txt)$/i.test(f.filename)) continue;
+      const it = { id: "f:" + f.filename, name: f.filename, run: r.key, checked: true, note: "" };
+      try {
+        const res = await fetch(fileHref(f.filename), { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const raw = new Uint8Array(await res.arrayBuffer());
+        if (/\.json$/i.test(f.filename)) {
+          const text = new TextDecoder().decode(raw);
+          let out;
+          try { const j = JSON.parse(text); if (f.filename === r.key + ".json") data = numbers(JSON.parse(text)); out = JSON.stringify(scrubJson(j), null, 1); }
+          catch (e) { out = scrubStr(text); it.note = "not valid JSON, sent as text"; }
+          it.data = enc8(out); it.text = out;
+        } else if (/\.png$/i.test(f.filename)) {
+          it.data = raw; it.png = URL.createObjectURL(new Blob([raw], { type: "image/png" }));
+          if (/-compare\.png$/i.test(f.filename)) it.note = "comparison images made before 0.13.1 show the printer's network name in the title";
+        } else { const t = scrubStr(new TextDecoder().decode(raw)); it.data = enc8(t); it.text = t; }
+      } catch (e) { it.error = String(e.message || e); it.checked = false; }
+      items.push(it);
+    }
+    items.push({ id: "s:" + r.key, summary: runSummary(r, data), run: r.key });
+  }
+  const st = JSON.stringify(statusSnapshot(), null, 1);
+  items.push({ id: "status", name: "status.json", checked: keys.size === 0, data: enc8(st), text: st,
+    title: "The plugin's current state", note: "from the printer now (versions, motors, profile checks, settings); no file paths" });
+  for (const [fn, title] of [["profile.json", "The current correction profile"], ["settings.json", "The panel's measurement settings"]]) {
+    if (!S.allFiles.some(f => f.filename === fn)) continue;
+    const it = { id: "f:" + fn, name: fn, checked: false, title, note: "from the printer now" };
+    try {
+      const res = await fetch(fileHref(fn), { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const t = JSON.stringify(scrubJson(JSON.parse(await res.text())), null, 1);
+      it.data = enc8(t); it.text = t;
+    } catch (e) { it.error = String(e.message || e); }
+    items.push(it);
+  }
+  return items;
+}
+// the exact files of the ZIP, in its order, with the manifest last
+function bundleEntries() {
+  const comment = (document.getElementById("rep-comment") || {}).value || "";
+  const files = R.items.filter(it => it.name && it.checked && it.data);
+  if (comment.trim()) files.push({ name: "comment.txt", data: enc8(comment.trim().slice(0, REPORT_TEXT_MAX) + "\n") });
+  const p = pc();
+  const manifest = { type: "phase_correction-report", schema: 1, plugin: p.version || null,
+    created: new Date().toISOString().slice(0, 10),
+    runs: R.items.filter(it => it.summary && files.some(f => f.run === it.run)).map(it => ({ run: it.run, summary: it.summary, name: S.labels[it.run] || null })),
+    files: files.map(f => ({ name: f.name, bytes: f.data.length, sha256: f.sha || (f.sha = sha256hex(f.data)) })) };
+  return [...files.map(f => ({ name: f.name, data: f.data })), { name: "manifest.json", data: enc8(JSON.stringify(manifest, null, 1)) }];
+}
+function bundleWarnings() {
+  const w = [];
+  for (const it of R.items) if (it.checked && it.text) for (const why of secretHits(it.text)) w.push(`${it.name}: ${why}`);
+  const c = (document.getElementById("rep-comment") || {}).value || "";
+  for (const why of secretHits(c)) w.push(`your comment: ${why}`);
+  return w;
+}
+function repRender() {
+  const body = document.getElementById("rep-body");
+  const runs = R.items.filter(it => it.summary);
+  let h = runs.length ? `<div class="small" style="margin-bottom:6px"><b>${runs.length} test${runs.length > 1 ? "s" : ""}:</b> ${runs.map(it => esc(it.summary)).join("<br>")}</div>`
+    : `<div class="small muted" style="margin-bottom:6px">No test picked: the report has your comment and, if you tick it, the plugin's state. Pick tests in <i>Past tests</i> to add their reports.</div>`;
+  h += `<div class="small"><b>Files in the report</b> <span class="muted">(open one to see exactly what is sent)</span></div><ul class="rep-files">`;
+  for (const it of R.items.filter(x => x.name)) {
+    const dis = it.error || !it.data;
+    h += `<li><label><input type="checkbox" data-rep="${esc(it.id)}" ${it.checked && !dis ? "checked" : ""} ${dis ? "disabled" : ""}> <code>${esc(it.name)}</code>${it.title ? ` – ${esc(it.title)}` : ""} <span class="muted">${it.data ? fileSize(it.data.length) : ""}</span></label>`
+      + (it.note ? `<div class="muted small">${esc(it.note)}</div>` : "") + (it.error ? `<div class="small" style="color:var(--bad)">cannot read it: ${esc(it.error)}</div>` : "")
+      + (it.text ? `<details><summary class="small">show content</summary><pre class="rep-pre">${esc(it.text.length > 30000 ? it.text.slice(0, 30000) + "\n… (" + fileSize(it.text.length) + " in total)" : it.text)}</pre></details>` : "")
+      + (it.png ? `<details><summary class="small">show image</summary><img class="rep-img" src="${esc(it.png)}" alt="${esc(it.name)}"></details>` : "") + `</li>`;
+  }
+  h += `</ul><label class="small"><b>Comment</b> <span class="muted">(optional: what you did, what you see, printer details)</span><textarea id="rep-comment" rows="4" maxlength="${REPORT_TEXT_MAX}" style="width:100%;box-sizing:border-box">${esc(R.comment || "")}</textarea></label>`;
+  h += `<div id="rep-warn"></div><div id="rep-size" class="small muted"></div>`;
+  if (!REPORT_API) h += `<div class="small" style="margin:10px 0">Sending from the panel is not available in this version yet: save the ZIP and attach it to a <a href="${REPO}/issues/new/choose" target="_blank" rel="noopener noreferrer">GitHub issue</a> or send it in the Discord thread.</div><div id="rep-status" class="small"></div>`;
+  else h += `<fieldset class="rep-dest"><legend class="small"><b>Send it to</b></legend>
+    <label><input type="radio" name="rep-dest" value="private" ${R.dest === "private" ? "checked" : ""}> <b>Only the developer</b> <span class="muted small">– private, nobody else sees it; deleted after 90 days or when you delete it</span></label>
+    <label><input type="radio" name="rep-dest" value="public" ${R.dest === "public" ? "checked" : ""}> <b>Public on GitHub</b> <span class="muted small">– after a check by the developer it becomes a public issue in tetsu97/klipper-phase-correction that anyone can read and download, to help other users</span></label></fieldset>
+    <label class="small"><b>Contact</b> <span class="muted">(optional, e-mail or Discord name, if we may ask you something; only the developer sees it, never published)</span><input type="text" id="rep-contact" maxlength="120" style="width:100%;box-sizing:border-box" value="${esc(R.contact || "")}"></label>
+    <label class="small rep-consent"><input type="checkbox" id="rep-ok"> <span id="rep-ok-text"></span></label>
+    <div id="rep-status" class="small"></div>`;
+  const sent = sentReports();
+  if (sent.length) h += `<details class="small"><summary>Reports sent from this browser (${sent.length})</summary><ul class="rep-files">${sent.slice().reverse().map(x => `<li><code>${esc(x.code)}</code> ${esc(x.date || "")} · ${x.dest === "public" ? "public" : "private"} <button class="btn" data-repdel="${esc(x.code)}">Delete</button></li>`).join("")}</ul></details>`;
+  body.innerHTML = h;
+  body.querySelectorAll("[data-rep]").forEach(c => c.onchange = () => { const it = R.items.find(x => x.id === c.dataset.rep); if (it) it.checked = c.checked; repUpdate(); });
+  body.querySelectorAll("[name=rep-dest]").forEach(c => c.onchange = () => { R.dest = c.value; document.getElementById("rep-ok").checked = false; repUpdate(); });
+  document.getElementById("rep-comment").oninput = e => { R.comment = e.target.value; repUpdate(); };
+  if (REPORT_API) {
+    document.getElementById("rep-contact").oninput = e => { R.contact = e.target.value; };
+    document.getElementById("rep-ok").onchange = repUpdate;
+  }
+  body.querySelectorAll("[data-repdel]").forEach(b => b.onclick = () => repDelete(b.dataset.repdel));
+  repUpdate();
+}
+function repUpdate() {
+  const entries = bundleEntries(), size = entries.reduce((s, e) => s + e.data.length + 76 + 2 * e.name.length, 22);
+  const warn = bundleWarnings();
+  document.getElementById("rep-warn").innerHTML = warn.length ? `<div class="errbox small"><b>Please check before sending:</b> ${warn.map(esc).join("; ")}. Remove it from the comment, or untick the file.</div>` : "";
+  document.getElementById("rep-size").textContent = `${entries.length} files, ${fileSize(size)}${size > REPORT_MAX ? ` – too big (limit ${fileSize(REPORT_MAX)}): untick some images` : ""}`;
+  const okBox = document.getElementById("rep-ok"), send = document.getElementById("rep-send");
+  send.hidden = !REPORT_API;
+  if (okBox) document.getElementById("rep-ok-text").textContent = R.dest === "public"
+    ? "I have looked at the files above and agree that they and my comment are published on GitHub, where anyone can read them. My contact is not published."
+    : "I have looked at the files above and agree to send them, my comment and my contact to the developer of phase_correction.";
+  const ok = !!(okBox && okBox.checked), fits = size <= REPORT_MAX;
+  send.disabled = !REPORT_API || !ok || !fits || R.busy;
+  document.getElementById("rep-save").disabled = !fits || R.busy;
+  return entries;
+}
+async function openReport() {
+  const d = document.getElementById("rep");
+  R.items = []; R.busy = false;
+  document.getElementById("rep-body").innerHTML = `<div class="muted">Reading the reports …</div>`;
+  d.showModal();
+  R.items = await bundleItems(S.pick);
+  repRender();
+}
+function reportName() { return "phase-correction-report-" + new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-") + ".zip"; }
+function repSave() {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(zipStore(repUpdate()));
+  a.download = reportName();
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  document.getElementById("rep-status").innerHTML = `Saved to this device as <code>${esc(a.download)}</code>. Nothing was uploaded.`;
+}
+// a small proof of work instead of a CAPTCHA (no third-party script in the panel)
+async function proofOfWork(challenge, bits) {
+  const lim = 2 ** (32 - bits);
+  for (let n = 0; ; n++) {
+    if (parseInt(sha256hex(enc8(challenge + ":" + n)).slice(0, 8), 16) < lim) return n;
+    if (n % 2000 === 1999) await new Promise(r => setTimeout(r, 0));
+  }
+}
+async function repSend() {
+  const st = document.getElementById("rep-status"), entries = repUpdate(), okBox = document.getElementById("rep-ok");
+  if (!REPORT_API || !okBox || !okBox.checked) return;
+  R.busy = true; repUpdate();
+  try {
+    st.textContent = "Connecting …";
+    const ch = await (await fetch(REPORT_API + "/challenge", { cache: "no-store" })).json();
+    st.textContent = "Preparing (a few seconds) …";
+    const nonce = await proofOfWork(ch.challenge, ch.bits);
+    const sums = R.items.filter(it => it.summary && entries.some(e => e.name.startsWith(it.run))).map(it => it.summary);
+    const meta = { schema: 1, dest: R.dest, plugin: pc().version || null, summary: sums,
+      comment: (R.comment || "").trim().slice(0, REPORT_TEXT_MAX), contact: (R.contact || "").trim().slice(0, 120) };
+    const fd = new FormData();
+    fd.append("challenge", ch.challenge); fd.append("nonce", String(nonce));
+    fd.append("meta", JSON.stringify(meta)); fd.append("bundle", zipStore(entries), "report.zip");
+    st.textContent = "Sending …";
+    const res = await fetch(REPORT_API + "/report", { method: "POST", body: fd });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || "HTTP " + res.status);
+    rememberSent([...sentReports(), { code: j.code, token: j.delete_token, dest: R.dest, date: new Date().toISOString().slice(0, 10) }]);
+    st.innerHTML = `<b>Sent, thank you.</b> Report code <code>${esc(j.code)}</code> (mention it on Discord or GitHub if you talk about it). ${R.dest === "public" ? "It becomes public after the developer's check." : "Only the developer can read it."} You can delete it under <i>Reports sent from this browser</i>.`;
+  } catch (e) {
+    st.innerHTML = `<span style="color:var(--bad)">Not sent: ${esc(String(e.message || e))}.</span> You can save the ZIP and attach it to a GitHub issue or send it another way.`;
+  }
+  R.busy = false; repUpdate();
+}
+async function repDelete(code) {
+  const x = sentReports().find(r => r.code === code);
+  if (!x) return;
+  const st = document.getElementById("rep-status");
+  try {
+    const res = await fetch(`${REPORT_API}/report/${encodeURIComponent(code)}/delete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: x.token }) });
+    if (!res.ok && res.status !== 404) throw new Error("HTTP " + res.status);
+    rememberSent(sentReports().filter(r => r.code !== code));
+    R.comment = (document.getElementById("rep-comment") || {}).value || R.comment;
+    repRender();
+    document.getElementById("rep-status").textContent = `Report ${code} deleted.`;
+  } catch (e) { st.textContent = `Could not delete ${code}: ${e.message || e}`; }
+}
+(function bindReport() {
+  const d = document.getElementById("rep");
+  document.getElementById("rep-x").onclick = () => d.close();
+  document.getElementById("rep-save").onclick = repSave;
+  document.getElementById("rep-send").onclick = repSend;
+  d.addEventListener("close", () => { for (const it of R.items) if (it.png) URL.revokeObjectURL(it.png); });
+  // "send this result" in the verification and calibration views
+  document.addEventListener("click", e => {
+    const a = e.target.closest && e.target.closest("[data-repsend]");
+    if (!a) return;
+    e.preventDefault();
+    S.pick = new Set([a.dataset.repsend]);
+    openReport();
+  });
+})();
 
 // ---------------------------------------------------------------- settings tab
 // Measurement settings: printer.cfg values with the panel's overrides

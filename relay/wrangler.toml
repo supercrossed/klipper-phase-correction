@@ -1,0 +1,23 @@
+# Cloudflare Worker of the report relay (free plan, no domain needed:
+# it runs at https://<name>.<account>.workers.dev). Setup: relay/README.md
+name = "pc-reports"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "REPORTS"
+id = "REPLACE_WITH_THE_KV_NAMESPACE_ID"
+
+# per client: 5 reports a minute (the client's IP is the key and is not stored)
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1001"
+simple = { limit = 5, period = 60 }
+
+[vars]
+PRIVATE_REPO = "tetsu97/pc-reports"
+PUBLIC_REPO = "tetsu97/klipper-phase-correction"
+
+[observability]
+enabled = false

@@ -127,9 +127,10 @@ below).
   whiskers, the vibration **spectrum** at any measured speed with the motor
   harmonics marked, and an on/off map in dB over speed and frequency. With
   `ARMS=` of more than two arms the panel shows the first two as "off/on";
-  use the JSON or `tools/diag_eval.py` for the others. A link opens the
-  GitHub test report form prefilled from the report (nothing is sent until
-  you submit it there).
+  use the JSON or `tools/diag_eval.py` for the others. *Save this result
+  as one ZIP* opens the report dialog (below) with this test; a link opens
+  the public GitHub test report form prefilled with the versions, motors
+  and result of the report (they reach GitHub with the link).
 * **Past tests**: every run in the results folder, newest first, with a
   filter by type (calibration, verification, Shake&Tune, ...): its JSON,
   PNG and the run's other files (raw recordings, Shake&Tune comparison)
@@ -143,6 +144,23 @@ below).
   a click opens the image full size, and ← → (or a swipe) browse all the
   images of the listed runs, Esc closes. *Gallery* shows the runs as
   cards with large images instead of the list (remembered per browser).
+* **Report**: tick tests in *Past tests* and press *Report* (with no test
+  ticked: *Report a problem*). The dialog lists every file of the report
+  with its size, and *show content* shows exactly what goes into the ZIP:
+  the tests' JSON and PNG files (paths, URLs and IP addresses removed from
+  the JSON), and if you tick them the plugin's current state
+  (`status.json`, no file paths), the profile and the measurement
+  settings. Raw recordings and logs are never included. Your comment goes
+  in as `comment.txt`; text that looks like a password, token, webhook or
+  e-mail address is pointed out before you save. *Save ZIP* builds the
+  file in the browser (nothing is uploaded) with a `manifest.json` listing
+  each file's size and SHA-256; attach it to a GitHub issue or send it on
+  Discord. When the panel has a report service (`REPORT_API`, see
+  [relay](../relay/README.md)), *Send* uploads the ZIP without any account,
+  after you choose **Only the developer** (private, deleted after 90 days)
+  or **Public on GitHub** (published after the developer's check, without
+  your contact) and agree; the panel then shows a report code and keeps
+  it, with a delete token, in this browser so you can delete the report.
 * **Axes check**: a report whose axes check points to a wrong `axes_map`
   shows a warning above the numbers
   ([troubleshooting](troubleshooting.md)).

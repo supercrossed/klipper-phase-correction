@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+* **Report from the panel.** *Past tests* has a tick per test and a
+  *Report* button (also *Report a problem* without tests, and *save this
+  result as one ZIP* in the verification view): one ZIP built in the
+  browser with the picked tests' JSON and PNG files (paths, URLs and IP
+  addresses removed), optionally the plugin's state, the profile and the
+  settings, and a comment, with a manifest of sizes and SHA-256 hashes.
+  Every file can be inspected before saving; text that looks like a
+  password, token, webhook or e-mail address is flagged. Raw data and logs
+  are never included. `relay/` holds an optional Cloudflare Worker (free
+  plan, no domain) that receives reports without a GitHub account, keeps
+  them private for the developer or publishes them on GitHub after a
+  review, at the sender's choice; sending stays off until it runs.
 * **Shared reports hold no paths or host names.** Shake&Tune manifests
   name the recordings by file name (they had the full path with the home
   directory), Wobblescope manifests no longer keep the server URL, and the
