@@ -208,8 +208,11 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   interpolated. If the lowest speeds are skipped, H1 and H2 keep their
   lowest stored value down to the lowest speed: they barely change with
   speed, and at 20–30 mm/s H1 is often too weak for the probes to measure
-  while its error is the largest. H4 and H8 ramp in from zero at the
-  highest skipped speed instead. A harmonic whose last accepted point is
+  while its error is the largest. H4 does the same on the stock
+  microstep wave (also every driver without a wave table, e.g. TMC2209):
+  on the community calibrations it is just as flat in speed. With a custom
+  wave table (MSLUT) H4 changes with speed, so there H4 and H8 ramp in
+  from zero at the highest skipped speed instead. A harmonic whose last accepted point is
   well below the top speed tapers to zero above it. Speeds the bed could not fit are not
   in the plan at all. Separately, the whole correction fades out above
   1.05–1.25× the highest stored speed (`fade_start`/`fade_end`).

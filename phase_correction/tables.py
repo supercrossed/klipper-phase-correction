@@ -145,7 +145,8 @@ def _refit(store, report, model, names):
         if not measured or not speeds_n:
             raise ProfileError("%s: no accepted point in the report"
                                % groups.label(members))
-        tabs, nt = models.build(model, measured, speeds_n, max(speeds_n))
+        tabs, nt = models.build(model, measured, speeds_n, max(speeds_n),
+                                models.low_hold(st.get("fingerprint")))
         lead = {d: {h: [] for h in hs} for d in DIRS}
         for (h, d), pts in tabs.items():
             lead[d][h] = pts

@@ -48,6 +48,23 @@ class TableModel(unittest.TestCase):
         self.assertEqual(tabs[(1, 1)][0][0], 40)
         self.assertEqual(tabs[(4, 1)][0], (30, 0.0, 0.5))
 
+    def test_h4_holds_on_the_stock_wave(self):
+        # stock sine wave (or a driver without MSLUT): H4 is flat in speed
+        # and holds too; a custom MSLUT keeps the ramp
+        for fp in ({"wavetable": "default"}, {"driver": "tmc2209"}, None):
+            self.assertEqual(models.low_hold(fp), (1, 2, 4))
+        self.assertEqual(models.low_hold({"wavetable": "custom-1a2b3c4d"}),
+                         (1, 2))
+        m = {(4, 1): [(40, c(.01, .5), 1.0), (80, c(.01, .5), 1.0)],
+             (8, 1): [(40, c(.01, .5), 1.0), (80, c(.01, .5), 1.0)]}
+        tabs, _ = models.build("table", m, [20, 30, 40, 80], 80,
+                               models.low_hold({"wavetable": "default"}))
+        self.assertEqual(tabs[(4, 1)][0], (40, 0.01, 0.5))
+        self.assertEqual(tabs[(8, 1)][0], (30, 0.0, 0.5))
+        tabs, _ = models.build("table", m, [20, 30, 40, 80], 80,
+                               models.low_hold({"wavetable": "custom-1"}))
+        self.assertEqual(tabs[(4, 1)][0], (30, 0.0, 0.5))
+
     def test_unwrap(self):
         t = models.table_model([(20, c(.01, 3.0)), (40, c(.01, -3.0))],
                                [20, 40], 40)

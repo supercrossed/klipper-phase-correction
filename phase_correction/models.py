@@ -38,6 +38,22 @@ TAPER = 1.15            # taper to zero at 1.15x the last accepted speed
 # to 9-17 % (ramp: 52-76 %), and at the skipped 20-30 mm/s H1 points the
 # held value agrees with each point's own weak -d/G.
 LOW_HOLD_HARMONICS = (1, 2)
+# H4 too on the stock sine wave: on 8 community printers (TMC2209, 2240,
+# 5160, all stock MSLUT) holding the next point predicts the lowest
+# accepted H4 to 0.19 median (ramp: 1.0), H4's magnitude changes 0.94x per
+# speed doubling, and a sweep below the lowest calibration speed confirmed
+# the held value (#1: H4 4.0 -> 0.24 um at 16 mm/s).  A custom MSLUT
+# (black2) changes H4 with speed (about 0.4x per halving): there it ramps.
+LOW_HOLD_STOCK_WAVE = (1, 2, 4)
+
+
+def low_hold(fingerprint):
+    """Harmonics that hold their lowest value below the first accepted
+    speed, for a motor with this driver fingerprint (a driver without an
+    MSLUT, e.g. TMC2209, runs the stock wave)."""
+    wave = (fingerprint or {}).get("wavetable")
+    return LOW_HOLD_STOCK_WAVE if wave in (None, "default") \
+        else LOW_HOLD_HARMONICS
 
 
 def point_weight(G, noise):
@@ -60,10 +76,10 @@ def _phase_unwrapped(points):
     return out
 
 
-def table_model(points, plan_speeds, vtop, h=None):
+def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS):
     """points: [(speed, complex c)] accepted; plan_speeds: all measured;
-    h: the harmonic (LOW_HOLD_HARMONICS hold their lowest value below the
-    first accepted speed, the runtime holds end values)."""
+    h: the harmonic (those in hold keep their lowest value below the first
+    accepted speed, see low_hold(); the runtime holds end values)."""
     pts = sorted(points, key=lambda x: x[0])
     if not pts:
         return []
@@ -72,7 +88,7 @@ def table_model(points, plan_speeds, vtop, h=None):
     # compare unrounded speeds: a rounded point must not count as "below"
     below = [v for v in plan_speeds if v < pts[0][0] - 1e-6]
     if below and round(max(below), 2) < out[0][0] \
-            and h not in LOW_HOLD_HARMONICS:
+            and h not in hold:
         # the lowest speeds were measured but rejected: ramp in from zero at
         # the highest rejected speed instead of holding a value measured at
         # a different load angle down to speed_min
@@ -112,7 +128,7 @@ def static_value(points):
         set(p[0] for p in pts) - set(p[0] for p in used))
 
 
-def build(model, measured, plan_speeds, vtop):
+def build(model, measured, plan_speeds, vtop, hold=LOW_HOLD_HARMONICS):
     """measured: {(h, d): [(speed, complex c, weight)]} of accepted points.
     Returns (tables {(h, d): [...]}, notes {(h, d): str})."""
     if model not in MODELS:
@@ -140,7 +156,7 @@ def build(model, measured, plan_speeds, vtop):
                         "%g" % v for v in dropped) if dropped else "")
                 continue
         tables[(h, d)] = table_model([(v, c) for v, c, _ in pts],
-                                     plan_speeds, vtop, h)
+                                     plan_speeds, vtop, h, hold)
         notes[(h, d)] = "table, %d speeds" % len(pts)
     return tables, notes
 

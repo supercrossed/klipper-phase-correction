@@ -563,8 +563,9 @@ class Calibration(Runner):
                     m.name, i, total, v, "+" if sgn > 0 else "-",
                     ", ".join(parts)))
         vtop = max(v for v, _ in plan)
-        tables, notes = models.build(self.model, measured,
-                                     [v for v, _ in plan], vtop)
+        tables, notes = models.build(
+            self.model, measured, [v for v, _ in plan], vtop,
+            models.low_hold(self.pc.steppers[m.name].fingerprint()))
         return tables, report, notes
 
     def run(self):

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **H4 holds its lowest value below the first accepted speed** on the
+  stock microstep wave (and drivers without a wave table, e.g. TMC2209),
+  like H1 and H2, instead of ramping in from zero. On 8 community
+  calibrations (TMC2209, 2240, 5160) holding the next point predicts the
+  lowest accepted H4 to 19 % (the ramp misses it entirely), and a sweep
+  below the lowest calibration speed confirmed the held value (H4 4.0 ->
+  0.24 um at 16 mm/s). With a custom wave table H4 changes with speed and
+  still ramps. New calibrations and `REFIT` use it.
 * **Verification checks the speeds below the calibration.** The default
   speeds now start at 12.5 Hz electrical (10 and 14 mm/s at a 0.8 mm
   period), where the correction uses values held from the lowest
