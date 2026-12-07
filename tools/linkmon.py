@@ -203,6 +203,7 @@ class Monitor:
         self.rates = collections.defaultdict(Rate)
         self.prev = {}
         self.max_queue = collections.defaultdict(int)
+        self.inval_hist = collections.defaultdict(collections.deque)
         self.events = collections.deque(maxlen=EVENTS_MAX)
         self.klippy_cpu = ProcCpu()
         self.last_objects = 0
@@ -232,14 +233,18 @@ class Monitor:
         except Exception:
             settings = {}
         for m in self.mcus:
-            sec = settings.get(m, {})
+            # configfile settings use lower-case section names ("mcu h36");
+            # probes with their own MCU ([beacon], [cartographer]) keep the
+            # serial in their own section
+            name = m[4:] if m.startswith("mcu ") else m
+            sec = settings.get(m.lower()) or settings.get(name.lower()) or {}
             if "canbus_uuid" in sec:
                 self.mcu_link[m] = sec.get("canbus_interface", "can0")
             else:
                 ser = str(sec.get("serial", ""))
                 self.mcu_link[m] = "USB" if ("usb" in ser.lower() or
                                              "ttyACM" in ser) else (
-                    "UART" if ser else "?")
+                    "UART" if ser else "USB?")
         self.last_objects = time.time()
 
     # ---- one poll
@@ -289,6 +294,9 @@ class Monitor:
             self.rates[m + ".tx"].add(now, ls.get("bytes_write"))
             self.rates[m + ".rx"].add(now, ls.get("bytes_read"))
             self.rates[m + ".retx"].add(now, ls.get("bytes_retransmit"))
+            self.inval_hist[m].append((now, ls.get("bytes_invalid") or 0))
+            while now - self.inval_hist[m][0][0] > 60:
+                self.inval_hist[m].popleft()
             q = ls.get("ready_bytes", 0) or 0
             self.max_queue[m] = max(self.max_queue[m], q)
             retx = self.delta(m + ".retx", ls.get("bytes_retransmit"))
@@ -312,6 +320,7 @@ class Monitor:
                 "retx_rate": self.rates[m + ".retx"].get(),
                 "retx_total": ls.get("bytes_retransmit"),
                 "invalid_total": ls.get("bytes_invalid"),
+                "invalid_min": self.inval_hist[m][-1][1] - self.inval_hist[m][0][1],
                 "awake": ls.get("mcu_awake"),
                 "task_avg": ls.get("mcu_task_avg"),
                 "adj": ls.get("adj"), "freq": ls.get("freq"),
@@ -442,9 +451,9 @@ def render(mon, width=100):
     add((line, 3 if thr else (2 if s.get("klippy") != "ready" else 0)))
     add(("", 0))
 
-    add(("%-14s %-6s %8s %8s %12s %11s %9s %7s %6s %7s" % (
+    add(("%-14s %-6s %8s %8s %12s %11s %9s %11s %6s %7s" % (
         "MCU", "link", "TX KB/s", "RX KB/s", "queue B(max)", "RTT ms",
-        "retx B/s", "inval", "awake", "task us"), 4))
+        "retx B/s", "inval/min", "awake", "task us"), 4))
     for r in s.get("mcus", []):
         q = r["queue"] or 0
         lvl = 3 if q > QUEUE_BAD else 2 if q > QUEUE_WARN else 0
@@ -452,15 +461,20 @@ def render(mon, width=100):
             lvl = max(lvl, 2)
         rtt = "-" if r["srtt"] is None else "%.1f+-%.1f" % (
             r["srtt"] * 1000, (r["rttvar"] or 0) * 1000)
-        add(("%-14s %-6s %8s %8s %12s %11s %9s %7s %5s%% %7s" % (
+        if r["invalid_min"] > 50:
+            lvl = max(lvl, 2)
+        add(("%-14s %-6s %8s %8s %12s %11s %9s %11s %5s%% %7s" % (
             r["mcu"][:14], r["link"][:6], kb(r["tx"]), kb(r["rx"]),
             "%s(%s)" % (human_b(q), human_b(r["queue_max"])), rtt,
-            fmt(r["retx_rate"], "%.0f"), human_b(r["invalid_total"]),
+            fmt(r["retx_rate"], "%.0f"),
+            "%d (%s)" % (r["invalid_min"], human_b(r["invalid_total"])),
             fmt(None if r["awake"] is None else 100 * r["awake"], "%.1f"),
             fmt(None if r["task_avg"] is None else 1e6 * r["task_avg"],
                 "%.1f")), lvl))
     add(("  queue = host send queue (bytes due but not sent yet); a queue"
          " that keeps growing ends in 'Timer too close'", 0))
+    add(("  inval/min = corrupt bytes from the MCU in the last minute (total"
+         " since Klipper started); RTT is the host's smoothed estimate", 0))
     add(("", 0))
 
     ifs = s.get("ifaces") or []
